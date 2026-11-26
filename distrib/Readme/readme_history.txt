@@ -199,6 +199,14 @@ Bugfixes, bugs in normal use:
   instead of samples, so 4x more audio than needed was resampled ahead and moved around; same output, but
   DelayAudio-SSRC(32000)-UltraVisMT-Prefetch(8) at 1280x720 is about 15% quicker now.
   Existed since the SSRC rewrite from the foobar2000 sources (classic AviSynth 2.5, December 2003).
+- Fix: SSRC: after a seek the audio was shifted by up to one input sample against a sequential read. The new
+  resampler started at floor(start * source_rate / target_rate) minus one second, but the output position was
+  taken as exact, so the fraction was lost and the filter phase changed. Error after a seek vs the sequential
+  read: -17..-21 dB on music-like test audio (44.1 kHz to 48 and 32 kHz). Now a restart begins on a sample where
+  the input and output grids meet (every target_rate/gcd output = source_rate/gcd input samples, e.g. 160 and
+  147 for 44100 -> 48000), one second before the request, and skips forward to it. Same filter phase as a
+  sequential read: the difference is float rounding only (about -132 dB). Sequential output is unchanged.
+  Existed since the SSRC rewrite (classic AviSynth 2.5, December 2003).
 - Fix: SSRC: the resampler read uninitialized memory: the filter history at the start of the upsampler input
   buffer (original SSRC used calloc), and the last coefficient row 0 of the polyphase filter in both the upsampler
   and the downsampler (the zeroing loop started from row 1), plus the last element of a downsampler buffer.

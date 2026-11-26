@@ -34,6 +34,8 @@
 
 #include "ssrc-convert.h"
 #include <avs/config.h>
+#include <cstring>
+#include <numeric>
 #ifdef AVS_WINDOWS
 #include <avs/win.h>
 #endif
@@ -107,13 +109,22 @@ void __stdcall SSRC::GetAudio(void* buf, int64_t start, int64_t count, IScriptEn
     }
 
     if (!skip_restart)  {
-      inputReadOffset = (start * source_rate / target_rate) -  input_samples;  // Floor, Reset at new read position minus ONE second.
+      // Restart one second before 'start' (preroll), on a sample where the input and output grids meet:
+      // every target_rate/gcd output samples are exactly source_rate/gcd input samples. Then the
+      // new resampler has the same phase as a sequential read; otherwise the output after a seek was
+      // shifted by up to one input sample.
+      const int64_t rate_gcd = std::gcd(source_rate, target_rate);
+      const int64_t out_step = target_rate / rate_gcd;
+      const int64_t in_step = source_rate / rate_gcd;
+      const int64_t preroll_start = start - target_rate;
+      const int64_t steps = preroll_start >= 0 ? preroll_start / out_step : -((out_step - 1 - preroll_start) / out_step); // floor
+      inputReadOffset = steps * in_step;
       delete res; // the old resampler + buffers, leaked on every seek fixed in 3.7.7
       res = SSRC_create(source_rate, target_rate, vi.AudioChannels(), 2, 1, fast);
       if (!res)
         env->ThrowError("SSRC: could not resample between the two samplerates.");
       _RPT2(0, "SSRC: Resetting position. Next_sample: %d. Start:%d.!\n", (int)next_sample, (int)start);
-      next_sample = start - target_rate;
+      next_sample = steps * out_step; // the skip below discards the preroll up to 'start'
     }
   }
 
