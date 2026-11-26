@@ -71,7 +71,6 @@ ConvertAudio::ConvertAudio(PClip _clip, int _sample_type)
   // Set up convertion matrix
   src_bps = vi.BytesPerChannelSample(); // Store old size
   vi.sample_type = dst_format;
-  tempbuffer_size = 0;
 
   #define PAIR(src, dst) ((src << 16) | dst)
   switch(PAIR(src_format, dst_format)) {
@@ -124,90 +123,86 @@ ConvertAudio::ConvertAudio(PClip _clip, int _sample_type)
 }
 
 ConvertAudio::~ConvertAudio() {
-  if (tempbuffer_size) {
-    avs_free(tempbuffer);
-    tempbuffer_size = 0;
-  }
 }
 
+// GetAudio may run in several threads at once: the filter reports the MT mode of its child (a guarded
+// clip, MT_NICE_FILTER), so nothing here may be shared between calls: the temporary buffer and the
+// chosen conversion functions are per call.
 void __stdcall ConvertAudio::GetAudio(void *buf, int64_t start, int64_t count, IScriptEnvironment *env) {
   if (src_format == dst_format) {
     // Shouldn't happen, but just in case
     child->GetAudio(buf, start, count, env);
     return;
   }
+  if (count <= 0)
+    return;
 
   int channels = vi.AudioChannels();
 
-  if (tempbuffer_size < count) {
-    if (count < 0 || count > std::numeric_limits<int>::max())
-      env->ThrowError("ConvertAudio: audio count is too large.");
+  if (count > std::numeric_limits<int>::max() / channels)
+    env->ThrowError("ConvertAudio: audio count is too large.");
 
-    const size_t sample_count = static_cast<size_t>(count);
-    const size_t bytes_per_sample = static_cast<size_t>(src_bps) * static_cast<size_t>(channels);
+  const size_t sample_count_sz = static_cast<size_t>(count);
+  const size_t bytes_per_sample = static_cast<size_t>(src_bps) * static_cast<size_t>(channels);
 
-    if (bytes_per_sample == 0 || sample_count > std::numeric_limits<size_t>::max() / bytes_per_sample)
-      env->ThrowError("ConvertAudio: audio buffer size overflow.");
+  if (bytes_per_sample == 0 || sample_count_sz > std::numeric_limits<size_t>::max() / bytes_per_sample)
+    env->ThrowError("ConvertAudio: audio buffer size overflow.");
 
-    const size_t buffer_size = sample_count * bytes_per_sample;
-    char* new_tempbuffer = static_cast<char*>(avs_malloc(buffer_size, 16));
+  struct AlignedBuffer {
+    char* p;
+    explicit AlignedBuffer(size_t size) : p(static_cast<char*>(avs_malloc(size, 16))) {}
+    ~AlignedBuffer() { avs_free(p); }
+  } tempbuffer(sample_count_sz * bytes_per_sample);
 
-    if (!new_tempbuffer)
-      env->ThrowError("ConvertAudio: insufficient memory.");
+  if (!tempbuffer.p)
+    env->ThrowError("ConvertAudio: insufficient memory.");
 
-    avs_free(tempbuffer);
-    tempbuffer = new_tempbuffer;
-    tempbuffer_size = static_cast<int>(count);
-  }
+  child->GetAudio(tempbuffer.p, start, count, env);
 
-  child->GetAudio(tempbuffer, start, count, env);
-
-  if (convert == nullptr) {
-    convert = convert_c;
-    convert_float = src_format == SAMPLE_FLOAT ? convertFLTTo32 : convert32ToFLT; // for two-stage
-    #ifdef INTEL_INTRINSICS
-      int cpu_flags = env->GetCPUFlags();
-      if ((cpu_flags & CPUF_SSE2)) {
-        if (convert_sse2)
-          convert = convert_sse2;
-        if (src_format != SAMPLE_FLOAT)
-          convert_float = convert32ToFLT_SSE2;
-      }
-      if ((cpu_flags & CPUF_SSSE3)) {
-        if (convert_ssse3)
-          convert = convert_ssse3;
-      }
-      if ((cpu_flags & CPUF_SSE4_1)) {
-        if (convert_sse41)
-          convert = convert_sse41;
-        if (src_format == SAMPLE_FLOAT)
-          convert_float = convertFLTTo32_SSE41;
-      }
-      if ((cpu_flags & CPUF_AVX2)) {
-        if (convert_avx2)
-          convert = convert_avx2;
-        convert_float = src_format == SAMPLE_FLOAT ? convertFLTTo32_AVX2 : convert32ToFLT_AVX2;
-      }
-    #endif
-  }
+  convert_proc convert = convert_c;
+  convert_proc convert_float = src_format == SAMPLE_FLOAT ? convertFLTTo32 : convert32ToFLT; // for two-stage
+  #ifdef INTEL_INTRINSICS
+    int cpu_flags = env->GetCPUFlags();
+    if ((cpu_flags & CPUF_SSE2)) {
+      if (convert_sse2)
+        convert = convert_sse2;
+      if (src_format != SAMPLE_FLOAT)
+        convert_float = convert32ToFLT_SSE2;
+    }
+    if ((cpu_flags & CPUF_SSSE3)) {
+      if (convert_ssse3)
+        convert = convert_ssse3;
+    }
+    if ((cpu_flags & CPUF_SSE4_1)) {
+      if (convert_sse41)
+        convert = convert_sse41;
+      if (src_format == SAMPLE_FLOAT)
+        convert_float = convertFLTTo32_SSE41;
+    }
+    if ((cpu_flags & CPUF_AVX2)) {
+      if (convert_avx2)
+        convert = convert_avx2;
+      convert_float = src_format == SAMPLE_FLOAT ? convertFLTTo32_AVX2 : convert32ToFLT_AVX2;
+    }
+  #endif
 
   int sample_count = static_cast<int>(count * channels);
 
   // Direct conversion cases
   if (!two_stage) {
-    convert(tempbuffer, buf, sample_count);
+    convert(tempbuffer.p, buf, sample_count);
     return;
   }
 
   // Floating point cases
   if (src_format == SAMPLE_FLOAT) {
-    convert_float(tempbuffer, tempbuffer, sample_count);
-    convert(tempbuffer, buf, sample_count);
+    convert_float(tempbuffer.p, tempbuffer.p, sample_count);
+    convert(tempbuffer.p, buf, sample_count);
     return;
   }
 
   if (dst_format == SAMPLE_FLOAT) {
-    convert(tempbuffer, buf, sample_count);
+    convert(tempbuffer.p, buf, sample_count);
     convert_float(buf, buf, sample_count);
     return;
   }

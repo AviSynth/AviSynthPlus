@@ -116,12 +116,8 @@ private:
   int src_format;
   int dst_format;
   int src_bps;
-  int tempbuffer_size {0};
-  char *tempbuffer {nullptr};
-
+  // no state may change in GetAudio (it can run in several threads at once), see there
   bool two_stage {false};
-  convert_proc convert {nullptr};
-  convert_proc convert_float {nullptr};
   convert_proc convert_c {nullptr};
 #ifdef INTEL_INTRINSICS
   convert_proc convert_sse2 {nullptr};

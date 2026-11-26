@@ -304,6 +304,10 @@ loop. Most need an unusual parameter or input.
 - Fix: SSRC: a request of more than 2^31 samples (all channels) overflowed an ``int`` count; requests are split
   into one-second pieces now. After an error in the source audio SSRC restarts cleanly on the next request.
   Existed since 2003.
+- Fix: ``ConvertAudioToFloat`` and the other audio sample type conversions: two audio requests at the same time
+  (e.g. two audio visualizers reading the audio in ``GetFrame`` under Prefetch) shared one buffer: wrong
+  samples, or a read from freed memory when it grew. Each request has its own buffer now. Existed since
+  AviSynth+ MT (2014).
 - Fix: ``LoadPlugin("")`` and ``LoadCPlugin("")`` (an empty file name) terminated the whole program (uncaught
   ``std::filesystem`` exception), now the usual "Cannot load file" error. Regression since 3.7.6.
 - Fix: SegmentedAVISource, SegmentedDirectShowSource: a file name without extension crashed the host, a name longer

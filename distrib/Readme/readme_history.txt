@@ -475,6 +475,15 @@ Bugfixes, crash or hang on unusual parameters or input:
   output history. And the "skip forward instead of restart" window is 10 seconds of output samples (it was
   10 x the source rate, in output units: e.g. 13.8 s at 44.1 -> 32 kHz).
   Existed since the SSRC rewrite (classic AviSynth 2.5, December 2003).
+- Fix: ConvertAudio (ConvertAudioToFloat, ConvertAudioTo16bit etc., and the conversions inside other audio
+  filters) was a data race: it answers CACHE_GET_MTMODE with its child's answer, and the child is a guarded clip,
+  which answers MT_NICE_FILTER. So ConvertAudio ran unlocked in several threads, but kept its temporary buffer
+  and the chosen conversion functions in members. Two audio requests at the same time (e.g. two audio
+  visualizer instances reading the audio in GetFrame under Prefetch, while the audio cache in front of it is
+  off) overwrote each other's samples, and when one call grew the buffer, the other read freed memory. Now the
+  buffer is allocated per call and the conversion functions are chosen per call; nothing is shared. Output is
+  bit-identical (all 8/16/24/32 bit and float pairs, also the two-stage ones, checked).
+  Existed since AviSynth+ MT (2014); the hint was passed on to the child since 2005.
 - Fix: LoadPlugin("") and LoadCPlugin("") (an empty file name) terminated the whole program: GetFullPathNameWrapUtf8
   called the throwing std::filesystem::absolute, which throws on an empty path, and nothing caught it. It uses the
   error_code overload now and leaves the name as it is, the caller reports "Cannot load file ''".
