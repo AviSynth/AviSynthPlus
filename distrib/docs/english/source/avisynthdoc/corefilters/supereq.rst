@@ -167,12 +167,67 @@ allowing for low-frequency variability).
 
 .. image:: pictures/supereq-midboost-586x510.png
 
+
+Seeking and multithreading
+--------------------------
+
+SuperEQ is a streaming filter: it processes the audio in blocks of 8191 samples and continues from where
+the previous request ended. How it serves a request (since 3.7.7):
+
++------------------------------------------------+---------------------------------------------------+
+| Request starts                                 | What SuperEQ does                                 |
++================================================+===================================================+
+| where the previous one ended                   | continues                                         |
++------------------------------------------------+---------------------------------------------------+
+| behind, within the last 4 seconds of output    | copies from its output history, then continues    |
++------------------------------------------------+---------------------------------------------------+
+| ahead, by less than 10 seconds                 | filters through the gap and discards it           |
++------------------------------------------------+---------------------------------------------------+
+| further back, or further ahead                 | restarts two blocks before the request, on the    |
+|                                                | block grid of a sequential read (multiples of     |
+|                                                | 8191 samples from 0), and filters up to it        |
++------------------------------------------------+---------------------------------------------------+
+
+In every case the samples are the same as from a sequential read (bit-identical).
+
+SuperEQ is ``MT_SERIALIZED``. This matters when a filter requests the audio in its ``GetFrame`` under
+Prefetch (e.g. an audio visualizer) while the host reads the audio too. See
+:doc:`MT modes and audio <../syntax/syntax_internal_functions_multithreading_new>`.
+
+Before and after 3.7.7, test script (5 minute 44.1 kHz stereo wav, the host reads the audio of each
+frame after the frame, 3000 frames)::
+
+    a = LwLibavAudioSource("test.wav").ConvertAudioToFloat()
+    v = BlankClip(Ceil(a.AudioDuration*60)+10, 1280, 720, "RGB24", 60.0)
+    AudioDub(v, a)
+    DelayAudio(2.0/60)
+    SuperEQ(-6,-3,0,3,6,3,0,-3,-6,0,0,0,3,3,3,0,0,0)
+    UltraVisMT()      # audio visualizer plugin: requests the audio of frame n in GetFrame
+    Prefetch(8)
+
++-----------------------------------------+---------+----------------------------------------------+
+| Version                                 | Time    | Host audio vs a sequential read              |
++=========================================+=========+==============================================+
+| 3.7.6 (a restart on nearly every call)  | 80.5 s  | differs in 75% of the bytes                  |
++-----------------------------------------+---------+----------------------------------------------+
+| 3.7.7                                   | 12.7 s  | bit-identical                                |
++-----------------------------------------+---------+----------------------------------------------+
+
+Random seeks, 100 one-second blocks compared with a sequential read: 3.7.6 differed by -38 dB (block
+read in one call) and -28 dB (read in calls of 0.1 s); 3.7.7 is bit-identical.
+
+
 Changelog
 ---------
 
 +------------------+------------------------------------------------------------------------+
 | Version          | Changes                                                                |
 +==================+========================================================================+
+| AviSynth+ 3.7.7  || Fix: after the first seek every request restarted the filter; a       |
+|                  |  restart had no preroll. Seeks give the sequential samples now.        |
+|                  || Fix: bands missing from a preset file had uninitialized gains (0 dB). |
+|                  || 4 second output history, MT_SERIALIZED.                               |
++------------------+------------------------------------------------------------------------+
 | AviSynth+ <r1555 || Convert SuperEQ into a proper plugin (Shibatch.dll).                  |
 |                  || SuperEQ no longer automatically converts input clip to Float.         |
 |                  |  (2013/09/15)                                                          |

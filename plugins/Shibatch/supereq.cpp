@@ -24,8 +24,10 @@ Copyright (c) 2003, Klaus Post
 #include <math.h>
 #include "supereq.h"
 #include "paramlist.h"
+#include "../common/audio_history.h"
+#include <algorithm>
+#include <cstring>
 #include <vector>
-#include <avs/minmax.h>
 #include <avisynth.h>
 
 
@@ -50,27 +52,135 @@ static void setup_bands(const eq_config & src,double dst[N_BANDS])
 }
 
 
+// SuperEQ is a streaming FIR filter: it continues from where the previous request ended.
+// - A request behind the current position, within the last 4 seconds, is copied from the output history.
+// - A request ahead by less than 10 seconds is filtered through the gap.
+// - Otherwise it restarts two filter blocks before the request, on the block grid of a sequential read
+//   (multiples of winlen from 0), so the samples are the same as from a sequential read.
 class AVSsupereq : public GenericVideoFilter
 {
 private:
-	std::vector<supereq_base*> eqs;
-	paramlist paramroot;
-	eq_config my_eq;
+  std::vector<supereq_base*> eqs;
+  paramlist paramroot;
+  eq_config my_eq;
+  double band_gains[N_BANDS];
 
-  int dstbuffer_size;
-  int dst_samples_filled;
+  int nch;
+  int srate;
+  int64_t winlen = 1;
 
-  SFLOAT* dstbuffer;
-  SFLOAT* passbuffer;
-  int64_t next_sample;
-  int64_t inputReadOffset;
+  std::vector<SFLOAT> inbuf;    // one second of input, interleaved
+  std::vector<SFLOAT> passbuf;  // one channel of it
+  std::vector<SFLOAT> outq;     // filtered output not yet delivered, interleaved
+  int64_t outq_head = 0;        // frames already taken from outq
+  int64_t outq_frames = 0;
+
+  int64_t next_sample = 0;      // stream position of the next output frame (= outq_head)
+  int64_t inputReadOffset = 0;  // next input frame to feed
+  bool force_restart = true;    // first request starts the filters
+  AudioHistory hist;
+
+  void Init()
+  {
+    nch = vi.AudioChannels();
+    srate = vi.audio_samples_per_second;
+    setup_bands(my_eq, band_gains);
+    inbuf.resize((size_t)srate * nch);
+    passbuf.resize((size_t)srate);
+    hist.Init((int64_t)srate * 4, nch);
+    supereq<float> probe;
+    winlen = probe.get_winlen();
+  }
+
+  void Restart(int64_t start)
+  {
+    for (auto e : eqs)
+      delete e;
+    eqs.clear();
+    for (int n = 0; n < nch; n++) {
+      eqs.push_back(new supereq<float>);
+      eqs[n]->equ_makeTable(band_gains, &paramroot, (double)srate);
+    }
+    // two blocks before the block of 'start': the output from there on has the full filter history
+    const int64_t block = start >= 0 ? start / winlen : -((winlen - 1 - start) / winlen); // floor
+    const int64_t s0 = (block - 2) * winlen;
+    inputReadOffset = s0;
+    next_sample = s0;
+    outq_head = outq_frames = 0;
+    hist.Reset(s0, s0 + 2 * winlen); // the warm-up blocks are not stored
+    force_restart = false;
+  }
+
+  // filter one more second of input into outq
+  void Refill(IScriptEnvironment* env)
+  {
+    child->GetAudio(inbuf.data(), inputReadOffset, srate, env);
+    inputReadOffset += srate;
+    int samples_out = 0;
+    for (int n = 0; n < nch; n++) {
+      for (int s = 0; s < srate; s++)
+        passbuf[s] = inbuf[(size_t)s * nch + n];
+      eqs[n]->write_samples(passbuf.data(), srate);
+    }
+    for (int n = 0; n < nch; n++) {
+      int got = 0;
+      const SFLOAT* data_out = eqs[n]->get_output(&got);
+      if (n == 0) {
+        samples_out = got;
+        outq.resize((size_t)samples_out * nch);
+      }
+      // every channel has the same block structure, so the same count
+      const int m = std::min(got, samples_out);
+      for (int s = 0; s < m; s++)
+        outq[(size_t)s * nch + n] = data_out[s];
+    }
+    outq_head = 0;
+    outq_frames = samples_out;
+  }
+
+  // deliver 'frames' output frames from next_sample on (dst == nullptr: discard), keep them in the history
+  void Produce(SFLOAT* dst, int64_t frames, IScriptEnvironment* env)
+  {
+    while (frames > 0) {
+      if (outq_head == outq_frames)
+        Refill(env);
+      const int64_t n = std::min(frames, outq_frames - outq_head);
+      const SFLOAT* src = &outq[(size_t)(outq_head * nch)];
+      if (dst) {
+        memcpy(dst, src, (size_t)(n * nch) * sizeof(SFLOAT));
+        dst += n * nch;
+      }
+      hist.Append(src, n);
+      outq_head += n;
+      next_sample += n;
+      frames -= n;
+    }
+  }
+
+  void GetAudioPiece(SFLOAT* out, int64_t start, int64_t count, IScriptEnvironment* env)
+  {
+    // behind the current position, but inside the output history: copy, no restart
+    if (!force_restart && start < next_sample && hist.Has(start)) {
+      const int64_t n = std::min(count, next_sample - start);
+      hist.Read(out, start, n);
+      if (n == count)
+        return;
+      out += n * nch; // the rest continues from next_sample
+      start += n;
+      count -= n;
+    }
+    if (force_restart || start < next_sample || start > next_sample + (int64_t)srate * 10)
+      Restart(start);
+    if (next_sample < start)
+      Produce(nullptr, start - next_sample, env); // skip: filter through the gap
+    Produce(out, count, env);
+  }
 
 public:
 AVSsupereq(PClip _child, const char* filename, IScriptEnvironment* env)
 : GenericVideoFilter(_child)
 {
-  const unsigned last_nch   = (unsigned)vi.AudioChannels();
-  const unsigned last_srate = (unsigned)vi.audio_samples_per_second;
+  my_eq = def_bands; // bands missing from the file: 0 dB
 
   FILE *settingsfile;
   settingsfile = fopen(filename, "r");
@@ -87,153 +197,51 @@ AVSsupereq(PClip _child, const char* filename, IScriptEnvironment* env)
   } else {
     env->ThrowError("SuperEQ: Could not open file");
   }
-
-  unsigned n;
-  for(n=0;n<last_nch;n++)
-    eqs.push_back(new supereq<float>);
-  double bands[N_BANDS];
-  //    my_eq = cfg_eq;
-  setup_bands(my_eq,bands);
-  for(n=0;n<last_nch;n++)
-    eqs[n]->equ_makeTable(bands,&paramroot,(double)last_srate);
-
-  dstbuffer = new SFLOAT[last_srate * last_nch];  // Our buffer can minimum contain one second.
-  passbuffer = new SFLOAT[last_srate];  // Our buffer can minimum contain one second.
-  dstbuffer_size = last_srate;
-
-  next_sample = 0;  // Next output sample
-  inputReadOffset = 0;  // Next input sample
-  dst_samples_filled = 0;
+  Init();
 }
 
 AVSsupereq(PClip _child, int* values, IScriptEnvironment* env)
 : GenericVideoFilter(_child)
 {
-  const unsigned last_nch   = (unsigned)vi.AudioChannels();
-  const unsigned last_srate = (unsigned)vi.audio_samples_per_second;
-
-  unsigned n;
-  for(n=0; n<N_BANDS; n++) {
-      my_eq.bands[n] = (-values[n]+20);
-  }
-
-  for(n=0; n<last_nch; n++)
-    eqs.push_back(new supereq<float>);
-
-  double bands[N_BANDS];
-  //    my_eq = cfg_eq;
-  setup_bands(my_eq, bands);
-
-  for(n=0; n<last_nch; n++)
-    eqs[n]->equ_makeTable(bands, &paramroot, (double)last_srate);
-
-  dstbuffer = new SFLOAT[last_srate * last_nch];  // Our buffer can minimum contain one second.
-  passbuffer = new SFLOAT[last_srate];  // Our buffer can minimum contain one second.
-  dstbuffer_size = last_srate;
-
-  next_sample = 0;  // Next output sample
-  inputReadOffset = 0;  // Next input sample
-  dst_samples_filled = 0;
+  for (int n = 0; n < N_BANDS; n++)
+    my_eq.bands[n] = (-values[n] + 20);
+  Init();
 }
-private:
 
-void __stdcall GetAudio(void* buf, int64_t start, int64_t count, IScriptEnvironment* env)
+// The filters keep their state between calls: one instance, one call at a time. GetAudio is
+// called from Prefetch threads too when a filter requests audio in GetFrame; the output history
+// serves the readers that are behind, without a restart.
+int __stdcall SetCacheHints(int cachehints, int frame_range) override
 {
-  const unsigned last_nch   = (unsigned)vi.AudioChannels();
-  const unsigned last_srate = (unsigned)vi.audio_samples_per_second;
-
-  if (start != next_sample) {  // Reset on seek
-    inputReadOffset = start;  // Reset at new read position.
-    dst_samples_filled=0;
-
-    for (size_t i = 0; i < eqs.size(); ++i)
-      delete eqs[i];
-    eqs.clear();
-
-    unsigned n;
-    for(n=0;n<last_nch;n++)
-      eqs.push_back(new supereq<float>);
-    double bands[N_BANDS];
-    setup_bands(my_eq,bands);
-    for(n=0;n<last_nch;n++)
-      eqs[n]->equ_makeTable(bands,&paramroot,(double)last_srate);
-  }
-
-  bool buffer_full = false;
-  int samples_filled = 0;
-
-  do {
-    // Empty buffer if something is still left.
-    if (dst_samples_filled) {
-      int copysamples = min((int)count-samples_filled, dst_samples_filled);
-      // Copy finished samples
-      int pitch = copysamples*last_nch*sizeof(SFLOAT);
-      env->BitBlt((BYTE*)buf+samples_filled*last_nch*sizeof(SFLOAT), pitch,
-        (BYTE*)dstbuffer, pitch,
-        pitch, 1
-      );
-      dst_samples_filled -= copysamples;
-
-      if (dst_samples_filled) { // Move non-used samples
-        memcpy(dstbuffer, &dstbuffer[copysamples*last_nch], dst_samples_filled*sizeof(SFLOAT)*last_nch);
-      }
-      samples_filled += copysamples;
-      if (samples_filled >= count)
-        buffer_full = true;
-    }
-    // If buffer empty - refill
-    if (dst_samples_filled<=0) {
-      // Feed new samples to filter
-      child->GetAudio(dstbuffer, inputReadOffset, last_srate, env);
-      inputReadOffset += last_srate;
-
-      {for (unsigned n=0; n<last_nch; n++) { // Copies n channels to separate buffers to individual filters
-        SFLOAT *db = dstbuffer + n;
-        for (unsigned s=0, r=0; s<last_srate; s++, r+=last_nch)
-          passbuffer[s] = db[r];
-
-        eqs[n]->write_samples(passbuffer, last_srate);
-      }}
-
-      // Read back samples from filter
-      int samples_out = 0;
-      {for (unsigned n=0; n<last_nch; n++) { // Copies back samples from individual filters
-        SFLOAT *data_out = eqs[n]->get_output(&samples_out);
-        // Check temp buffer size
-        if (dstbuffer_size < samples_out) {
-          if (n) { // Extremely unlikely but if it happens we need to transcribe the old buf.
-            SFLOAT *db = new SFLOAT[samples_out*last_nch];
-            if (dstbuffer_size) {
-              memcpy(db, dstbuffer, dstbuffer_size*sizeof(SFLOAT)*last_nch);
-              delete[] dstbuffer;
-			}
-            dstbuffer = db;
-            dstbuffer_size = samples_out;
-          }
-          else {
-            if (dstbuffer_size)
-              delete[] dstbuffer;
-            dstbuffer = new SFLOAT[samples_out*last_nch];
-            dstbuffer_size = samples_out;
-          }
-        }
-        SFLOAT *db = dstbuffer + n;
-        for (int s=0, r=0; s<samples_out; s++, r+=last_nch)
-          db[r] = data_out[s];
-      }}
-      dst_samples_filled = samples_out;
-    }
-  } while (!buffer_full);
-  next_sample += count;
+  return cachehints == CACHE_GET_MTMODE ? MT_SERIALIZED : 0;
 }
-	~AVSsupereq()
-	{
-    delete[] dstbuffer;
-    delete[] passbuffer;
-    for (size_t i = 0; i < eqs.size(); ++i)
-      delete eqs[i];
-	}
 
+void __stdcall GetAudio(void* buf, int64_t start, int64_t count, IScriptEnvironment* env) override
+{
+  // pieces of at most one second: the filter counts samples in int
+  SFLOAT* out = (SFLOAT*)buf;
+  try {
+    while (count > 0) {
+      const int64_t n = std::min(count, (int64_t)srate);
+      GetAudioPiece(out, start, n, env);
+      out += n * nch;
+      start += n;
+      count -= n;
+    }
+  }
+  catch (...) {
+    // a child error can leave the filters half fed: restart on the next request
+    force_restart = true;
+    hist.Reset(next_sample, next_sample);
+    throw;
+  }
+}
+
+~AVSsupereq()
+{
+  for (auto e : eqs)
+    delete e;
+}
 
 };
 

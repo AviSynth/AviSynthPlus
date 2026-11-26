@@ -46,6 +46,8 @@ Additions, changes
 - SSRC: keeps the last 4 seconds of its output and is ``MT_SERIALIZED``. A reader that is behind (the host reading
   the audio while a filter requests it in ``GetFrame``, e.g. an audio visualizer under Prefetch) gets the same
   samples without a restart: bit-identical to a sequential read, and about 25% faster in that case.
+- SuperEQ: the same 4 second output history and ``MT_SERIALIZED``; in the same test 80.5 s -> 12.7 s, and the
+  host audio is bit-identical to a sequential read.
 - Frame cache sizing: a cache grows when an evicted frame is requested again, but at most 32 slots in a row
   unless frames come back steadily (evicted at least twice); it gives slots back when only its front is used.
   AvsPmod bookmarks (30 bookmarks on QTGMC: 138 ms per jump in 3.7.6, cached from the 3rd cycle on) and stepping
@@ -142,6 +144,11 @@ Bugs in normal use
   Existed since 2003.
 - Fix: SSRC: the resampler read uninitialized memory (filter history and a coefficient row); with ``fast=false``
   the output after a seek could differ from run to run, even with huge values. Existed since 2003.
+- Fix: SuperEQ: after the first seek it restarted on every following request (filter tables rebuilt, empty
+  filter history), and a restart had no preroll: the audio after a seek differed from a sequential read
+  (-28..-38 dB). Now it restarts on the block grid of a sequential read with two blocks of preroll:
+  bit-identical. Existed since 2003.
+- Fix: SuperEQ: bands missing from a settings file had uninitialized gains, they are 0 dB now. Existed since 2003.
 - Fix #462 (part 2): autoload of ``.avsi`` files with non-ASCII names (e.g. Hungarian or Japanese characters) failed
   with "Import: couldn't open" on a non-UTF-8 ANSI code page. Regression since 3.7.6; 3.7.5 crashed on names
   outside the ANSI code page. (`issue #462 <https://github.com/AviSynth/AviSynthPlus/issues/462>`_)

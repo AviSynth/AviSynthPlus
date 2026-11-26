@@ -55,6 +55,7 @@ public:
 	virtual void write_samples(audio_sample*buf,int nsamples) = 0;
 	virtual audio_sample * get_output(int *nsamples) = 0;
 	virtual int samples_buffered() = 0;
+	virtual int get_winlen() const = 0; // input block length; output j belongs to input j (delay compensated)
 	virtual ~supereq_base() {};
 };
 
@@ -461,6 +462,7 @@ public:
 	}
 
 	int samples_buffered() override {return nbufsamples;}
+	int get_winlen() const override {return winlen;}
 
 	~supereq()
 	{

@@ -87,6 +87,11 @@ Additions, changes:
     MT_SERIALIZED without history:          44.2 s (a restart on every request)
     now (MT_SERIALIZED + history):          13.5 s, host audio bit-identical to a sequential read
   Sequential output is unchanged.
+- SuperEQ (Shibatch plugin): the same output history (4 seconds) and MT_SERIALIZED as SSRC, shared code in
+  plugins/common/audio_history.h. Requests are split into one-second pieces (int sample counts), an error in the
+  source audio makes it restart on the next request. Same test as for SSRC, SuperEQ instead of SSRC, 3000 frames:
+    before: 80.5 s (a restart on nearly every request), host audio differs in 75% of the bytes
+    now:    12.7 s, host audio bit-identical to a sequential read
 - Frame cache sizing (LruCache.h), new algorithm. Every cache starts empty and sizes itself:
   - Evicted frame numbers are remembered in a ghost list (hashed, max(1024, 4 x capacity) entries) with how many
     times each was evicted.
@@ -227,6 +232,19 @@ Bugfixes, bugs in normal use:
   With fast=false the output after a seek differed from run to run, once with values up to 1.6e19. All
   buffers that are read before written are zeroed now; the output is the same on every run.
   Existed since the SSRC rewrite (classic AviSynth 2.5, December 2003).
+- Fix: SuperEQ (Shibatch plugin): after the first seek it restarted on every following request. The position
+  was advanced by the count of the request (next_sample += count) instead of being set to the end of it, so
+  after a seek no request matched the expected position again: every call rebuilt the filter tables of all
+  channels and started the filter with an empty history. The restart had no preroll either: the first
+  winlen/2 samples (8191-tap filter, about 93 ms at 44.1 kHz) after a seek missed the audio before it.
+  Seek vs sequential read, 100 one-second blocks at random positions: -38 dB when a block was read in one
+  call, -28 dB when read in calls of 0.1 s. Now a restart begins two filter blocks before the request, on the
+  block grid of a sequential read (multiples of 8191 samples from 0), and filters up to it: bit-identical to a
+  sequential read. Sequential output is unchanged.
+  Existed since SuperEQ was added (classic AviSynth 2.5, 2003).
+- Fix: SuperEQ with a settings file of fewer than 18 values: the missing bands had uninitialized gains. They are
+  0 dB now. Also an overlapping memcpy (undefined behaviour) when moving the unused output; that code is gone.
+  Existed since SuperEQ was added.
 - Fix #462 (part 2): autoload of .avsi files with non-ASCII names, e.g. "CleanÁrvíztűrőTükörfúrógép.avsi" or
   "Clean_SC(シーンチェンジフレーム置換).avsi" (report on Doom9). The first #462 fix (3.7.6) made autoload UTF-8, but
   passed the UTF-8 .avsi path to Import without utf8=true, so Import read it as ANSI. On a non-UTF-8 ANSI code page
