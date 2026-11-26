@@ -134,6 +134,8 @@ Bugs in normal use
 - Fix: SSRC leaked memory on every seek (backward, or more than 10 seconds forward), never freed until exit:
   e.g. an audio visualizer plugin reading SSRC audio while the host reads it too grew by about 1.3 MB per frame.
   Existed since the SSRC rewrite in classic AviSynth 2.5 (2003).
+- Fix: SSRC: the resampler read uninitialized memory (filter history and a coefficient row); with ``fast=false``
+  the output after a seek could differ from run to run, even with huge values. Existed since 2003.
 - Fix #462 (part 2): autoload of ``.avsi`` files with non-ASCII names (e.g. Hungarian or Japanese characters) failed
   with "Import: couldn't open" on a non-UTF-8 ANSI code page. Regression since 3.7.6; 3.7.5 crashed on names
   outside the ANSI code page. (`issue #462 <https://github.com/AviSynth/AviSynthPlus/issues/462>`_)

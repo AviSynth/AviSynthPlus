@@ -321,7 +321,7 @@ Upsampler<REAL>::Upsampler(const Resampler_base::CONFIG & c) : Resampler_i_base<
     stage1 = (REAL**)avs_malloc(sizeof(REAL *)*n1y, 64);
     stage1[0] = (REAL*)avs_malloc(sizeof(REAL)*n1x*n1y, 64);
 
-    for (i = 1; i<n1y; i++) {
+    for (i = 0; i<n1y; i++) { // row 0 too: its last column is not always set below
       stage1[i] = &(stage1[0][n1x*i]);
       for (j = 0; j<n1x; j++) stage1[i][j] = 0;
     }
@@ -392,6 +392,8 @@ Upsampler<REAL>::Upsampler(const Resampler_base::CONFIG & c) : Resampler_i_base<
 
 
   inbuf = (REAL*)avs_malloc(nch*(n2b2 + n1x) * sizeof(REAL), 64);
+  // the first inbuflen samples are the filter history (silence), read before they are written
+  memset(inbuf, 0, nch*(n2b2 + n1x) * sizeof(REAL));
   outbuf = (REAL*)avs_malloc(sizeof(REAL)*nch*(n2b2 / osf + 1), 64);
 
   s1p = 0;
@@ -844,7 +846,7 @@ Downsampler<REAL>::Downsampler(Resampler_base::CONFIG & c) : Resampler_i_base<RE
     stage2 = (REAL**)avs_malloc(sizeof(REAL *)*n2y, 64);
     stage2[0] = (REAL*)avs_malloc(sizeof(REAL)*n2x*n2y, 64);
 
-    for (i = 1; i<n2y; i++) {
+    for (i = 0; i<n2y; i++) { // row 0 too: its last column is not always set below
       stage2[i] = &(stage2[0][n2x*i]);
       for (j = 0; j<n2x; j++) stage2[i][j] = 0;
     }
@@ -879,7 +881,7 @@ Downsampler<REAL>::Downsampler(Resampler_base::CONFIG & c) : Resampler_i_base<RE
   buf2 = (REAL**)avs_malloc(sizeof(REAL *)*nch, 64);
   for (i = 0; i<nch; i++) {
     buf2[i] = (REAL*)avs_malloc(sizeof(REAL)*(n2x + 1 + n1b2), 64);
-    for (j = 0; j<n2x + n1b2; j++) buf2[i][j] = 0;
+    for (j = 0; j<n2x + 1 + n1b2; j++) buf2[i][j] = 0;
   }
 
   //rawoutbuf = (unsigned char*)malloc(dbps*nch*((double)n1b2*sfrq/dfrq+1));

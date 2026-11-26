@@ -199,6 +199,12 @@ Bugfixes, bugs in normal use:
   instead of samples, so 4x more audio than needed was resampled ahead and moved around; same output, but
   DelayAudio-SSRC(32000)-UltraVisMT-Prefetch(8) at 1280x720 is about 15% quicker now.
   Existed since the SSRC rewrite from the foobar2000 sources (classic AviSynth 2.5, December 2003).
+- Fix: SSRC: the resampler read uninitialized memory: the filter history at the start of the upsampler input
+  buffer (original SSRC used calloc), and the last coefficient row 0 of the polyphase filter in both the upsampler
+  and the downsampler (the zeroing loop started from row 1), plus the last element of a downsampler buffer.
+  With fast=false the output after a seek differed from run to run, once with values up to 1.6e19. All
+  buffers that are read before written are zeroed now; the output is the same on every run.
+  Existed since the SSRC rewrite (classic AviSynth 2.5, December 2003).
 - Fix #462 (part 2): autoload of .avsi files with non-ASCII names, e.g. "CleanÁrvíztűrőTükörfúrógép.avsi" or
   "Clean_SC(シーンチェンジフレーム置換).avsi" (report on Doom9). The first #462 fix (3.7.6) made autoload UTF-8, but
   passed the UTF-8 .avsi path to Import without utf8=true, so Import read it as ANSI. On a non-UTF-8 ANSI code page
