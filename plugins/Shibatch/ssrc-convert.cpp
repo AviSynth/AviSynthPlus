@@ -108,26 +108,29 @@ void __stdcall SSRC::GetAudio(void* buf, int64_t start, int64_t count, IScriptEn
 
     if (!skip_restart)  {
       inputReadOffset = (start * source_rate / target_rate) -  input_samples;  // Floor, Reset at new read position minus ONE second.
+      delete res; // the old resampler + buffers, leaked on every seek fixed in 3.7.7
       res = SSRC_create(source_rate, target_rate, vi.AudioChannels(), 2, 1, fast);
+      if (!res)
+        env->ThrowError("SSRC: could not resample between the two samplerates.");
       _RPT2(0, "SSRC: Resetting position. Next_sample: %d. Start:%d.!\n", (int)next_sample, (int)start);
       next_sample = start - target_rate;
     }
   }
 
 
-  int ssrc_samples_tbr = int(count)*sizeof(SFLOAT);  // count in bytes
+  // GetBuffer reports the available output in SFLOAT units, not in bytes
+  const int ssrc_samples_tbr = int(count);
   bool buffer_full = false;
 
 
   if (next_sample < start) { // Skip
     int skip_count = int(start - next_sample) * vi.AudioChannels();
     _RPT1(0,"SSRC: Skipping %u samples", skip_count);
-    int skip_nsamples = skip_count*sizeof(SFLOAT);  // count in bytes
     do {
       int ssrc_samples_av;
       res->GetBuffer(&ssrc_samples_av);
 
-      if (ssrc_samples_av < skip_nsamples) {  // We don't have enough bytes - feed more.
+      if (ssrc_samples_av < skip_count) {  // We don't have enough samples - feed more.
 
         child->GetAudio(srcbuffer, inputReadOffset, input_samples, env);
         inputReadOffset += input_samples;
@@ -136,7 +139,7 @@ void __stdcall SSRC::GetAudio(void* buf, int64_t start, int64_t count, IScriptEn
 
       } else {  // Now we have enough data
         res->Read(skip_count);
-        next_sample += start;
+        next_sample = start;
         buffer_full = true;
       }
     } while (!buffer_full);
@@ -149,7 +152,7 @@ void __stdcall SSRC::GetAudio(void* buf, int64_t start, int64_t count, IScriptEn
     int ssrc_samples_av;
     SFLOAT* ssrc_samples = res->GetBuffer(&ssrc_samples_av);
 
-    if (ssrc_samples_av < ssrc_samples_tbr) {  // We don't have enough bytes - feed more.
+    if (ssrc_samples_av < ssrc_samples_tbr) {  // We don't have enough samples - feed more.
 
       child->GetAudio(srcbuffer, inputReadOffset, input_samples, env);
       inputReadOffset += input_samples;
@@ -157,7 +160,7 @@ void __stdcall SSRC::GetAudio(void* buf, int64_t start, int64_t count, IScriptEn
 
     } else {  // Now we have enough data
 
-      env->BitBlt((BYTE*)buf, ssrc_samples_tbr, (BYTE*)ssrc_samples, ssrc_samples_tbr, ssrc_samples_tbr , 1);
+      memcpy(buf, ssrc_samples, (size_t)ssrc_samples_tbr * sizeof(SFLOAT));
       res->Read((unsigned int)count);
       buffer_full = true;
     }

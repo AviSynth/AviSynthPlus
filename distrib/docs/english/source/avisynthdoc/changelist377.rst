@@ -7,6 +7,7 @@ The most important changes since 3.7.6; details in the sections below.
 
 - Frame cache and Prefetch: AvsPmod bookmarks are cached again (regression of 3.7.6), stepping back after playing
   no longer eats memory (#379), Prefetch follows any constant step (SelectEven, playing backward), random seeking is quicker.
+- SSRC no longer leaks memory on seeking (existed since 2003).
 - Non-ASCII names on a non-UTF-8 code page work again: autoload of ``.avsi`` files (#462), ``LoadPlugin`` from a
   folder like ``C:\Videók\`` (regressions of 3.7.6); ``ScriptDir``/``ScriptName`` were cut on CJK and UTF-8 code pages.
 - Crash fixes: conversions to 32 bit float (AVX2) on narrow clips, closing a script with ``Prefetch``, YUVA to RGB on
@@ -130,6 +131,9 @@ Bugs in normal use
   file name contains spaces (e.g. ``TimeStretch 泳装 ű.dll`` gave the entries ``泳装`` and ``ű_TimeStretch``). The
   space is written as ``_`` in the listed name now, so every entry stays one token and the pairs stay aligned.
   The name cannot be called from a script anyway. Existed since 3.7.6.
+- Fix: SSRC leaked memory on every seek (backward, or more than 10 seconds forward), never freed until exit:
+  e.g. an audio visualizer plugin reading SSRC audio while the host reads it too grew by about 1.3 MB per frame.
+  Existed since the SSRC rewrite in classic AviSynth 2.5 (2003).
 - Fix #462 (part 2): autoload of ``.avsi`` files with non-ASCII names (e.g. Hungarian or Japanese characters) failed
   with "Import: couldn't open" on a non-UTF-8 ANSI code page. Regression since 3.7.6; 3.7.5 crashed on names
   outside the ANSI code page. (`issue #462 <https://github.com/AviSynth/AviSynthPlus/issues/462>`_)

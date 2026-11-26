@@ -9,6 +9,10 @@ For online documentation check https://avisynthplus.readthedocs.io/en/latest/
 Actual:
 https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/changelist377.html
 
+20261126 3.7.6.r50xx (pre 3.7.7)
+--------------------------------
+- SSRC no longer leaks memory on seeking (existed since 2003)
+
 20261123 3.7.6.r5024 (pre 3.7.7)
 --------------------------------
 TL;DR, the most important changes since 3.7.6 (details below):
@@ -186,6 +190,15 @@ Bugfixes, bugs in normal use:
   file name contains spaces (e.g. TimeStretch 泳装 ű.dll gave the entries 泳装 and ű_TimeStretch). The space is
   written as _ in the listed name now, so every entry stays one token and the pairs stay aligned. The name
   cannot be called from a script anyway. Existed since 3.7.6.
+- Fix: SSRC (Shibatch plugin) leaked memory on every seek: a request that was not the continuation of the previous
+  one (backward, or more than 10 seconds forward) created a new resampler without deleting the old one, together
+  with its FFT tables and buffers, and the leaked ones were not freed when the script was closed either. It shows
+  when two consumers read the same SSRC output at different positions, e.g. an audio visualizer (UltraVisMT) on
+  the video side while VirtualDub2 or AVSMeter -av reads the audio: every frame seeks back, about 1.3 MB per frame,
+  10 GB Working Set after ~8000 frames in the report (LigH, Doom9). Also: the output buffer was compared in bytes
+  instead of samples, so 4x more audio than needed was resampled ahead and moved around; same output, but
+  DelayAudio-SSRC(32000)-UltraVisMT-Prefetch(8) at 1280x720 is about 15% quicker now.
+  Existed since the SSRC rewrite from the foobar2000 sources (classic AviSynth 2.5, December 2003).
 - Fix #462 (part 2): autoload of .avsi files with non-ASCII names, e.g. "CleanÁrvíztűrőTükörfúrógép.avsi" or
   "Clean_SC(シーンチェンジフレーム置換).avsi" (report on Doom9). The first #462 fix (3.7.6) made autoload UTF-8, but
   passed the UTF-8 .avsi path to Import without utf8=true, so Import read it as ANSI. On a non-UTF-8 ANSI code page
