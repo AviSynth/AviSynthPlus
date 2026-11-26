@@ -1789,6 +1789,13 @@ void __stdcall ResampleAudio::GetAudio(void* buf, int64_t start, int64_t count, 
   const int64_t source_samples = ((src_end - src_start) >> Np) + 2 * Xoff + 1;
   const int source_bytes = (int)vi.BytesFromAudioSamples(source_samples);
 
+  // The output depends slightly on how the audio is requested (chunk sizes, seeks, audio cache on/off).
+  // Each request starts from the rounded phase of 'start' and resets the creep correction (dtberror = 0);
+  // within a request the phase advances by dtb and is corrected in jumps. So two read patterns can be
+  // 1 phase step (2^-Np input sample) apart, each within 1 step of the exact position. The difference is
+  // at or below the precision of the filter itself (48 -> 44.1 kHz sine: -93 dBFS vs -92 dBFS error to an
+  // exact sine at 440 Hz, -84 vs -79 dBFS at 15 kHz); not bit-identical. Deriving the start phase and
+  // dtberror from the absolute output position would make it chunk-independent.
   int64_t pos = (int(src_start & Pmask)) + (Xoff << Np);
   short ch = (short)vi.AudioChannels();
   unsigned dtberror = 0;
