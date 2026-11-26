@@ -73,6 +73,20 @@ Additions, changes:
   dictionary-style array at script load time: min, max, peak, peak_db, peak_sample, rms, rms_db, mean, clipped,
   loose_peak, loose_peak_db; per_channel=true adds "channels", keyed by the channel mask names (FL, FC, LFE...) or
   "0", "1"... Normalize uses the same peak search.
+- SSRC (Shibatch plugin): output history and MT_SERIALIZED.
+  SSRC keeps its stream position between calls, so a request that goes back restarted the resampler with a one
+  second preroll. With two readers at different positions, e.g. the host reading the audio while an audio
+  visualizer (UltraVisMT) requests the audio of each frame in GetFrame under Prefetch, every request went back.
+  Without an MT mode SSRC was MT_MULTI_INSTANCE: up to one instance per Prefetch thread, each with its own state.
+  Now SSRC reports MT_SERIALIZED and keeps the last 4 seconds of output (target_rate x 4 sample frames, e.g.
+  1 MB for stereo 32 kHz) in a ring buffer: a request behind the current position, but inside the history, is
+  copied from it, only the part after the current position is resampled. The first second of a new resampler
+  (warm-up) is not stored. Requests further back still restart (on an aligned sample, see the bugfix).
+  DelayAudio-SSRC(32000)-UltraVisMT-Prefetch(8), 1280x720, host reading the audio, 3000 frames:
+    before (MT_MULTI_INSTANCE, restarts):  18.5 s, host audio differs from a sequential read in 22% of bytes
+    MT_SERIALIZED without history:          44.2 s (a restart on every request)
+    now (MT_SERIALIZED + history):          13.5 s, host audio bit-identical to a sequential read
+  Sequential output is unchanged.
 - Frame cache sizing (LruCache.h), new algorithm. Every cache starts empty and sizes itself:
   - Evicted frame numbers are remembered in a ghost list (hashed, max(1024, 4 x capacity) entries) with how many
     times each was evicted.

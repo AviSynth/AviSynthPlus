@@ -38,6 +38,7 @@
 typedef float REAL;
 
 #include <avisynth.h>
+#include <vector>
 #include "ssrc.h"
 
 
@@ -56,9 +57,27 @@ public:
      delete[] srcbuffer;
     }
   void __stdcall GetAudio(void* buf, int64_t start, int64_t count, IScriptEnvironment* env);
+  // The resampler keeps the stream position between calls: one instance, one call at a time.
+  // GetAudio is called from Prefetch threads too when a filter requests audio in GetFrame;
+  // the output history serves the readers that are behind, without a restart.
+  int __stdcall SetCacheHints(int cachehints, int frame_range) override {
+    return cachehints == CACHE_GET_MTMODE ? MT_SERIALIZED : 0;
+  }
   static AVSValue __cdecl Create(AVSValue args, void*, IScriptEnvironment* env);
 
 private:
+  // Output history: the last hist_cap sample frames before next_sample, in a ring buffer.
+  // Valid range: [hist_end - hist_len, hist_end); hist_end == next_sample after each call.
+  // Frames before warm_pos (the first second of a new resampler) are not stored.
+  std::vector<SFLOAT> hist;
+  int64_t hist_cap = 0;
+  int64_t hist_end = 0;
+  int64_t hist_len = 0;
+  int64_t warm_pos = 0;
+  void HistReset(int64_t pos, int64_t warm);
+  void HistAppend(const SFLOAT* src, int64_t frames);
+  void HistRead(SFLOAT* dst, int64_t pos, int64_t frames) const;
+
   const int target_rate;
   int source_rate;
   int srcbuffer_size;

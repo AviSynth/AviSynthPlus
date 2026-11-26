@@ -43,6 +43,9 @@ Additions, changes
   See :doc:`plugins <syntax/syntax_plugins>`.
 - New :doc:`AudioStats <corefilters/audiostats>`: audio levels (peak, RMS, clipped samples, loose peak), also per
   channel, as an array of named values at script load time.
+- SSRC: keeps the last 4 seconds of its output and is ``MT_SERIALIZED``. A reader that is behind (the host reading
+  the audio while a filter requests it in ``GetFrame``, e.g. an audio visualizer under Prefetch) gets the same
+  samples without a restart: bit-identical to a sequential read, and about 25% faster in that case.
 - Frame cache sizing: a cache grows when an evicted frame is requested again, but at most 32 slots in a row
   unless frames come back steadily (evicted at least twice); it gives slots back when only its front is used.
   AvsPmod bookmarks (30 bookmarks on QTGMC: 138 ms per jump in 3.7.6, cached from the 3rd cycle on) and stepping
