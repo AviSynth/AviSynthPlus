@@ -556,6 +556,11 @@ Bugfixes, undefined behaviour, NaN parameters, cosmetics:
   Undefined behaviour (UB): an operation whose result the C++ standard leaves open, e.g. a NaN converted to an
   integer or a shift by 32 bits; the compiler may do anything. Here the result was not used or was the same on the
   tested platforms. Found by UndefinedBehaviorSanitizer (UBSan) builds.
+- Fix: ResampleAudio (int16 and float paths): the input samples kept from the previous request were moved to the
+  start of the buffer with memcpy, although source and destination overlap whenever the request advances by less
+  than the kept part ("Assume 32bit separation is okay"). memcpy on overlapping memory is undefined; MSVC's copies
+  forward and worked, other C libraries may copy in another order. memmove now. Output unchanged (checked:
+  int16 to 48000 and 22050 Hz, float to 32000 Hz). Existed since the ResampleAudio refactor (2005).
 - Fix: AudioSamplesFromFrames (used by Trim, AudioDub, BlankClip, AssumeFPS and others): the 64 bit product of
   frames, sample rate and frame rate denominator overflowed on degenerate frame rates. E.g. at 192 kHz with a
   denominator of about 2^30, after about 46 000 frames, the sample positions became garbage or negative. The

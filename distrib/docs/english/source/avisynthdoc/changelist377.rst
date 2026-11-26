@@ -357,6 +357,8 @@ Undefined behaviour (UB): an operation whose result the C++ standard leaves open
 integer or a shift by 32 bits; the compiler may do anything. Here the result was not used or was the same on the
 tested platforms. Some were found by UndefinedBehaviorSanitizer (UBSan) builds.
 
+- Fix: ResampleAudio: the input kept from the previous request was moved with ``memcpy`` on overlapping memory
+  (``memmove`` now). Output unchanged. Existed since 2005.
 - Fix: ``AudioSamplesFromFrames`` (used by Trim, AudioDub, BlankClip, AssumeFPS and others): the 64 bit product of
   frames, sample rate and frame rate denominator overflowed on degenerate frame rates. E.g. at 192 kHz with a
   denominator of about 2^30, after about 46 000 frames, the sample positions became garbage or negative. The

@@ -1809,10 +1809,8 @@ void __stdcall ResampleAudio::GetAudio(void* buf, int64_t start, int64_t count, 
   int overlap = int(last_samples - offset);                       // How many samples already fetched
   if ((offset < 0) || (overlap <= 0))                             // Is there any overlap?
     overlap = 0;
-  else if (offset*ch >= 2)  // Assume 32bit separation is okay    // Yes, copy to start of buffer
-    memcpy(srcbuffer, srcbuffer+offset*ch, overlap*ch<<1);  // fast
-  else if (offset > 0)
-    memmove(srcbuffer, srcbuffer+offset*ch, overlap*ch<<1); // slow
+  else if (offset > 0)                                            // Yes, move to start of buffer
+    memmove(srcbuffer, srcbuffer+offset*ch, overlap*ch<<1);       // overlapping ranges: memcpy is UB
 
   last_samples= max<int64_t>(overlap, source_samples);                     // Samples for next time
 
@@ -1959,7 +1957,7 @@ nofix:
   if ((offset < 0) || (overlap <= 0))
     overlap = 0;
   else if (offset > 0)
-    memcpy(fsrcbuffer, fsrcbuffer+offset*ch, overlap*ch<<2);
+    memmove(fsrcbuffer, fsrcbuffer+offset*ch, overlap*ch<<2); // overlapping ranges: memcpy is UB
   last_samples= max<int64_t>(overlap, source_samples);
 
     if (source_samples-overlap > 0)
