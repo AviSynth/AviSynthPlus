@@ -308,6 +308,10 @@ loop. Most need an unusual parameter or input.
   (e.g. two audio visualizers reading the audio in ``GetFrame`` under Prefetch) shared one buffer: wrong
   samples, or a read from freed memory when it grew. Each request has its own buffer now. Existed since
   AviSynth+ MT (2014).
+- Fix: the audio cache: two threads reading audio from the same clip (e.g. an audio visualizer in ``GetFrame``
+  under Prefetch and the host) crashed or got wrong samples when the cache switched itself on or off: the switch
+  freed or reallocated the buffer while the other thread was filling it or copying from it. After an error in the
+  source audio the cache could serve unread data. Existed since 3.7.3.
 - Fix: ``LoadPlugin("")`` and ``LoadCPlugin("")`` (an empty file name) terminated the whole program (uncaught
   ``std::filesystem`` exception), now the usual "Cannot load file" error. Regression since 3.7.6.
 - Fix: SegmentedAVISource, SegmentedDirectShowSource: a file name without extension crashed the host, a name longer

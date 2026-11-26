@@ -428,17 +428,20 @@ void __stdcall AvsCache::GetAudio(void* buf, int64_t start, int64_t count, IScri
   //          Caching
   // -----------------------------------------------------------
 
-  long _cs = _pimpl->ac_currentscore;
-  if (start < _pimpl->ac_expected_next)
-    _cs = InterlockedExchangeAdd(&_pimpl->ac_currentscore, -5) - 5;  // revisiting old ground - a cache could help
-  else if (start > _pimpl->ac_expected_next)
-    _cs = InterlockedDecrement(&_pimpl->ac_currentscore);            // skipping chunks - a cache might not help
-  else // (start == ac_expected_next)
-    _cs = InterlockedIncrement(&_pimpl->ac_currentscore);            // strict linear reading - why bother with a cache
+  // The score, the policy switch and the buffer are changed under the lock: a switch frees or
+  // reallocates the buffer, another thread may be filling it or copying from it.
+  std::unique_lock<std::mutex> global_lock(CacheGuardMutex);
 
-  if (_cs < -2000000)
+  if (start < _pimpl->ac_expected_next)
+    _pimpl->ac_currentscore -= 5;  // revisiting old ground - a cache could help
+  else if (start > _pimpl->ac_expected_next)
+    _pimpl->ac_currentscore--;     // skipping chunks - a cache might not help
+  else // (start == ac_expected_next)
+    _pimpl->ac_currentscore++;     // strict linear reading - why bother with a cache
+
+  if (_pimpl->ac_currentscore < -2000000)
     _pimpl->ac_currentscore = -2000000;
-  else if (_cs > 90)
+  else if (_pimpl->ac_currentscore > 90)
     _pimpl->ac_currentscore = 90;
 
   // Change from AUTO_OFF to AUTO_ON
@@ -459,11 +462,10 @@ void __stdcall AvsCache::GetAudio(void* buf, int64_t start, int64_t count, IScri
   _pimpl->ac_expected_next = start + count;
 
   if (_pimpl->AudioPolicy == CACHE_AUDIO_AUTO_START_OFF || _pimpl->AudioPolicy == CACHE_AUDIO_NOTHING) {
+    global_lock.unlock();
     _pimpl->child->GetAudio(buf, start, count, env);
     return;  // We are ok to return now!
   }
-
-  std::unique_lock<std::mutex> global_lock(CacheGuardMutex);
 
   while (count > _pimpl->MaxSampleCount) {    //is cache big enough?
     _RPT1(0, "CA:%x:Cache too small->caching last audio\n", this);
@@ -484,11 +486,14 @@ void __stdcall AvsCache::GetAudio(void* buf, int64_t start, int64_t count, IScri
       _pimpl->child->GetAudio(buf, start, count, env);
       global_lock.lock();
 
+      // Keep the tail of the request. Another thread may have resized or freed the buffer meanwhile.
       _pimpl->CacheCount = std::min(count, _pimpl->MaxSampleCount); // Remember maxsamplecount gets updated
       _pimpl->AudioCacheStart = start + count - _pimpl->CacheCount;
-      BYTE* buff = (BYTE*)buf;
-      buff += _pimpl->vi.BytesFromAudioSamples(_pimpl->AudioCacheStart - start);
-      memcpy(_pimpl->AudioCache, buff, (size_t)_pimpl->vi.BytesFromAudioSamples(_pimpl->CacheCount));
+      if (_pimpl->CacheCount > 0) {
+        BYTE* buff = (BYTE*)buf;
+        buff += _pimpl->vi.BytesFromAudioSamples(_pimpl->AudioCacheStart - start);
+        memcpy(_pimpl->AudioCache, buff, (size_t)_pimpl->vi.BytesFromAudioSamples(_pimpl->CacheCount));
+      }
 
       global_lock.unlock();
 
@@ -499,9 +504,12 @@ void __stdcall AvsCache::GetAudio(void* buf, int64_t start, int64_t count, IScri
   if ((start < _pimpl->AudioCacheStart) || (start > _pimpl->AudioCacheStart + _pimpl->MaxSampleCount)) { //first sample is before cache or beyond linear reach -> restart cache
     _RPT1(0, "CA:%x: Restart\n", this);
 
-    _pimpl->CacheCount = std::min(count, _pimpl->MaxSampleCount);
+    // count <= MaxSampleCount here. CacheCount is set after the read: if the child throws, the cache
+    // is empty, not holding unread data.
+    _pimpl->CacheCount = 0;
     _pimpl->AudioCacheStart = start;
-    _pimpl->child->GetAudio(_pimpl->AudioCache, _pimpl->AudioCacheStart, _pimpl->CacheCount, env);
+    _pimpl->child->GetAudio(_pimpl->AudioCache, start, count, env);
+    _pimpl->CacheCount = count;
   }
   else {
     if (start + count > _pimpl->AudioCacheStart + _pimpl->CacheCount) { // Does the cache fail to cover the request?

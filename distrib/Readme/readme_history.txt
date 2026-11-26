@@ -484,6 +484,16 @@ Bugfixes, crash or hang on unusual parameters or input:
   buffer is allocated per call and the conversion functions are chosen per call; nothing is shared. Output is
   bit-identical (all 8/16/24/32 bit and float pairs, also the two-stage ones, checked).
   Existed since AviSynth+ MT (2014); the hint was passed on to the child since 2005.
+- Fix: audio cache (AvsCache::GetAudio) data race and use-after-free. The cache scores the access pattern and
+  switches itself on (revisits) or off (linear reading). The scoring and the switch ran before the lock: one thread
+  freed (switch off) or reallocated (switch on) the buffer while another thread, holding the lock, was filling it
+  from the child or copying from it. Two readers of the same clip are enough, e.g. an audio visualizer reading the
+  audio in GetFrame under Prefetch while the host reads the audio track: one linear, one behind it, so the score
+  goes up and down. A two-thread test crashed in every run within 1-5 seconds; now 0 wrong samples in 800k reads.
+  The score, the switch and the buffer are changed under the lock now; with the cache off the child is still
+  called without the lock. Also: on a cache restart the cached range was set before reading the child, so after
+  an error in the source audio the next request in that range got unread data; now it is set after the read.
+  Existed since 3.7.3 (audio cache added back from classic AviSynth).
 - Fix: LoadPlugin("") and LoadCPlugin("") (an empty file name) terminated the whole program: GetFullPathNameWrapUtf8
   called the throwing std::filesystem::absolute, which throws on an empty path, and nothing caught it. It uses the
   error_code overload now and leaves the name as it is, the caller reports "Cannot load file ''".
