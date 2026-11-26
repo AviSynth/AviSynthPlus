@@ -2602,7 +2602,41 @@ MT_MULTI_INSTANCE and MT_SERIALIZED (not MT friendly) can be returned.
       MT_SERIALIZED = 3,
       MT_SPECIAL_MT = 4, // do not use, test only
       MT_MODE_COUNT = 5
-    }; 
+    };
+
+The mode covers ``GetAudio`` too: the core routes audio calls through the same guard as ``GetFrame``
+(one unlocked instance for ``MT_NICE_FILTER``, instance ``thread_id % instance_count`` with its own
+lock for ``MT_MULTI_INSTANCE``, one locked instance for ``MT_SERIALIZED``). The C API
+(``AVS_CACHE_GET_MTMODE``) works the same way.
+
+Audio requests come from more than one thread when a filter calls ``child->GetAudio`` in its
+``GetFrame`` (a visualizer, an analyser) and the script has ``Prefetch``: the worker threads ask for the
+audio of the frames they process, while the host reads the audio from its own thread (ID 0).
+Requests then arrive out of order: two readers at different positions and the Prefetch order.
+Choose the mode by what the filter keeps between calls:
+
++-------------------------------------------+--------------------+-----------------------------------------------+
+| Audio filter                              | Mode               | Why                                           |
++===========================================+====================+===============================================+
+| Stateless: an output sample depends only  | MT_NICE_FILTER     | Any order and any thread give the same        |
+| on input samples (gain, format, channel   |                    | samples.                                      |
+| mapping, sample-by-sample curves)         |                    |                                               |
++-------------------------------------------+--------------------+-----------------------------------------------+
+| Stateful: continues from the previous     | MT_SERIALIZED,     | One history. MT_NICE_FILTER is a data race on |
+| request (resampler, IIR filter, delay     | plus an output     | the state. MT_MULTI_INSTANCE is safe, but     |
+| line, anything with a "next sample"       | history            | each instance sees a part of the requests,    |
+| position)                                 |                    | with jumps; the host (ID 0) shares an         |
+|                                           |                    | instance with worker N.                       |
++-------------------------------------------+--------------------+-----------------------------------------------+
+
+For the stateful case, serving the readers that are a bit behind matters more than the mode: without it,
+every backward request restarts the filter (a preroll, a different filter history), which is slow and
+can change the output. Keep the last few seconds of output in a ring buffer; a request behind the
+current position but inside the buffer is copied from it, only the part after the current position is
+computed. Do not store the warm-up of a restarted filter. Example: SSRC in ``plugins/Shibatch``
+(``ssrc-convert.cpp``), 4 seconds of history: in a host + visualizer script with ``Prefetch(8)`` it is
+bit-identical to a sequential read and faster than ``MT_MULTI_INSTANCE`` (13.5 s vs 18.5 s for 3000
+frames, see :doc:`SSRC <../corefilters/ssrc>`).
 
 
 CACHE_INFORM_NUM_THREADS
@@ -3574,4 +3608,3 @@ ____
 
 Back to :doc:`FilterSDK`
 
-$Date: 2026/10/19 10:00:00 $
