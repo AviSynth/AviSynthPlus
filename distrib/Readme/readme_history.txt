@@ -442,6 +442,14 @@ Bugfixes, same output on every CPU, OS and compiler:
 Bugfixes, crash or hang on unusual parameters or input:
   Most of them found by AddressSanitizer (ASan) builds: memory access outside the frame or the buffer, division by zero, endless
   loop. Most need an unusual parameter or input.
+- Fix: SSRC: the sample counts were int: a request of more than 2^31 samples (count x channels, e.g. 1.5 hours of
+  8 channel 48 kHz audio in one call) overflowed (UB). GetAudio splits a request into pieces of one second now;
+  the pieces continue each other, so nothing is computed twice. Also: when the source audio threw an error in the
+  middle of a request, the resampler was half fed but the position was not updated, so a retry at the same
+  position gave misaligned audio. Now an error marks SSRC for a restart on the next request and clears the
+  output history. And the "skip forward instead of restart" window is 10 seconds of output samples (it was
+  10 x the source rate, in output units: e.g. 13.8 s at 44.1 -> 32 kHz).
+  Existed since the SSRC rewrite (classic AviSynth 2.5, December 2003).
 - Fix: LoadPlugin("") and LoadCPlugin("") (an empty file name) terminated the whole program: GetFullPathNameWrapUtf8
   called the throwing std::filesystem::absolute, which throws on an empty path, and nothing caught it. It uses the
   error_code overload now and leaves the name as it is, the caller reports "Cannot load file ''".

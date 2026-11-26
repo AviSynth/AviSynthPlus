@@ -38,8 +38,8 @@
 typedef float REAL;
 
 #include <avisynth.h>
-#include <vector>
 #include "ssrc.h"
+#include "../common/audio_history.h"
 
 
 AVSValue __cdecl Create_SSRC(AVSValue args, void*, IScriptEnvironment* env);
@@ -66,17 +66,11 @@ public:
   static AVSValue __cdecl Create(AVSValue args, void*, IScriptEnvironment* env);
 
 private:
-  // Output history: the last hist_cap sample frames before next_sample, in a ring buffer.
-  // Valid range: [hist_end - hist_len, hist_end); hist_end == next_sample after each call.
-  // Frames before warm_pos (the first second of a new resampler) are not stored.
-  std::vector<SFLOAT> hist;
-  int64_t hist_cap = 0;
-  int64_t hist_end = 0;
-  int64_t hist_len = 0;
-  int64_t warm_pos = 0;
-  void HistReset(int64_t pos, int64_t warm);
-  void HistAppend(const SFLOAT* src, int64_t frames);
-  void HistRead(SFLOAT* dst, int64_t pos, int64_t frames) const;
+  // Output history: the last 4 seconds before next_sample. The first second of a new resampler
+  // (warm-up) is not stored.
+  AudioHistory hist;
+  bool force_restart = false; // set when a request failed halfway
+  void GetAudioPiece(void* buf, int64_t start, int64_t count, IScriptEnvironment* env);
 
   const int target_rate;
   int source_rate;

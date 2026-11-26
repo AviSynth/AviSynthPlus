@@ -292,6 +292,9 @@ Crash or hang on unusual parameters or input
 Some were found by AddressSanitizer (ASan) builds: memory access outside the frame or the buffer, division by zero, endless
 loop. Most need an unusual parameter or input.
 
+- Fix: SSRC: a request of more than 2^31 samples (all channels) overflowed an ``int`` count; requests are split
+  into one-second pieces now. After an error in the source audio SSRC restarts cleanly on the next request.
+  Existed since 2003.
 - Fix: ``LoadPlugin("")`` and ``LoadCPlugin("")`` (an empty file name) terminated the whole program (uncaught
   ``std::filesystem`` exception), now the usual "Cannot load file" error. Regression since 3.7.6.
 - Fix: SegmentedAVISource, SegmentedDirectShowSource: a file name without extension crashed the host, a name longer
