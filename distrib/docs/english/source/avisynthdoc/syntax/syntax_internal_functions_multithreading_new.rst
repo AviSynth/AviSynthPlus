@@ -76,7 +76,61 @@ MT Modes explained
     Experimental, no longer is needed. It was used only for MP_Pipeline, the filter is like a source filter 
     (no input clip parameter), internally multithreaded, and suffer heavy performance degradation from any 
     of the three regular mt modes. Really, this is a workaround. Available from AviSynth+ version r2440. 
-    Avisynth+ 3.6 has gained serious MT fixes from Neo fork, this mode is probably not needed anymore. 
+    Avisynth+ 3.6 has gained serious MT fixes from Neo fork, this mode is probably not needed anymore.
+
+MT modes and audio
+==================
+
+The MT mode applies to audio requests (``GetAudio``) exactly as to frame requests: the same guard
+picks the instance and takes the lock.
+
++-----------------------+---------------------------------------------------------------------------+
+| MT mode               | What a ``GetAudio`` call does                                             |
++=======================+===========================================================================+
+| MT_NICE_FILTER        | One instance, no lock: calls from different threads run at the same time. |
++-----------------------+---------------------------------------------------------------------------+
+| MT_MULTI_INSTANCE     | One instance per Prefetch thread, picked by the thread ID modulo the      |
+|                       | instance count, each with its own lock.                                   |
++-----------------------+---------------------------------------------------------------------------+
+| MT_SERIALIZED         | One instance, one lock: one call at a time.                               |
++-----------------------+---------------------------------------------------------------------------+
+
+Who calls ``GetAudio`` decides whether the mode matters:
+
+*   **The host** (VirtualDub, ffmpeg, AVSMeter, an encoder) reads the audio from its own thread.
+    Every call has the same thread ID (0), so all modes behave alike: one instance, sequential requests.
+*   **A filter that requests audio in its GetFrame**, e.g. an audio visualizer, ScriptClip with audio
+    functions, or anything that draws or analyses the audio of frame n: under Prefetch this runs in the
+    worker threads (IDs 1..N for ``Prefetch(N)``). Its ``GetAudio`` calls into the audio chain come from
+    different threads, at the positions of the frames being processed, while the host reads the same
+    audio at its own position.
+
+Then the audio filters see requests that are not in order: two readers at different positions, plus
+the order in which the Prefetch threads take frames. What follows from that:
+
+*   An audio filter **without state between calls** (Amplify, ConvertAudio, AudioBoost: each output sample
+    depends only on its input sample) works in any mode; ``MT_NICE_FILTER`` is the right one.
+*   An audio filter **with state between calls** (a resampler or filter that continues from the previous
+    request, e.g. SSRC) must not be ``MT_NICE_FILTER``: concurrent calls would share the state.
+
+    ``MT_MULTI_INSTANCE`` is safe but splits the requests: each instance sees only the requests of its
+    threads, with jumps between them, and each keeps its own history. The host's thread (ID 0) shares an
+    instance with worker N (N modulo N is 0). Every jump costs a restart if the filter cannot continue,
+    and the output can depend on which thread served which request.
+
+    ``MT_SERIALIZED`` keeps one history. It is fast only if the filter can serve a request that is a bit
+    behind its position without restarting, e.g. from a buffer of its last output. SSRC, SuperEQ and
+    TimeStretch do this since 3.7.7 (see :doc:`SSRC <../corefilters/ssrc>`,
+    :doc:`SuperEQ <../corefilters/supereq>`, :doc:`TimeStretch <../corefilters/timestretch>`).
+
+    Filters whose ``GetAudio`` keeps a temporary buffer in a member need a lock too, even if their output
+    does not depend on earlier requests. The built-in audio filters with such buffers (ConvertToMono,
+    GetChannel, MergeChannels, MixAudio, Normalize, ResampleAudio, EnsureVBRMP3Sync) are ``MT_SERIALIZED``;
+    the sample type conversions (ConvertAudioToFloat etc.) use a buffer per request since 3.7.7.
+
+``SetFilterMTMode`` works for audio filters as for video filters, e.g. to test the difference::
+
+    SetFilterMTMode("SSRC", MT_MULTI_INSTANCE, true)
 
 Prefetch
 ========
