@@ -92,6 +92,13 @@ Additions, changes:
   source audio makes it restart on the next request. Same test as for SSRC, SuperEQ instead of SSRC, 3000 frames:
     before: 80.5 s (a restart on nearly every request), host audio differs in 75% of the bytes
     now:    12.7 s, host audio bit-identical to a sequential read
+- TimeStretch: the same output history (4 seconds) and MT_SERIALIZED; requests are split into pieces of 8192
+  samples (int sample counts), an error in the source audio makes it restart on the next request. A restart
+  (seek) is still not sample-exact, as before (SoundTouch starts over from an approximate input position).
+  Same test with TimeStretch(tempo=110) instead of SSRC, 3000 frames:
+    before: 14.3 s, host audio differs from a sequential read in 94% of the bytes (a restart on nearly every
+            request, and every restart starts SoundTouch over)
+    now:    13.0 s, host audio bit-identical to a sequential read
 - Frame cache sizing (LruCache.h), new algorithm. Every cache starts empty and sizes itself:
   - Evicted frame numbers are remembered in a ghost list (hashed, max(1024, 4 x capacity) entries) with how many
     times each was evicted.

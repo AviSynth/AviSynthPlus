@@ -40,6 +40,7 @@
 #include <avisynth.h>
 #include <avs/minmax.h>
 #include <SoundTouch.h>
+#include "../common/audio_history.h"
 
 
 #define BUFFERSIZE 8192
@@ -58,6 +59,11 @@ private:
   int64_t next_sample;
   int64_t inputReadOffset;
   long double sample_multiplier; // 64bit mantissa!
+
+  // The last 4 seconds of output: readers that are behind (the host reading the audio while a filter
+  // requests it in GetFrame under Prefetch) are served from it, without a restart.
+  AudioHistory hist;
+  bool force_restart = false; // set when a request failed halfway
 
 public:
 static AVSValue __cdecl Create(AVSValue args, void*, IScriptEnvironment* env);
@@ -86,6 +92,8 @@ AVSsoundtouch(PClip _child, double _tempo, double _rate, double _pitch, const AV
   inputReadOffset = 0;  // Next input sample
   dst_samples_filled = 0;
 
+  hist.Init((int64_t)vi.audio_samples_per_second * 4, vi.AudioChannels());
+  hist.Reset(0, 0);
 }
 
 static void setSettings(SoundTouch* sampler, const AVSValue* args, IScriptEnvironment* env)
@@ -110,16 +118,61 @@ static void setSettings(SoundTouch* sampler, const AVSValue* args, IScriptEnviro
 
 }
 
-void __stdcall GetAudio(void* buf, int64_t start, int64_t count, IScriptEnvironment* env)
+// SoundTouch keeps its state between calls: one instance, one call at a time. GetAudio is called
+// from Prefetch threads too when a filter requests audio in GetFrame.
+int __stdcall SetCacheHints(int cachehints, int frame_range) override
 {
+  return cachehints == CACHE_GET_MTMODE ? MT_SERIALIZED : 0;
+}
 
-  if (start != next_sample) {  // Reset on seek
+void __stdcall GetAudio(void* buf, int64_t start, int64_t count, IScriptEnvironment* env) override
+{
+  // pieces of at most BUFFERSIZE: the sample counts below are int
+  const int nch = vi.AudioChannels();
+  SFLOAT* out = (SFLOAT*)buf;
+  try {
+    while (count > 0) {
+      const int64_t n = std::min(count, (int64_t)BUFFERSIZE);
+      GetAudioPiece(out, start, n, env);
+      out += n * nch;
+      start += n;
+      count -= n;
+    }
+  }
+  catch (...) {
+    // a child error can leave SoundTouch half fed: restart on the next request
+    force_restart = true;
+    hist.Reset(next_sample, next_sample);
+    throw;
+  }
+}
+
+private:
+void GetAudioPiece(SFLOAT* out, int64_t start, int64_t count, IScriptEnvironment* env)
+{
+  const int nch = vi.AudioChannels();
+
+  // behind the current position, but inside the output history: copy, no restart
+  if (!force_restart && start < next_sample && hist.Has(start)) {
+    const int64_t n = std::min(count, next_sample - start);
+    hist.Read(out, start, n);
+    if (n == count)
+      return;
+    out += n * nch; // the rest continues from next_sample
+    start += n;
+    count -= n;
+  }
+
+  if (start != next_sample || force_restart) {  // Reset on seek
     sampler->clear();
     next_sample = start;
     inputReadOffset = (int64_t)(sample_multiplier * start);  // Reset at new read position (NOT sample exact :( ).
     dst_samples_filled=0;
+    hist.Reset(start, start);
+    force_restart = false;
   }
 
+  void* buf = out;
   bool buffer_full = false;
   int samples_filled = 0;
 
@@ -160,9 +213,11 @@ void __stdcall GetAudio(void* buf, int64_t start, int64_t count, IScriptEnvironm
       } // End if no samples
     } // end if empty buffer
   } while (!buffer_full);
+  hist.Append(out, count);
   next_sample += count;
 }
 
+public:
 ~AVSsoundtouch()
 {
     delete[] dstbuffer;

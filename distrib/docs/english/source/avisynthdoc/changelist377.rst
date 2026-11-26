@@ -48,6 +48,8 @@ Additions, changes
   samples without a restart: bit-identical to a sequential read, and about 25% faster in that case.
 - SuperEQ: the same 4 second output history and ``MT_SERIALIZED``; in the same test 80.5 s -> 12.7 s, and the
   host audio is bit-identical to a sequential read.
+- TimeStretch: the same 4 second output history and ``MT_SERIALIZED``; in the same test the host audio is
+  bit-identical to a sequential read (it differed in 94% of the bytes).
 - Frame cache sizing: a cache grows when an evicted frame is requested again, but at most 32 slots in a row
   unless frames come back steadily (evicted at least twice); it gives slots back when only its front is used.
   AvsPmod bookmarks (30 bookmarks on QTGMC: 138 ms per jump in 3.7.6, cached from the 3rd cycle on) and stepping

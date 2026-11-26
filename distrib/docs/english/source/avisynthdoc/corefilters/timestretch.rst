@@ -244,6 +244,22 @@ Credits
     | Source: https://codeberg.org/soundtouch/soundtouch
 
 
+Seeking and multithreading
+--------------------------
+
+TimeStretch (SoundTouch) is a streaming filter: it continues from where the previous request ended. A
+request that starts somewhere else restarts SoundTouch from an approximate input position, so the audio after
+a seek is not sample-exact. Since 3.7.7 TimeStretch keeps the last 4 seconds of its output: a request behind
+the current position, inside that history, is copied from it and gives exactly the samples of a sequential
+read, without a restart.
+
+TimeStretch is ``MT_SERIALIZED``. This matters when a filter requests the audio in its ``GetFrame`` under
+Prefetch (e.g. an audio visualizer) while the host reads the audio too: before 3.7.7 nearly every request
+restarted SoundTouch, and the host audio differed from a sequential read in 94% of the bytes (test as in
+:doc:`SSRC <ssrc>`, ``TimeStretch(tempo=110)``); now it is bit-identical. See
+:doc:`MT modes and audio <../syntax/syntax_internal_functions_multithreading_new>`.
+
+
 Build instructions
 ------------------
 
@@ -261,6 +277,11 @@ Changelog
 +------------------+-------------------------------------------------------------------+
 | Version          | Changes                                                           |
 +==================+===================================================================+
+| AviSynth+ 3.7.7  || 4 second output history, MT_SERIALIZED: a reader that is behind  |
+|                  |  gets the sequential samples without a restart.                   |
+|                  || Requests split into pieces (int sample counts); restart after an |
+|                  |  error in the source audio.                                       |
++------------------+-------------------------------------------------------------------+
 | AviSynth+ 3.7.4  || SoundTouch library *source* is no longer part of AviSynth repo   |
 |                  || Actual version is 2.3.3                                          |
 |                  || Increase max nr. of channels from 16 to 32 (upstream)            |
