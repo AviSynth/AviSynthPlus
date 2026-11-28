@@ -250,6 +250,8 @@ Antialiaser::Antialiaser(int width, int height, const char fontname[], int size,
   soa_buf(nullptr), w_stride(0),
   chromaplacement(_chromaplacement),
   w(width), h(height), textcolor(_textcolor), halocolor(_halocolor),
+  alpha_gen(0), uv_prep_gen(0), uv_prep_mode(-1), uv_prep_uvw(0), uv_prep_x0(0), uv_prep_cw(0),
+  uv_prep_y0(0), uv_prep_y1(-1), uv_prep_ystep(1),
   dirty(true), interlaced(_interlaced),
   bold(_bold), italic(_italic), noaa(_noaa)
 {
@@ -508,77 +510,72 @@ void Antialiaser::ApplyPlanar_SoA(BYTE* buf, int pitch, int pitchUV, BYTE* bufU,
   const int xr_uv    = std::min((xr >> shiftX) + 1, uv_width - 1);
   const int yb_uv    = std::max(yb - stepY, 0);
   const int yt_uv    = std::min(yt + stepY, h - 1);
-  // row preparation functions take full-width luma mask rows and downsample to UV width with correct chroma placement, returning a pointer to the prepared row (which may be buf_ba or an internal static buffer).
-  // rowprep output buffers (unused for MASK444 — rowprep returns input ptr directly).
-  std::vector<uint16_t>& buf_ba = uv_buf_ba;
-  std::vector<uint16_t>& buf_u  = uv_buf_u;
-  std::vector<uint16_t>& buf_v  = uv_buf_v;
-
-  const uint16_t* uv_row_ptr = soa_buf + yb_uv * 4 * w_stride;
+  // Chroma rows of the mask (alpha, U, V), downsampled to UV width with the chroma placement kernel:
+  // prepared once per bitmap and mask mode, see PrepareChroma. Row r: [ba|u|v], index xs - xl_uv.
+  const int cw = xr_uv - xl_uv + 1;
+  if (cw <= 0 || yt_uv < yb_uv) return;
+  const uint16_t* prep_row = PrepareChroma(maskMode, uv_width, xl_uv, xr_uv, yb_uv, yt_uv, stepY);
   BYTE* bufU_row = bufU + pitchUV * (yb_uv >> shiftY);
   BYTE* bufV_row = bufV + pitchUV * (yb_uv >> shiftY);
-
-  // mask_pitch for 420 modes: next luma row of same plane is 4*w_stride elements ahead in SoA layout
-  const int soa_row_pitch = 4 * w_stride;
 
   // +1 * w_stride was already handled: Y
   if constexpr (bits_per_pixel == 8) {
     for (int y = yb_uv; y <= yt_uv; y += stepY) {
-      const uint16_t* ba_row = rowprep_fns[maskMode](uv_row_ptr,                soa_row_pitch, uv_width, y, h - 1 - y, buf_ba.data(), 0, 0, {});
-      const uint16_t* u_row  = rowprep_fns[maskMode](uv_row_ptr + 2 * w_stride, soa_row_pitch, uv_width, y, h - 1 - y, buf_u.data(),  0, 0, {});
-      const uint16_t* v_row  = rowprep_fns[maskMode](uv_row_ptr + 3 * w_stride, soa_row_pitch, uv_width, y, h - 1 - y, buf_v.data(),  0, 0, {});
+      const uint16_t* ba_row = prep_row;
+      const uint16_t* u_row  = prep_row + cw;
+      const uint16_t* v_row  = prep_row + 2 * cw;
       for (int xs = xl_uv; xs <= xr_uv; ++xs) {
-        const int ba = ba_row[xs];
+        const int ba = ba_row[xs - xl_uv];
         if (ba != 256) {
-          bufU_row[xs] = BYTE((bufU_row[xs] * ba + u_row[xs]) >> 8);
-          bufV_row[xs] = BYTE((bufV_row[xs] * ba + v_row[xs]) >> 8);
+          bufU_row[xs] = BYTE((bufU_row[xs] * ba + u_row[xs - xl_uv]) >> 8);
+          bufV_row[xs] = BYTE((bufV_row[xs] * ba + v_row[xs - xl_uv]) >> 8);
         }
       }
       bufU_row   += pitchUV;
       bufV_row   += pitchUV;
-      uv_row_ptr += stepY * 4 * w_stride;
+      prep_row   += 3 * cw;
     }
   } else if constexpr (bits_per_pixel >= 10 && bits_per_pixel <= 16) {
     for (int y = yb_uv; y <= yt_uv; y += stepY) {
-      const uint16_t* ba_row = rowprep_fns[maskMode](uv_row_ptr,                soa_row_pitch, uv_width, y, h - 1 - y, buf_ba.data(), 0, 0, {});
-      const uint16_t* u_row  = rowprep_fns[maskMode](uv_row_ptr + 2 * w_stride, soa_row_pitch, uv_width, y, h - 1 - y, buf_u.data(),  0, 0, {});
-      const uint16_t* v_row  = rowprep_fns[maskMode](uv_row_ptr + 3 * w_stride, soa_row_pitch, uv_width, y, h - 1 - y, buf_v.data(),  0, 0, {});
+      const uint16_t* ba_row = prep_row;
+      const uint16_t* u_row  = prep_row + cw;
+      const uint16_t* v_row  = prep_row + 2 * cw;
       uint16_t* pU = reinterpret_cast<uint16_t*>(bufU_row);
       uint16_t* pV = reinterpret_cast<uint16_t*>(bufV_row);
       for (int xs = xl_uv; xs <= xr_uv; ++xs) {
-        const int ba = ba_row[xs];
+        const int ba = ba_row[xs - xl_uv];
         if (ba != 256) {
-          const int addend_u = isRGB ? u_row[xs] << (bits_per_pixel - 8) : (text_addend_to_limited(u_row[xs]) << (bits_per_pixel - 8)) + 128;
-          const int addend_v = isRGB ? v_row[xs] << (bits_per_pixel - 8) : (text_addend_to_limited(v_row[xs]) << (bits_per_pixel - 8)) + 128;
+          const int addend_u = isRGB ? u_row[xs - xl_uv] << (bits_per_pixel - 8) : (text_addend_to_limited(u_row[xs - xl_uv]) << (bits_per_pixel - 8)) + 128;
+          const int addend_v = isRGB ? v_row[xs - xl_uv] << (bits_per_pixel - 8) : (text_addend_to_limited(v_row[xs - xl_uv]) << (bits_per_pixel - 8)) + 128;
           pU[xs] = (uint16_t)std::min((pU[xs] * ba + addend_u) >> 8, (1 << bits_per_pixel) - 1);
           pV[xs] = (uint16_t)std::min((pV[xs] * ba + addend_v) >> 8, (1 << bits_per_pixel) - 1);
         }
       }
       bufU_row   += pitchUV;
       bufV_row   += pitchUV;
-      uv_row_ptr += stepY * 4 * w_stride;
+      prep_row   += 3 * cw;
     }
   } else { // float UV
     // 32-bit float UV neutral chroma is 0.0f
     const float middle_shift = isRGB ? 0.0f : -uv8tof(0); // 128/255, the addends are not signed. Correction needed in and out
     constexpr float scale_1_per_256 = 1.0f / 256.0f;
     for (int y = yb_uv; y <= yt_uv; y += stepY) {
-      const uint16_t* ba_row = rowprep_fns[maskMode](uv_row_ptr,                soa_row_pitch, uv_width, y, h - 1 - y, buf_ba.data(), 0, 0, {});
-      const uint16_t* u_row  = rowprep_fns[maskMode](uv_row_ptr + 2 * w_stride, soa_row_pitch, uv_width, y, h - 1 - y, buf_u.data(),  0, 0, {});
-      const uint16_t* v_row  = rowprep_fns[maskMode](uv_row_ptr + 3 * w_stride, soa_row_pitch, uv_width, y, h - 1 - y, buf_v.data(),  0, 0, {});
+      const uint16_t* ba_row = prep_row;
+      const uint16_t* u_row  = prep_row + cw;
+      const uint16_t* v_row  = prep_row + 2 * cw;
       float* pU = reinterpret_cast<float*>(bufU_row);
       float* pV = reinterpret_cast<float*>(bufV_row);
       for (int xs = xl_uv; xs <= xr_uv; ++xs) {
-        const int ba = ba_row[xs];
+        const int ba = ba_row[xs - xl_uv];
         if (ba != 256) {
           const float ba_f = ba * scale_1_per_256;
-          pU[xs] = (pU[xs] + middle_shift) * ba_f + u_row[xs] * text_addend_to_float - middle_shift;
-          pV[xs] = (pV[xs] + middle_shift) * ba_f + v_row[xs] * text_addend_to_float - middle_shift;
+          pU[xs] = (pU[xs] + middle_shift) * ba_f + u_row[xs - xl_uv] * text_addend_to_float - middle_shift;
+          pV[xs] = (pV[xs] + middle_shift) * ba_f + v_row[xs - xl_uv] * text_addend_to_float - middle_shift;
         }
       }
       bufU_row   += pitchUV;
       bufV_row   += pitchUV;
-      uv_row_ptr += stepY * 4 * w_stride;
+      prep_row   += 3 * cw;
     }
   }
 }
@@ -599,6 +596,9 @@ void Antialiaser::ApplyYUY2(BYTE* buf, int pitch, MaskMode maskMode) {
   const int soa_row_pitch = 4 * w_stride;
   const uint16_t* row_ptr = soa_buf + yb * soa_row_pitch;
   buf += pitch * yb;
+  // chroma mask rows, prepared once per bitmap, see PrepareChroma; row r = luma row yb + r
+  const int cw = std::max(xr_uv - xl_uv + 1, 0);
+  const uint16_t* prep_row = PrepareChroma(maskMode, uv_width, xl_uv, xr_uv, yb, yt, 1);
 
   for (int y = yb; y <= yt; ++y) {
     const uint16_t* ba_y = row_ptr;
@@ -608,18 +608,19 @@ void Antialiaser::ApplyYUY2(BYTE* buf, int pitch, MaskMode maskMode) {
       if (ba != 256)
         buf[x * 2] = BYTE((buf[x * 2] * ba + ry_y[x]) >> 8);
     }
-    const uint16_t* ba_row = rowprep_fns[maskMode](row_ptr,                soa_row_pitch, uv_width, y, h - 1 - y, uv_buf_ba.data(), 0, 0, {});
-    const uint16_t* u_row  = rowprep_fns[maskMode](row_ptr + 2 * w_stride, soa_row_pitch, uv_width, y, h - 1 - y, uv_buf_u.data(),  0, 0, {});
-    const uint16_t* v_row  = rowprep_fns[maskMode](row_ptr + 3 * w_stride, soa_row_pitch, uv_width, y, h - 1 - y, uv_buf_v.data(),  0, 0, {});
+    const uint16_t* ba_row = prep_row;
+    const uint16_t* u_row  = prep_row + cw;
+    const uint16_t* v_row  = prep_row + 2 * cw;
     for (int xs = xl_uv; xs <= xr_uv; ++xs) {
-      const int ba = ba_row[xs];
+      const int ba = ba_row[xs - xl_uv];
       if (ba != 256) {
-        buf[xs * 4 + 1] = BYTE((buf[xs * 4 + 1] * ba + u_row[xs]) >> 8);
-        buf[xs * 4 + 3] = BYTE((buf[xs * 4 + 3] * ba + v_row[xs]) >> 8);
+        buf[xs * 4 + 1] = BYTE((buf[xs * 4 + 1] * ba + u_row[xs - xl_uv]) >> 8);
+        buf[xs * 4 + 3] = BYTE((buf[xs * 4 + 3] * ba + v_row[xs - xl_uv]) >> 8);
       }
     }
-    buf     += pitch;
-    row_ptr += soa_row_pitch;
+    buf      += pitch;
+    row_ptr  += soa_row_pitch;
+    prep_row += 3 * cw;
   }
 }
 
@@ -655,9 +656,39 @@ void Antialiaser::ApplyRGB_packed(BYTE* buf, int pitch)
 }
 
 
+// Returns the prepared chroma rows of the live rectangle, see uv_prep. Rebuilt only when the bitmap
+// (GetAlphaRect), the mask mode (frame chroma placement) or the requested rows change; the rows are
+// prepared with the full width row functions as before, so the result is the same.
+const uint16_t* Antialiaser::PrepareChroma(MaskMode maskMode, int uv_width, int xl_uv, int xr_uv, int y0, int y1, int ystep)
+{
+  const int cw = xr_uv - xl_uv + 1;
+  if (uv_prep_gen == alpha_gen && uv_prep_mode == (int)maskMode && uv_prep_uvw == uv_width && uv_prep_x0 == xl_uv &&
+      uv_prep_cw == cw && uv_prep_y0 == y0 && uv_prep_y1 == y1 && uv_prep_ystep == ystep)
+    return uv_prep.data();
+  const int rows = (cw > 0 && y1 >= y0) ? (y1 - y0) / ystep + 1 : 0;
+  uv_prep.resize((size_t)rows * 3 * std::max(cw, 0));
+  const int soa_row_pitch = 4 * w_stride;
+  for (int r = 0; r < rows; ++r) {
+    const int y = y0 + r * ystep;
+    const uint16_t* row_ptr = soa_buf + (size_t)y * soa_row_pitch;
+    const uint16_t* ba_row = rowprep_fns[maskMode](row_ptr,                soa_row_pitch, uv_width, y, h - 1 - y, uv_buf_ba.data(), 0, 0, {});
+    const uint16_t* u_row  = rowprep_fns[maskMode](row_ptr + 2 * w_stride, soa_row_pitch, uv_width, y, h - 1 - y, uv_buf_u.data(),  0, 0, {});
+    const uint16_t* v_row  = rowprep_fns[maskMode](row_ptr + 3 * w_stride, soa_row_pitch, uv_width, y, h - 1 - y, uv_buf_v.data(),  0, 0, {});
+    uint16_t* dst = uv_prep.data() + (size_t)r * 3 * cw;
+    std::copy(ba_row + xl_uv, ba_row + xl_uv + cw, dst);
+    std::copy(u_row  + xl_uv, u_row  + xl_uv + cw, dst + cw);
+    std::copy(v_row  + xl_uv, v_row  + xl_uv + cw, dst + 2 * cw);
+  }
+  uv_prep_gen = alpha_gen; uv_prep_mode = (int)maskMode; uv_prep_uvw = uv_width; uv_prep_x0 = xl_uv;
+  uv_prep_cw = cw; uv_prep_y0 = y0; uv_prep_y1 = y1; uv_prep_ystep = ystep;
+  return uv_prep.data();
+}
+
+
 void Antialiaser::GetAlphaRect()
 {
   dirty = false;
+  if (++alpha_gen == 0) alpha_gen = 1; // 0 means "nothing prepared"
   const int srcpitch = (w + 4 + 3) & -4;
 #if defined(INTEL_INTRINSICS) || defined(NEON_INTRINSICS)
   if (getalpharect_fn) {

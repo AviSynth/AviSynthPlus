@@ -145,7 +145,8 @@ Bugs in normal use
   frame 0 once more when the script was loaded (Subtitle/Text read ``_ChromaLocation`` there on 4:2:0/4:2:2/4:1:1/YUY2,
   plugins reading a frame in their constructor did the same): the caches in front grew to 1 slot and never shrank,
   and the slot's frame reference forced the copy. A cache that is never hit shrinks to 0 now. Three Subtitles on
-  1080p YV12: 3.7.6 0.79 ms, now 0.44 ms per frame (3.7.5: 0.27 ms). Regression since 3.7.6.
+  1080p YV12: 3.7.6 0.79 ms, now 0.44 ms per frame, 0.30 ms with the Subtitle optimization below (3.7.5: 0.27 ms).
+  Regression since 3.7.6.
 - Fix: near the ``SetMemoryMax`` limit, a growing cache took a slot from the least recently used cache using its own
   size instead of the other cache's size, so the other cache shrank too much or not at all. Existed since AviSynth+
   MT (2014).
@@ -420,6 +421,8 @@ Optimizations
   of functions (1332 names of a plugin set: 26 MB and 0.04 s, now 1 MB and 0.005 s). The list is the same.
 - Optimization: Text and Subtitle(gdi=false): luma loops skip empty bitmap bytes, chroma visits only the set bits
   of the bitmap. About 20-35% quicker (19 lines of text, frame copies excluded) without halo and fading.
+- Optimization: Subtitle (gdi=true) on subsampled formats and YUY2: the chroma mask rows are prepared once per rendered
+  text, not on every frame over the full width. Same output; three Subtitles on 1080p YV12 0.44 -> 0.29 ms per frame.
 - Optimization: x86 SSE2 (no SSE4.1) emulation of unsigned 16 bit min/max (Limiter, Blur/Sharpen, 10-14 bit
   resizers) and the pack + clamp-to-limit in the MSVC SSE2 build of the C resizer: fewer instructions.
 - Optimization: planar YUV <-> RGB conversions, C path (aarch64, no SIMD), exact 16 bit integer calculation: int32

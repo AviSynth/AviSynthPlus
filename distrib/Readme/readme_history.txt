@@ -19,7 +19,7 @@ https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/changelist377.html
   3.7.6). Details: "Prefetch" below.
 - Subtitle, Text and other in-place filters on 4:2:0/4:2:2/4:1:1 no longer copy the whole frame on every frame
   (regression of 3.7.6): a cache that is never hit shrinks to 0. Three Subtitles on 1080p YV12: 3.7.5 0.27 ms,
-  3.7.6 0.79 ms, r5024 1.0 ms, now 0.44 ms per frame.
+  3.7.6 0.79 ms, r5024 1.0 ms, now 0.30 ms per frame. Subtitle prepares its chroma mask rows once.
 
 20261123 3.7.6.r5024 (pre 3.7.7)
 --------------------------------
@@ -249,7 +249,8 @@ Bugfixes, bugs in normal use:
   hit. The slot kept a second reference to every frame, so the next filter could not write into it and had to
   copy it. A cache without any hit in a shrink window shrinks to 0 now. Plugins reading a frame in their
   constructor caused the same. 1080p YV12, BlankClip + three Subtitles: 3.7.5 0.27 ms, 3.7.6 0.79 ms,
-  r5024 1.0 ms, now 0.44 ms per frame (4:4:4 and Y8 were not affected: no chroma placement to read).
+  r5024 1.0 ms, now 0.44 ms per frame, 0.30 ms with the Subtitle optimization below (4:4:4 and Y8 were not
+  affected: no chroma placement to read).
   Regression since 3.7.6.
 - Fix: near the SetMemoryMax limit (MC_NodAndExpandCache), a growing cache took one slot from the least recently
   used cache of the device, but read the size of itself instead of that cache (cache-> instead of old_cache->), and
@@ -664,6 +665,11 @@ Optimizations:
 - Optimization: Text and Subtitle(gdi=false): non-fading luma loops skip empty bitmap bytes; chroma walks only the
   set bits of the bitmap, without branching on them; rectangle weights are computed once per column.
   About 20-35% quicker without halo and fading (19 lines of text, frame copies excluded).
+- Optimization: Subtitle (gdi=true) on subsampled formats and YUY2: the chroma mask rows (base alpha, U, V
+  filtered with the chroma placement kernel) are prepared once after the text is rendered and kept for the
+  following frames, instead of being prepared again on every frame over the full frame width. Output is the same
+  (bit-identical in 258 cases: all formats, placements, halo, edges; C, SSE4.1, AVX2). Three Subtitles on
+  1080p YV12: 0.44 -> 0.29 ms per frame; a large two-line subtitle 5-25% quicker.
 - Optimization: SSE2 emulation of the SSE4.1 _mm_min_epu16 / _mm_max_epu16 (used without SSE4.1 by Limiter,
   Blur/Sharpen and the 10-14 bit resizers): 2 instructions (saturating subtract trick) instead of 5
   (compare + blend). The pack + clamp-to-limit helpers in avs_simd_c.h (MSVC SSE2 build, e.g. the C resizer):
