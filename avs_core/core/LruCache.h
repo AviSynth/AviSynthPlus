@@ -56,6 +56,10 @@ enum LruLookupResult
 //   recorded. If every hit came from the front (deepest + SHRINK_SLACK < capacity), up to a quarter
 //   of the slots is given back. The window counts misses, not lookups: only new keys age the cache,
 //   hits in the front (a player re-reading its read-ahead) do not.
+//   A window without any hit shrinks below the slack, down to 0. A frame requested once more early
+//   on (a filter reading frame 0's properties in its constructor, e.g. _ChromaLocation) makes a cache
+//   grow to 1 slot; never hit again, that slot only holds a second reference to every frame, and the
+//   next in-place filter (MakeWritable: Subtitle, Levels..) has to copy the whole frame.
 //   A shrink can be wrong when the deep slots are needed only now and then, e.g. a script that
 //   alternates between two branches every few seconds. The first ghost hit after a shrink therefore
 //   restores the capacity from before the shrink in one step (not slot by slot, each slot costing a
@@ -206,7 +210,8 @@ private:
     if (window_misses < std::max<size_t>(SHRINK_WINDOW_MIN, cap * 4) * shrink_backoff)
       return;
     if (mode != CACHE_NO_RESIZE) {
-      const size_t need = window_max_depth + SHRINK_SLACK;
+      // no hit at all in the window: the slack is not needed either, the cache may go down to 0
+      const size_t need = window_max_depth == 0 ? 0 : window_max_depth + SHRINK_SLACK;
       if (need < cap) {
         const size_t target = std::max(need, cap - (cap + 3) / 4);
         if (shrunk_from == 0)

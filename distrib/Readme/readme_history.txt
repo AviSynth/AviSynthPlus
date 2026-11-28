@@ -17,6 +17,9 @@ https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/changelist377.html
   switches). Details: "Frame cache sizing" and the bugfix below.
 - Prefetch right after a source read by two filters a few frames apart prefetches again (r5024: 8x slower than
   3.7.6). Details: "Prefetch" below.
+- Subtitle, Text and other in-place filters on 4:2:0/4:2:2/4:1:1 no longer copy the whole frame on every frame
+  (regression of 3.7.6): a cache that is never hit shrinks to 0. Three Subtitles on 1080p YV12: 3.7.5 0.27 ms,
+  3.7.6 0.79 ms, r5024 1.0 ms, now 0.44 ms per frame.
 
 20261123 3.7.6.r5024 (pre 3.7.7)
 --------------------------------
@@ -116,7 +119,8 @@ Additions, changes:
   - Patterns whose frames come back only once, at a growing distance, stop after 32 slots: stepping back after
     playing (#379), Bob/Merge mixes (#270). Their added slots are never hit.
   - Shrink: over a window of max(64, 4 x capacity) misses the deepest hit position is noted; if all hits came from
-    the front (deepest + 8 < capacity), up to a quarter of the slots is given back.
+    the front (deepest + 8 < capacity), up to a quarter of the slots is given back. A window without any hit
+    shrinks below that slack, down to 0.
   - The first request for an evicted frame after a shrink restores the size from before the shrink at once and
     doubles that cache's shrink window (up to 64x). A script alternating between branches every few seconds does
     not pay the regrowth again at every switch (one recalculation per slot, a backward seek for a source filter).
@@ -235,8 +239,17 @@ Bugfixes, bugs in normal use:
   reads ahead) and by ChangeFPS 10-20 frames later. The source cache did not keep frames evicted only once, so
   every ChangeFPS request decoded again, a backward seek of the source to a keyframe.
   1080p H.264, 2400 frames, linear playback: 3.7.5 9.4-10.9 s, 3.7.6 218 s (225 ms per frame in the clip2
-  stretches), r5024 162 s (broken from the 3rd switch on), now 10.5-11.0 s.
-  With Prefetch(4) at the end: 3.7.6 23-48 s, now 10.7-11.1 s. See the frame cache sizing change above.
+  stretches), r5024 162 s (broken from the 3rd switch on), now 8.9 s (3.7.5 10.5 s in the same run).
+  With Prefetch(4) at the end: 3.7.6 23-48 s, now 8.8 s (3.7.5 9.4 s). See the frame cache sizing change above.
+  Regression since 3.7.6.
+- Fix: Subtitle, Text and any other in-place filter (MakeWritable) copied the whole frame on every frame behind a
+  filter that requested frame 0 once more at creation, e.g. a Subtitle on 4:2:0/4:2:2/4:1:1/YUY2 behind another
+  one: Subtitle and Text read the _ChromaLocation property of frame 0 when the script is loaded. That request made
+  the caches in front of them grow to 1 slot, and a cache of up to 8 slots never shrank, even if it was never
+  hit. The slot kept a second reference to every frame, so the next filter could not write into it and had to
+  copy it. A cache without any hit in a shrink window shrinks to 0 now. Plugins reading a frame in their
+  constructor caused the same. 1080p YV12, BlankClip + three Subtitles: 3.7.5 0.27 ms, 3.7.6 0.79 ms,
+  r5024 1.0 ms, now 0.44 ms per frame (4:4:4 and Y8 were not affected: no chroma placement to read).
   Regression since 3.7.6.
 - Fix: near the SetMemoryMax limit (MC_NodAndExpandCache), a growing cache took one slot from the least recently
   used cache of the device, but read the size of itself instead of that cache (cache-> instead of old_cache->), and

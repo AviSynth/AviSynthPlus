@@ -85,9 +85,10 @@ Every filter's cache starts empty and finds its size from the requests it sees.
 |                   | ChangeFPS in another ScriptClip branch) keep their frames.                       |
 +-------------------+----------------------------------------------------------------------------------+
 | Shrink            | When for a while all hits come from the front of the cache, up to a quarter of   |
-|                   | the slots is given back. If an evicted frame is requested after that, the size   |
-|                   | from before the shrink comes back at once and that cache shrinks less often      |
-|                   | (a script alternating between branches every few seconds).                       |
+|                   | the slots is given back; a cache without any hit goes down to 0. If an evicted   |
+|                   | frame is requested after that, the size from before the shrink comes back at     |
+|                   | once and that cache shrinks less often (a script alternating between branches    |
+|                   | every few seconds).                                                              |
 +-------------------+----------------------------------------------------------------------------------+
 | Caches below      | When a cache grows to keep a frame, the caches below it in the same request do   |
 |                   | not grow for it. ``CACHE_FAST_START``: they still store it at their current size |
@@ -118,7 +119,7 @@ Before and after (QTGMC(Preset="Fast").Prefetch(8), last pass, ms per requested 
 Two filters reading one source a few frames apart, in branches alternating every 5 seconds
 (``ScriptClip`` returning ``TDecimate()`` or ``ChangeFPS(24000,1001)`` of a 1080p H.264
 LWLibavVideoSource, 2400 frames played linearly): 3.7.6 218 s (a backward seek of the source for
-nearly every frame of the ChangeFPS branch), 3.7.7 10.5-11.0 s, 3.7.5 9.4-10.9 s.
+nearly every frame of the ChangeFPS branch), 3.7.7 8.9 s, 3.7.5 10.5 s (same run).
 
 From 3.6.1 to 3.7.6 ``CACHE_OPTIMAL_SIZE`` stopped lower caches from storing only after a cache grew;
 ``CACHE_FAST_START`` let every cache in the chain grow for the same frame. Since 3.7.7 the lower
