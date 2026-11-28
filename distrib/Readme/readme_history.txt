@@ -12,6 +12,9 @@ https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/changelist377.html
 20261126 3.7.6.r50xx (pre 3.7.7)
 --------------------------------
 - SSRC no longer leaks memory on seeking (existed since 2003)
+- Frame cache: two filters reading the same clip a few frames apart are cached again, e.g. a ScriptClip switching
+  between a TDecimate and a ChangeFPS branch of one source (regression of 3.7.6, r5024 still slow after a few
+  switches). Details: "Frame cache sizing" and the bugfix below.
 
 20261123 3.7.6.r5024 (pre 3.7.7)
 --------------------------------
@@ -105,17 +108,23 @@ Additions, changes:
   - A request for a frame evicted at least once adds one slot, but at most 32 in a row ("unproven" growth).
   - A request for a frame evicted at least twice proves steady reuse and resets that budget, so a cycle (bookmarks
     visited in turn, a range played again) is cached as a whole.
+  - A hit in a slot added by that unproven growth proves the slot: frames that come back only once, but always at
+    the same short distance, are kept. Example: two filters reading the same source a few frames apart, like
+    TDecimate's read-ahead and a ChangeFPS in another ScriptClip branch.
   - Patterns whose frames come back only once, at a growing distance, stop after 32 slots: stepping back after
-    playing (#379), Bob/Merge mixes (#270).
+    playing (#379), Bob/Merge mixes (#270). Their added slots are never hit.
   - Shrink: over a window of max(64, 4 x capacity) misses the deepest hit position is noted; if all hits came from
     the front (deepest + 8 < capacity), up to a quarter of the slots is given back.
+  - The first request for an evicted frame after a shrink restores the size from before the shrink at once and
+    doubles that cache's shrink window (up to 64x). A script alternating between branches every few seconds does
+    not pay the regrowth again at every switch (one recalculation per slot, a backward seek for a source filter).
   - When a cache grows to keep a frame, the caches below it in the same request do not grow for it. They still store
     it at their current size (CACHE_FAST_START, default), or do not store it (SetCacheMode(CACHE_OPTIMAL_SIZE)).
     From 3.6.1 to 3.7.6 CACHE_OPTIMAL_SIZE stopped the storing only after a growth and CACHE_FAST_START let the
     whole chain grow.
   The single per-frame threshold before could not tell these cases apart: "grow on the first re-request of an
   evicted frame" (up to 3.7.5) grew without limit in #270 and #379; "on the second" (3.7.6) left AvsPmod bookmarks
-  uncached.
+  and frames read again once by a second filter uncached.
   Measured with QTGMC(Preset="Fast").Prefetch(8) on a DV clip, AvsPmod access (script + RGB32 display output),
   last cycle (3.7.6 -> 3.7.7, with the Prefetch change below):
     30 bookmarks 100 frames apart, 6 cycles: 138 ms per jump, never cached -> 0 ms from the 3rd cycle, 284 MB
@@ -209,6 +218,19 @@ Bugfixes, bugs in normal use:
 - Fix: AvsPmod with 10 or more bookmarks on a slow script (QTGMC) recalculated every bookmark on every visit: the
   frame caches did not grow for them since the 3.7.6 change for #270/#379 (grow only for frames evicted twice).
   See the new frame cache sizing above. Regression since 3.7.6.
+- Fix: a script switching between two branches that read the same source a few frames apart played at full speed
+  in one branch and at a crawl (100% CPU) in the other. Example (doom9 AviSynth+ thread, p=2053022):
+    AudioDub(LWLibavVideoSource(source), LWLibavAudioSource(source))
+    global clip1 = TDecimate()
+    global clip2 = ChangeFPS(24000,1001)
+    ScriptClip(clip1, "(int(current_frame / 120) % 2 == 0) ? clip1 : clip2", after_frame=true, local=false)
+  In the clip2 stretches each source frame is read twice: by TDecimate (ScriptClip fetches clip1 first, TDecimate
+  reads ahead) and by ChangeFPS 10-20 frames later. The source cache did not keep frames evicted only once, so
+  every ChangeFPS request decoded again, a backward seek of the source to a keyframe.
+  1080p H.264, 2400 frames, linear playback: 3.7.5 9.4-10.9 s, 3.7.6 218 s (225 ms per frame in the clip2
+  stretches), r5024 162 s (broken from the 3rd switch on), now 10.5-11.0 s.
+  With Prefetch(4) at the end: 3.7.6 23-48 s, now 10.7-11.1 s. See the frame cache sizing change above.
+  Regression since 3.7.6.
 - Fix: near the SetMemoryMax limit (MC_NodAndExpandCache), a growing cache took one slot from the least recently
   used cache of the device, but read the size of itself instead of that cache (cache-> instead of old_cache->), and
   set the other cache's limit to that size - 1: it shrank too much, or not at all. Existed since AviSynth+ MT (2014).

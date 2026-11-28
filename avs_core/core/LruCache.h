@@ -41,16 +41,25 @@ enum LruLookupResult
 //   - A ghost hit on a key evicted at least twice (ghosted >= 2) proves steady reuse: the key keeps
 //     coming back at about the same distance (bookmark cycles, ranges played again). It resets
 //     'unproven', so growth can go on until the whole cycle fits.
+//   - A hit in a slot that unproven growth added proves that slot (and the ones before it): keys
+//     that come back once, but always at the same short distance, are served from it. Example:
+//     two filters reading the same source a few frames apart, like TDecimate's read-ahead and a
+//     ChangeFPS in another ScriptClip branch (doom9 p=2053022, broken since 3.7.6).
 //   - Patterns whose keys come back once, at an ever growing distance, never prove anything and stop
 //     after UNPROVEN_GROWTH slots: stepping back after playing forward (#379), Bob/Merge mixes
-//     (#270). Before, a per-key threshold had to choose between these and the bookmark case
-//     (ghosted > 0: unbounded growth in #270/#379; ghosted > 1 (3.7.6): bookmarks never cached).
+//     (#270): their added slots are never hit. Before, a per-key threshold had to choose between
+//     these and the bookmark case (ghosted > 0: unbounded growth in #270/#379; ghosted > 1 (3.7.6):
+//     bookmarks never cached, keys reused once at a constant distance never cached either).
 //
 // Shrink
 //   Over a window of max(SHRINK_WINDOW_MIN, 4 * capacity) misses the deepest hit position is
 //   recorded. If every hit came from the front (deepest + SHRINK_SLACK < capacity), up to a quarter
 //   of the slots is given back. The window counts misses, not lookups: only new keys age the cache,
 //   hits in the front (a player re-reading its read-ahead) do not.
+//   A shrink can be wrong when the deep slots are needed only now and then, e.g. a script that
+//   alternates between two branches every few seconds. The first ghost hit after a shrink therefore
+//   restores the capacity from before the shrink in one step (not slot by slot, each slot costing a
+//   recalculation, a seek for a source filter) and doubles the window (up to 64x) for this cache.
 //   Evicted frames go back to the frame registry and are reused by the next NewVideoFrame; their
 //   memory is only freed under memory pressure (ScriptEnvironment::ShrinkCache).
 //
@@ -145,6 +154,8 @@ private:
   size_t GhostCapacity = GHOST_MIN_CAPACITY;
 
   size_t unproven = 0;          // slots added since the last proof of steady reuse
+  size_t shrunk_from = 0;       // capacity before the last shrink, 0: no shrink since the last regrow
+  size_t shrink_backoff = 1;    // shrink window multiplier, doubled each time a shrink had to be undone
   size_t window_misses = 0;     // misses in the current shrink window
   size_t window_max_depth = 0;  // deepest hit position + 1 in the current shrink window
 
@@ -192,12 +203,15 @@ private:
   void ShrinkTick()
   {
     const size_t cap = MainCache.capacity();
-    if (window_misses < std::max<size_t>(SHRINK_WINDOW_MIN, cap * 4))
+    if (window_misses < std::max<size_t>(SHRINK_WINDOW_MIN, cap * 4) * shrink_backoff)
       return;
     if (mode != CACHE_NO_RESIZE) {
       const size_t need = window_max_depth + SHRINK_SLACK;
       if (need < cap) {
         const size_t target = std::max(need, cap - (cap + 3) / 4);
+        if (shrunk_from == 0)
+          shrunk_from = cap;
+        unproven = std::min(unproven, target);
         MainCache.resize(target);
         GhostFitCapacity();
 #ifdef AVS_CACHE_EXPERIMENT
@@ -300,8 +314,15 @@ public:
 
     if (found)
     {
-      if (!suppress)
+      if (!suppress) {
         window_max_depth = std::max(window_max_depth, hit_pos + 1);
+        // a hit in a slot added by unproven growth proves that slot and the ones before it
+        const size_t cap = MainCache.capacity();
+        if (hit_pos + 1 < cap)
+          unproven = std::min(unproven, cap - 1 - hit_pos);
+        else
+          unproven = 0;
+      }
       entry_ptr entry = *entryp;
 
       if (!block_for_completion && (entry->state != LRU_ENTRY_AVAILABLE))
@@ -365,7 +386,21 @@ public:
           unproven = 0; // steady reuse proven
         if (mode != CACHE_NO_RESIZE)
         {
-          if (unproven < UNPROVEN_GROWTH)
+          if (shrunk_from > MainCache.capacity())
+          {
+            // the last shrink was too early (e.g. a script alternating between branches):
+            // restore its slots at once and shrink less often from now on
+            MainCache.resize(shrunk_from);
+            GhostFitCapacity();
+            shrunk_from = 0;
+            shrink_backoff = std::min<size_t>(shrink_backoff * 2, 64);
+            window_misses = 0;
+            window_max_depth = 0;
+#ifdef AVS_CACHE_EXPERIMENT
+            stat_grows++;
+#endif
+          }
+          else if (unproven < UNPROVEN_GROWTH)
           {
             MainCache.resize(MainCache.capacity() + 1);
             GhostFitCapacity();

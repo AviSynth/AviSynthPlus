@@ -80,10 +80,14 @@ Every filter's cache starts empty and finds its size from the requests it sees.
 +-------------------+----------------------------------------------------------------------------------+
 | Proof             | ...unless a frame evicted at least twice comes back: the same frames keep        |
 |                   | returning (bookmarks visited in turn, a range played again). Then growth goes on |
-|                   | until the whole cycle fits.                                                      |
+|                   | until the whole cycle fits. A hit in one of the added slots proves that slot as  |
+|                   | well: two filters reading the same source a few frames apart (TDecimate and a    |
+|                   | ChangeFPS in another ScriptClip branch) keep their frames.                       |
 +-------------------+----------------------------------------------------------------------------------+
 | Shrink            | When for a while all hits come from the front of the cache, up to a quarter of   |
-|                   | the slots is given back.                                                         |
+|                   | the slots is given back. If an evicted frame is requested after that, the size   |
+|                   | from before the shrink comes back at once and that cache shrinks less often      |
+|                   | (a script alternating between branches every few seconds).                       |
 +-------------------+----------------------------------------------------------------------------------+
 | Caches below      | When a cache grows to keep a frame, the caches below it in the same request do   |
 |                   | not grow for it. ``CACHE_FAST_START``: they still store it at their current size |
@@ -110,6 +114,11 @@ Before and after (QTGMC(Preset="Fast").Prefetch(8), last pass, ms per requested 
 +--------------------------------------------+---------------------------+---------------------------+
 | Encoding 1000 frames (total time)          | 7655 ms, 413 MB           | 5639 ms, 301 MB           |
 +--------------------------------------------+---------------------------+---------------------------+
+
+Two filters reading one source a few frames apart, in branches alternating every 5 seconds
+(``ScriptClip`` returning ``TDecimate()`` or ``ChangeFPS(24000,1001)`` of a 1080p H.264
+LWLibavVideoSource, 2400 frames played linearly): 3.7.6 218 s (a backward seek of the source for
+nearly every frame of the ChangeFPS branch), 3.7.7 10.5-11.0 s, 3.7.5 9.4-10.9 s.
 
 From 3.6.1 to 3.7.6 ``CACHE_OPTIMAL_SIZE`` stopped lower caches from storing only after a cache grew;
 ``CACHE_FAST_START`` let every cache in the chain grow for the same frame. Since 3.7.7 the lower

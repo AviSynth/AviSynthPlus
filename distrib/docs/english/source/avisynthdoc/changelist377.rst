@@ -6,7 +6,9 @@ TL;DR
 The most important changes since 3.7.6; details in the sections below.
 
 - Frame cache and Prefetch: AvsPmod bookmarks are cached again (regression of 3.7.6), stepping back after playing
-  no longer eats memory (#379), Prefetch follows any constant step (SelectEven, playing backward), random seeking is quicker.
+  no longer eats memory (#379), Prefetch follows any constant step (SelectEven, playing backward), random seeking is quicker,
+  two filters reading one source a few frames apart (ScriptClip switching between a TDecimate and a ChangeFPS branch)
+  are cached again (regression of 3.7.6).
 - SSRC no longer leaks memory on seeking (existed since 2003).
 - Non-ASCII names on a non-UTF-8 code page work again: autoload of ``.avsi`` files (#462), ``LoadPlugin`` from a
   folder like ``C:\Videók\`` (regressions of 3.7.6); ``ScriptDir``/``ScriptName`` were cut on CJK and UTF-8 code pages.
@@ -51,7 +53,8 @@ Additions, changes
 - TimeStretch: the same 4 second output history and ``MT_SERIALIZED``; in the same test the host audio is
   bit-identical to a sequential read (it differed in 94% of the bytes).
 - Frame cache sizing: a cache grows when an evicted frame is requested again, but at most 32 slots in a row
-  unless frames come back steadily (evicted at least twice); it gives slots back when only its front is used.
+  unless frames come back steadily (evicted at least twice) or the added slots are hit; it gives slots back when only
+  its front is used, and takes them back at once (shrinking less often from then on) when they are needed again.
   AvsPmod bookmarks (30 bookmarks on QTGMC: 138 ms per jump in 3.7.6, cached from the 3rd cycle on) and stepping
   back after playing (#379: 2.4 GB and still growing, now 410 MB) are both cached; encoding is unchanged or faster.
   When a cache grows to keep a frame, the caches below it do not grow for it; ``SetCacheMode(CACHE_OPTIMAL_SIZE)``
@@ -131,6 +134,11 @@ Bugs in normal use
   (step 2: 30% quicker, step 4 and backward about 45% on QTGMC). Existed since AviSynth+ MT (2014).
 - Fix: AvsPmod with many bookmarks (10 or more on QTGMC) recalculated every bookmark on every visit since 3.7.6, the
   frame caches did not grow for them. Regression since 3.7.6, see the frame cache sizing change above.
+- Fix: a script switching between two branches that read the same source a few frames apart (``ScriptClip``
+  returning ``TDecimate()`` or ``ChangeFPS(24000,1001)`` of one LWLibavVideoSource) played the second branch at a
+  crawl, 100% CPU: the source cache did not keep frames read again only once, every request was a backward seek.
+  1080p, 2400 frames: 3.7.6 218 s, now 10.5-11.0 s (3.7.5: 9.4-10.9 s). Regression since 3.7.6, see the frame
+  cache sizing change above.
 - Fix: near the ``SetMemoryMax`` limit, a growing cache took a slot from the least recently used cache using its own
   size instead of the other cache's size, so the other cache shrank too much or not at all. Existed since AviSynth+
   MT (2014).
