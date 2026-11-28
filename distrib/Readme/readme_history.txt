@@ -25,6 +25,8 @@ https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/changelist377.html
   Dissolve with overlap 0: the last sample of the first clip no longer depends on the request. Details below.
 - DeleteFrame, DuplicateFrame: a frame number outside the clip is ignored (it deleted/duplicated the last or first
   frame).
+- ChangeFPS no longer makes Prefetch single threaded: a Prefetch(8) chain with ChangeFPS is up to 6x quicker.
+  Srestore and other stateful runtime scripts: put Prefetch before them, see below.
 
 20261123 3.7.6.r5024 (pre 3.7.7)
 --------------------------------
@@ -448,6 +450,26 @@ Bugfixes, bugs in normal use:
   the end deleted (duplicated) the last frame, a negative one frame 0, e.g. DeleteFrame(1000) on 100 frames gave 99.
   Such numbers are ignored now, so a generated frame list running past the end deletes nothing by mistake.
   Existed since classic AviSynth.
+- Fix: ChangeFPS under Prefetch ran the whole chain before it on one thread at a time: it was registered
+  MT_SERIALIZED (for its linear=true read-ahead state), and the serializing lock is held while ChangeFPS asks
+  its child for the frame. A Prefetch(8) script with a ChangeFPS anywhere after the heavy filters was as slow as
+  without Prefetch. ChangeFPS is MT_NICE_FILTER now; with linear=true it reads ahead only the frames no output
+  frame maps to (the dropped ones), so threads do not wait for each other's frames. Played in order on one thread
+  the child sees the same requests as before (checked at 1/2, 1/3, 24/30, 1 and 2 times the frame rate).
+  1280x720 Expr chain, Prefetch(8), 16 threads, ms per frame:
+                                       before   now   (same chain without ChangeFPS: 1.8)
+    ChangeFPS(same rate)                10.0    1.7
+    ChangeFPS(same rate, linear=false)   9.9    1.7
+    ChangeFPS(2x)                        3.9    1.6
+    ChangeFPS(1/2)                      18.0    2.7
+  Scripts with ChangeFPS in them: Srestore, FrameRateConverter, Mrestore, FixBlendIVTC, NTSC_tools, ASTDR,
+  SoftSharpen.
+  Note: filters keeping runtime state between frames (Srestore, ScriptClip with global variables) need their
+  frames in order, so Prefetch goes before them: QTGMC().Prefetch(8).Srestore(). The ChangeFPS lock did not make
+  QTGMC().Srestore().Prefetch(8) right either: 123-137 of 450 frames differed from the single threaded output
+  (now 144-160), different in each run. QTGMC().Prefetch(8).Srestore() gives the single threaded output, in
+  5.8-7.0 s (PAL Hi8, 450 frames, QTGMC(Preset="Fast"); 16.2 s single threaded).
+  Existed since AviSynth+ MT (2014).
 
 Bugfixes, accuracy: rounding, limited range levels:
   Output changes by a rounding step; the values now match ConvertBits and the other paths.
@@ -630,6 +652,8 @@ Bugfixes, crash or hang on unusual parameters or input:
   1 MB, the usual stack size of a Windows program, it overflowed. E.g. 5.1 48 kHz at fps 0.5 (a slide show with
   2 s per image), or 5.1 96 kHz at 1 fps. The buffers are on the heap now.
   Existed since classic AviSynth.
+- Fix: ChangeFPS(0) (numerator 0) crashed with an integer division by zero (linear=true, the default); now an
+  error, as a 0 denominator. Existed since classic AviSynth.
 
 Bugfixes, undefined behaviour, NaN parameters, cosmetics:
   Undefined behaviour (UB): an operation whose result the C++ standard leaves open, e.g. a NaN converted to an

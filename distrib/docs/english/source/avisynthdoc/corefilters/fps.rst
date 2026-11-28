@@ -228,7 +228,13 @@ ways, as documented below.
 .. describe:: linear
 
     If *true* (the default), this will make AviSynth request frames in a linear
-    fashion when skipping frames.
+    fashion when skipping frames: the frames that ChangeFPS drops are requested
+    from the source too (up to 9 of them, when the frames are played in order),
+    for sources which decode badly when seeking.
+
+    Under :doc:`Prefetch <../syntax/syntax_internal_functions_multithreading_new>`
+    (since v3.7.7, ChangeFPS runs on all threads) only the dropped frames are read
+    ahead; the other source frames are made by the threads which need them.
 
     Default: true
 
@@ -388,6 +394,10 @@ Changelog
 +-----------------+------------------------------------------------------------+
 | Version         | Changes                                                    |
 +=================+============================================================+
+| AviSynth+ 3.7.7 | ChangeFPS: runs on all Prefetch threads (MT_NICE_FILTER,   |
+|                 | was MT_SERIALIZED). ``linear=true`` reads ahead only the   |
+|                 | dropped frames. ChangeFPS(0) gives an error (crashed).     |
++-----------------+------------------------------------------------------------+
 | AviSynth+ r2632 | ConvertFPS: added 10-32bits support.                       |
 +-----------------+------------------------------------------------------------+
 | AviSynth 2.5.7  || AssumeFPS, ChangeFPS, ConvertFPS: added preset option.    |

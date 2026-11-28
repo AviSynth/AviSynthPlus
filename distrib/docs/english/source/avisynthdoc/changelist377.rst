@@ -250,6 +250,11 @@ Bugs in normal use
   deleted only frame 1. Existed since 2.5.8.
 - Fix: DeleteFrame, DuplicateFrame: a frame number outside the clip is ignored; it deleted (duplicated) the last
   frame, or frame 0 for a negative number. Existed since classic AviSynth.
+- Fix: ChangeFPS made Prefetch single threaded: it was ``MT_SERIALIZED`` and held the lock while the filters before
+  it made the frame. Now ``MT_NICE_FILTER``; ``linear=true`` reads ahead only the dropped frames. A 1280x720
+  ``Prefetch(8)`` chain with ``ChangeFPS`` at the same rate: 10.0 -> 1.7 ms per frame. Existed since AviSynth+ MT (2014).
+  Srestore (and other scripts keeping state in globals) need their frames in order: use
+  ``QTGMC().Prefetch(8).Srestore()``; ``QTGMC().Srestore().Prefetch(8)`` gave wrong frames before this change too.
 
 Accuracy: rounding, limited range levels
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -380,6 +385,7 @@ loop. Most need an unusual parameter or input.
 - Fix: Histogram ``"audiolevels"``: stack overflow (the host crashed) on a low frame rate with a high sample rate
   or many channels, when one frame's audio was above about 1 MB: e.g. 5.1 48 kHz at fps 0.5 (2 s per image), or
   5.1 96 kHz at 1 fps. Existed since classic AviSynth.
+- Fix: ``ChangeFPS(0)`` crashed (integer division by zero), now an error. Existed since classic AviSynth.
 
 Undefined behaviour, NaN or degenerated parameters, cosmetics
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

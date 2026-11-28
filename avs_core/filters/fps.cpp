@@ -505,6 +505,8 @@ ChangeFPS::ChangeFPS(PClip _child, unsigned new_numerator, unsigned new_denomina
 {
   if (new_denominator == 0)
     env->ThrowError("ChangeFPS: Denominator cannot be 0 (zero).");
+  if (new_numerator == 0)
+    env->ThrowError("ChangeFPS: Numerator cannot be 0 (zero)."); // a divisor below
 
   a = int64_t(vi.fps_numerator) * new_denominator;
   b = int64_t(vi.fps_denominator) * new_numerator;
@@ -526,15 +528,19 @@ PVideoFrame __stdcall ChangeFPS::GetFrame(int n, IScriptEnvironment* env)
   int getframe = int((n * a) / b); // Use Floor! - Which frame to get next?
 
   if (linear) {
-    if ((lastframe < (getframe-1)) && (getframe - lastframe < 10)) {  // Do not decode more than 10 frames
-      while (lastframe < (getframe-1)) {
-        lastframe++;
-        PVideoFrame p = child->GetFrame(lastframe, env);  // If MSVC optimizes this I'll kill it ;)
-      }
+    // Let the child see the frames which no output frame maps to (dropped ones), from the source frame of
+    // output frame n-1 (or the last frame fetched, if later) up to getframe. Played in order on one thread,
+    // this is the range since the last request; under Prefetch the frames of other output frames are not
+    // fetched here, they are being made by other threads.
+    const int last = lastframe.load(std::memory_order_relaxed);
+    if ((last < (getframe-1)) && (getframe - last < 10)) {  // Do not decode more than 10 frames
+      const int prev = n > 0 ? int(((n - 1) * a) / b) : -1;
+      for (int f = max(last, prev) + 1; f < getframe; f++)
+        PVideoFrame p = child->GetFrame(f, env);  // fetched for the source's sake, not used
     }
   }
 
-  lastframe = getframe;
+  lastframe.store(getframe, std::memory_order_relaxed);
   return child->GetFrame(getframe , env );
 }
 

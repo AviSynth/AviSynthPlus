@@ -35,6 +35,7 @@
 #define __FPS_H__
 
 #include <stdint.h>
+#include <atomic>
 #include <avisynth.h>
 #include "../core/internal.h"
 
@@ -84,8 +85,9 @@ public:
 
   int __stdcall SetCacheHints(int cachehints, int frame_range) override {
     AVS_UNUSED(frame_range);
-    //todo: not really sure if it has to be serialized or can do with multiple instances
-    return cachehints == CACHE_GET_MTMODE ? MT_SERIALIZED : 0;
+    // The output frame depends on n only; lastframe only steers the linear read-ahead (atomic, a skipped
+    // frame may be requested twice by two threads, the cache in front of the child serves the second).
+    return cachehints == CACHE_GET_MTMODE ? MT_NICE_FILTER : 0;
   }
 
   static AVSValue __cdecl Create(AVSValue args, void*, IScriptEnvironment* env);
@@ -96,7 +98,7 @@ public:
 private:
   int64_t a, b;
   bool linear;
-  int lastframe;
+  std::atomic<int> lastframe;
 };
 
 
