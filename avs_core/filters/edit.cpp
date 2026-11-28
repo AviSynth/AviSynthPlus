@@ -49,6 +49,8 @@
 #include <avs/alignment.h>
 #include <stdint.h>
 #include <utility>
+#include <algorithm>
+#include <vector>
 
 
 
@@ -360,33 +362,17 @@ bool DeleteFrame::GetParity(int n)
 AVSValue __cdecl DeleteFrame::Create(AVSValue args, void*, IScriptEnvironment* env)
 {
   AVS_UNUSED(env);
-  const int n = args[1].ArraySize();
-  int m = n-1;
-  int *frames = new int[n];
+  // Frame numbers of the source clip; a frame given more than once is deleted once.
+  std::vector<int> frames;
+  for (int i = 0; i < args[1].ArraySize(); ++i)
+    frames.push_back(args[1][i].AsInt());
+  std::sort(frames.begin(), frames.end());
+  frames.erase(std::unique(frames.begin(), frames.end()), frames.end());
 
-  frames[0] = args[1][0].AsInt();
-  for (int i=1; i<n; ++i) {
-    frames[i] = args[1][i].AsInt();
-    // Bubble insert
-    for (int j=0; j<i; ++j) {
-      // Remove duplicates
-      if (frames[i] == frames[j]) {
-        m -= 1;
-        frames[i] = INT_MAX;
-        break;
-      }
-      else if (frames[i] < frames[j]) {
-        const int t = frames[j];
-        frames[j] = frames[i];
-        frames[i] = t;
-      }
-    }
-  }
+  // highest first: a deletion does not move the lower frame numbers
   PClip result = args[0].AsClip();
-  for (int k=m; k>=0; --k)
-    result = new DeleteFrame(frames[k], result);
-
-  delete[] frames;
+  for (auto it = frames.rbegin(); it != frames.rend(); ++it)
+    result = new DeleteFrame(*it, result);
   return result;
 }
 
@@ -765,6 +751,15 @@ void Dissolve::GetAudio(void* buf, int64_t start, int64_t count, IScriptEnvironm
   child->GetAudio(buf, start, count, env);
   child2->GetAudio(audbuffer, start - audio_fade_start, count, env);
 
+  if (audio_overlap <= 0) {
+    // no dissolve region (overlap 0): the first clip up to audio_fade_start, the second from there,
+    // the same as when the request does not span the switchover
+    const int64_t count1 = clamp(audio_fade_start - start, (int64_t)0, count);
+    const size_t bytes1 = (size_t)vi.BytesFromAudioSamples(count1);
+    memcpy((BYTE*)buf + bytes1, audbuffer + bytes1, bytes - bytes1);
+    return;
+  }
+
   const int nch = vi.AudioChannels();
   const int countXnch = (int)count*nch;
   const int denominator = audio_overlap;
@@ -1033,22 +1028,30 @@ Loop::Loop(PClip _child, int times, int _start, int _end, IScriptEnvironment* en
   start = clamp(start,0,vi.num_frames-1);
   end = clamp(end,start,vi.num_frames-1);
   frames = end-start+1;
+
+  // Audio follows the video: pass k starts at the sample of output frame start + k * frames, so with a
+  // fractional sample count per frame (48000 Hz at 30000/1001 fps) the passes are not all the same length
+  // and the audio stays within one sample of the video. Without video the whole clip is looped.
+  const int64_t child_samples = vi.num_audio_samples;
+  aud_by_frames = vi.HasVideo();
+  if (aud_by_frames) {
+    aud_start = vi.AudioSamplesFromFrames(start);
+    aud_span = vi.AudioSamplesFromFrames(start + frames) - aud_start;
+  }
+  else {
+    aud_start = 0;
+    aud_span = child_samples;
+  }
+  aud_out_end = aud_start;
+
   if (times<0) { // Loop nearly forever
     vi.num_frames = 10000000;
-    end = vi.num_frames;
-  if (vi.HasAudio()) {
-    if (vi.HasVideo()) {
-    aud_start = vi.AudioSamplesFromFrames(start);
-    aud_end = vi.AudioSamplesFromFrames(end+1) - 1; // This is the output end sample
-    aud_count = vi.AudioSamplesFromFrames(frames); // length of each loop in samples
-    } else {
-    // start and end frame numbers are meaningless without video
-    aud_start = 0;
-    aud_count = vi.num_audio_samples;
-    aud_end = Int32x32To64(400000, vi.audio_samples_per_second);
+    end = vi.num_frames - 1;
+    if (vi.HasAudio()) {
+      // without video: start and end frame numbers are meaningless, 400000 seconds
+      aud_out_end = aud_by_frames ? vi.AudioSamplesFromFrames(vi.num_frames) : Int32x32To64(400000, vi.audio_samples_per_second);
+      vi.num_audio_samples = aud_out_end;
     }
-    vi.num_audio_samples = aud_end+1;
-  }
   }
   else {
     vi.num_frames += (times-1) * frames;
@@ -1057,20 +1060,21 @@ Loop::Loop(PClip _child, int times, int _start, int _end, IScriptEnvironment* en
       env->ThrowError("Loop: Maximum number of frames exceeded.");
 
     end = start + times * frames - 1;
-  if (vi.HasAudio()) {
-    if (vi.HasVideo()) {
-    aud_start = vi.AudioSamplesFromFrames(start);
-    aud_end = vi.AudioSamplesFromFrames(end+1) - 1; // This is the output end sample
-    aud_count = vi.AudioSamplesFromFrames(frames); // length of each loop in samples
-    } else {
-    // start and end frame numbers are meaningless without video
-    aud_start = 0;
-    aud_count = vi.num_audio_samples;
-    aud_end = vi.num_audio_samples * times;
+    if (vi.HasAudio()) {
+      aud_out_end = aud_by_frames ? vi.AudioSamplesFromFrames(end + 1) : aud_span * times;
+      // the rest of the clip after the loop follows its last pass
+      vi.num_audio_samples = std::max<int64_t>(0, child_samples - (aud_start + aud_span) + aud_out_end);
     }
-    vi.num_audio_samples += (times-1) * aud_count;
   }
-  }
+}
+
+
+// output sample where loop pass k starts
+int64_t Loop::PassStart(int64_t k) const
+{
+  if (aud_by_frames)
+    return vi.AudioSamplesFromFrames((int)(start + k * frames));
+  return aud_start + k * aud_span;
 }
 
 
@@ -1086,36 +1090,44 @@ bool Loop::GetParity(int n)
 }
 
 void Loop::GetAudio(void* buf, int64_t start, int64_t count, IScriptEnvironment* env) {
-  int64_t get_count, get_start;
   const int bpas = vi.BytesPerAudioSample();
   char* samples = (char*)buf;
 
+  // Each piece is mapped on its own: the result does not depend on how the request is split.
   while (count > 0) {
-  if (start > aud_end) {   // tail of clip
-    get_start = aud_start + aud_count + start - (aud_end+1);
-    get_count = count;
-  }
-  else {
-    if (start > aud_start) // loop part of clip
-    get_start = (start - aud_start) % aud_count + aud_start;
-    else                   // head of clip
-    get_start = start;
-
-    get_count = aud_count - (get_start - aud_start); // count to end of next iteration
-
-    if (get_start+get_count > aud_end+1) // loop(0) case
-    get_count = aud_end+1 - get_start;
-    else if (start+get_count > aud_end)
-    get_count = count; // if is last iteration do all of remainder
-
+    int64_t get_start, get_count;
+    if (aud_span <= 0) {               // nothing to loop
+      get_start = start;
+      get_count = count;
+    }
+    else if (start < aud_start) {      // head of clip
+      get_start = start;
+      get_count = aud_start - start;
+    }
+    else if (start >= aud_out_end) {   // tail of clip, after the last pass
+      get_start = aud_start + aud_span + (start - aud_out_end);
+      get_count = count;
+    }
+    else {                             // loop part: find the pass
+      int64_t k;
+      if (aud_by_frames)
+        k = std::max<int64_t>(0, (int64_t)(vi.FramesFromAudioSamples(start) - this->start) / frames);
+      else
+        k = (start - aud_start) / aud_span;
+      while (k > 0 && PassStart(k) > start) --k;
+      while (PassStart(k + 1) <= start) ++k;
+      const int64_t pass_start = PassStart(k);
+      const int64_t pass_end = std::min(PassStart(k + 1), aud_out_end);
+      get_start = aud_start + (start - pass_start);
+      get_count = pass_end - start;
+    }
     if (get_count > count) get_count = count;
-  }
 
-  child->GetAudio(samples, get_start, get_count, env);
+    child->GetAudio(samples, get_start, get_count, env);
 
-  samples += get_count * bpas;  // update dest start pointer
-  start   += get_count;
-  count   -= get_count;
+    samples += get_count * bpas;  // update dest start pointer
+    start   += get_count;
+    count   -= get_count;
   }
 }
 

@@ -242,6 +242,12 @@ Bugs in normal use
   (e.g. ``x = last``). Prefetch worker threads could still be running while the environment
   deleted the script functions (a ScriptClip calling a user function, also from ``.avsi`` files) and the
   filter buffers freed at exit (e.g. Levels lookup tables). These are now released after the worker threads end.
+- Fix: Loop with audio, when a frame is not a whole number of samples (29.97 fps at 48000 Hz): each pass took the
+  rounded-down audio length, the audio drifted against the video (``Loop(1000,2,2)``: 12.5 ms at the loop end), the
+  clip was short, and the samples after the loop depended on the request size. Each pass now starts at the sample of
+  its first frame. ``Loop()``: the audio is no longer one frame longer than the video. Existed since classic AviSynth.
+- Fix: DeleteFrame with a repeated frame number followed by a smaller one kept a frame: ``DeleteFrame(5, 5, 5, 1)``
+  deleted only frame 1. Existed since 2.5.8.
 
 Accuracy: rounding, limited range levels
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -292,6 +298,8 @@ comparing them, and by the sanitizer builds (planes left unset kept the content 
   strictly as in the formula of :doc:`Tone <corefilters/tone>`. The difference was about 1e-12 at 440 Hz,
   inaudible, but it made the output depend on the read pattern. The output is now deterministic for tests.
   Existed since 2.5.4.
+- Fix: Dissolve with overlap 0 (``FadeOut0(0)``..): the last audio sample of the first clip came from the second clip
+  (its sample -1) when a request covered the switchover. Existed since classic AviSynth.
 - Fix: Expr: ``pow`` with a negative base, x86 JIT: it gave 2.4e38 on any power which was not a constant 2, 3 or 4. Now it follows
   IEEE 754 as the C paths do: an integer power has a real result (``-2 ^ 3`` is -8), a fractional power is NaN. Also
   ``0 ^ 0.25`` was 3.3e-10, now 0. Results of a positive base are not changed.

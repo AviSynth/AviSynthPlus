@@ -24,6 +24,10 @@ Syntax and Parameters
     If needed, use :ref:`ShowFrameNumber` before **DeleteFrame** to make sure
     the right frames are selected.
 
+    The numbers are frame numbers of the source clip, in any order: deleting one frame
+    does not renumber the others. A frame given more than once is deleted once.
+    ``DeleteFrame(5, 5, 5, 1)`` deletes frames 1 and 5 (3.7.6 deleted only frame 1).
+
 
 Examples
 --------
@@ -57,5 +61,7 @@ Changelog
 +================+======================================+
 | AviSynth 2.5.8 | Added support for multiple arguments |
 +----------------+--------------------------------------+
-
-$Date: 2022/03/02 19:42:53 $
+| AviSynth+      | A repeated frame number followed by  |
+| 3.7.7          | a smaller one no longer keeps a      |
+|                | frame                                |
++----------------+--------------------------------------+

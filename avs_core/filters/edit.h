@@ -273,8 +273,11 @@ public:
 	static AVSValue __cdecl Create(AVSValue args, void*, IScriptEnvironment* env);
 private:
 	int   frames,    start,     end;
-  int64_t aud_count, aud_start, aud_end;
+  // audio: source loop [aud_start, aud_start + aud_span), output loop [aud_start, aud_out_end)
+  int64_t aud_start, aud_span, aud_out_end;
+  bool aud_by_frames; // with video: pass k starts at the audio sample of frame start + k * frames
 	int convert(int n);
+  int64_t PassStart(int64_t k) const;
 };
 
 

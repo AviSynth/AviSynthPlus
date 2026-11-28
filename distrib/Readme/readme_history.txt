@@ -9,7 +9,7 @@ For online documentation check https://avisynthplus.readthedocs.io/en/latest/
 Actual:
 https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/changelist377.html
 
-20261126 3.7.6.r50xx (pre 3.7.7)
+20261128 3.7.6.r50xx (pre 3.7.7)
 --------------------------------
 - SSRC no longer leaks memory on seeking (existed since 2003)
 - Frame cache: two filters reading the same clip a few frames apart are cached again, e.g. a ScriptClip switching
@@ -20,6 +20,9 @@ https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/changelist377.html
 - Subtitle, Text and other in-place filters on 4:2:0/4:2:2/4:1:1 no longer copy the whole frame on every frame
   (regression of 3.7.6): a cache that is never hit shrinks to 0. Three Subtitles on 1080p YV12: 3.7.5 0.27 ms,
   3.7.6 0.79 ms, r5024 1.0 ms, now 0.30 ms per frame. Subtitle prepares its chroma mask rows once.
+- Loop: the audio follows the video when a frame is not a whole number of samples (29.97 fps at 48000 Hz), and no
+  longer depends on how it is requested. DeleteFrame with a repeated frame number deletes all the listed frames.
+  Dissolve with overlap 0: the last sample of the first clip no longer depends on the request. Details below.
 
 20261123 3.7.6.r5024 (pre 3.7.7)
 --------------------------------
@@ -425,6 +428,20 @@ Bugfixes, bugs in normal use:
   A ScriptClip calling a user function (also one from an .avsi file) then crashed on the deleted function body
   (access violation or "abort() has been called"). Now the AtExit functions run after the variables are cleared and
   the worker threads have ended.
+- Fix: Loop on a clip with video and audio, when a frame is not a whole number of samples (48000 Hz at 29.97 fps is
+  1601.6 samples per frame, 44100 Hz at 24 fps 1837.5): every pass took the audio length of the looped frames
+  rounded down, so the audio slipped against the video in each pass, and the clip came out short. The samples after
+  the loop also depended on how the audio was requested: a request reaching past the last pass read on from where
+  it was, a request starting after it read from the loop end. Pass k now starts at the audio sample of its first
+  frame (start + k * frames), the audio stays within one sample of the video, and the output is the same for any
+  request size. Loop(1000, 2, 2) at 29.97 fps, 48000 Hz: the audio ran 0.6 sample early per pass, 600 samples
+  (12.5 ms) at the loop end, the clip 599 samples short, and 5000 of 10000 samples read after the loop differed
+  between one request and requests of 1000. Loop() (endless): the audio was one frame longer than the video.
+  Existed since classic AviSynth.
+- Fix: DeleteFrame with a frame number given more than once, followed by a smaller number, kept a frame:
+  DeleteFrame(5, 5, 5, 1) deleted only frame 1 (9 of 10 frames left, now 8). Frame numbers are those of the source
+  clip; a frame given more than once is deleted once. DeleteFrame(3, 3, 1) and lists without repeats were right.
+  Existed since 2.5.8 (more than one frame number).
 
 Bugfixes, accuracy: rounding, limited range levels:
   Output changes by a rounding step; the values now match ConvertBits and the other paths.
@@ -483,6 +500,9 @@ Bugfixes, same output on every CPU, OS and compiler:
   strictly as in the formula of the Tone documentation. The difference was about 1e-12 at 440 Hz, inaudible,
   but it made the output depend on the read pattern. The output is now deterministic for tests.
   Existed since 2.5.4.
+- Fix: Dissolve with overlap 0 (also FadeOut0(0), FadeIn0(0)..): the last audio sample of the first clip was taken
+  from the second clip (its sample -1, silence for most sources) when a request covered the switchover, and from the first
+  clip otherwise. Now it is always from the first clip. Existed since classic AviSynth.
 - Fix: Expr: pow with a negative base, x86 JIT: it gave 2.4e38 on any power which was not a constant 2, 3 or 4. Now it follows
   IEEE 754 as the C paths do: an integer power has a real result (-2 ^ 3 is -8), a fractional power is NaN. Also
   0 ^ 0.25 was 3.3e-10, now 0. Results of a positive base are not changed.
