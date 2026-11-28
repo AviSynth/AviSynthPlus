@@ -62,7 +62,8 @@ Additions, changes
   (`issue #270 <https://github.com/AviSynth/AviSynthPlus/issues/270>`_,
   `issue #379 <https://github.com/AviSynth/AviSynthPlus/issues/379>`_)
 - Prefetch: while no steady step is found (random jumps, bookmarks, seeking), no frames are prefetched, except
-  right after a jump of at most max(4, frames) frames. Random seeking on QTGMC 40% quicker, AvsPmod bookmark
+  right after a jump of at most max(4, frames) frames from one of the last 4 requests (several filters reading
+  one Prefetch at different positions keep their read-ahead). Random seeking on QTGMC 40% quicker, AvsPmod bookmark
   cycling about 6x quicker; playing, encoding and out-of-order forward reading are unchanged.
 
 Build environment, Interface

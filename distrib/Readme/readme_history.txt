@@ -15,6 +15,8 @@ https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/changelist377.html
 - Frame cache: two filters reading the same clip a few frames apart are cached again, e.g. a ScriptClip switching
   between a TDecimate and a ChangeFPS branch of one source (regression of 3.7.6, r5024 still slow after a few
   switches). Details: "Frame cache sizing" and the bugfix below.
+- Prefetch right after a source read by two filters a few frames apart prefetches again (r5024: 8x slower than
+  3.7.6). Details: "Prefetch" below.
 
 20261123 3.7.6.r5024 (pre 3.7.7)
 --------------------------------
@@ -136,12 +138,17 @@ Additions, changes:
   300 frames backward 25.0 / 50.4 s -> 6.5 / 12.9 s, encoding unchanged.
   (issues #270, #379; doom9 AviSynth+ thread, gispos, 3.7.6 bookmark regression)
 - Prefetch: no frames are prefetched while no steady step is locked, except right after a short jump
-  (0 < |step| <= max(4, prefetch frames)). Before, every request prefetched n+1, n+2.. even after a jump to a
-  random place: work for frames nobody asked for, which kept the threads busy and pushed useful frames out of the
-  caches. Forward reading out of order (steps 1,3,1,3 of SelectEvery(4,0,1), or MT-like arrival) keeps its
-  read-ahead. The same frame requested again (a second output, e.g. AvsPmod's display clip) does not count as a
-  jump. QTGMC: 120 random jumps 18.4 s -> 11.0 s, AvsPmod 10 bookmarks 3.3 s -> 0.5 s; encoding, playing,
-  stepping unchanged.
+  (0 < distance <= max(4, prefetch frames) from one of the last 4 requested frames). Before, every request
+  prefetched n+1, n+2.. even after a jump to a random place: work for frames nobody asked for, which kept the
+  threads busy and pushed useful frames out of the caches. Forward reading out of order (steps 1,3,1,3 of
+  SelectEvery(4,0,1), or MT-like arrival) keeps its read-ahead. The same frame requested again (a second output,
+  e.g. AvsPmod's display clip) does not count as a jump.
+  The distance is measured from the last 4 requests, not only from the previous one, so several readers keep
+  their read-ahead: Prefetch right after a source read by TDecimate and by a ChangeFPS 10 frames behind it sees
+  the steps +11, -10, +11.. (never locked), but each reader moves by +1 from its own previous request.
+  QTGMC: 120 random jumps 18.4 s -> 11.0 s, AvsPmod 10 bookmarks 3.3 s -> 0.5 s; encoding, playing,
+  stepping unchanged. The ScriptClip TDecimate/ChangeFPS script of the bugfix below with Prefetch(4) after the
+  source, 2400 frames: 3.7.6 9.6-10.1 s, now 9.8-12.4 s.
 
 Build environment:
 - Fix: CMake with a single-configuration generator (Ninja, NMake) and MSVC, clang-cl or icx-cl, without

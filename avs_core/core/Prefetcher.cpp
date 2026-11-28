@@ -62,6 +62,13 @@ struct PrefetcherPimpl
   // The frame number that GetFrame() has been called with the last time
   int LastRequestedFrame;
 
+  // The last RECENT_REQUESTS requested frames (ring), for the short jump test:
+  // several readers at different positions (two filters reading this clip a few frames apart)
+  // each move by a short step from their own previous request, not from the other reader's.
+  static constexpr int RECENT_REQUESTS = 4;
+  int RecentRequests[RECENT_REQUESTS];
+  int RecentPos;
+
   std::shared_ptr<LruCache<size_t, PVideoFrame> > VideoCache;
   std::atomic<int> running_workers;
   std::mutex worker_exception_mutex;
@@ -81,6 +88,8 @@ struct PrefetcherPimpl
     Pattern(1),
     IsLocked(false),
     LastRequestedFrame(0),
+    RecentRequests{ -1, -1, -1, -1 },
+    RecentPos(0),
     VideoCache(NULL),
     running_workers(0),
     worker_exception_present(0),
@@ -116,8 +125,11 @@ struct PrefetcherPimpl
 // forward but out of order (MT-like arrival, SelectEvery(4,0,1) = steps 1,3,1,3) keep their
 // read-ahead, while random jumps (bookmarks, seeking) no longer start work on frames nobody asks
 // for, which also kept the threads busy and pushed useful frames out of the caches.
-// The raw step is used here: a second output (AvsPmod's display clip) asking for the same frame
-// again is not a short jump.
+// The jump is measured from each of the last RECENT_REQUESTS requested frames, not only from the
+// previous one: two readers of this clip a few frames apart (e.g. Prefetch right after the source,
+// TDecimate and a ChangeFPS in another ScriptClip branch reading it) alternate long steps
+// (+11, -10, ...) and never lock, but each moves by a short step from its own previous request.
+// The same frame again (AvsPmod's display clip after the script clip) is not a short jump.
 //
 // Before 3.7.7 the unlocked branch never stored the new step, so from a cold start only +1 could
 // lock (other steps only when switched to while already locked), and every unlocked request
@@ -250,7 +262,6 @@ PVideoFrame __stdcall Prefetcher::GetFrame(int n, IScriptEnvironment* env_)
 
   int pattern = n - _pimpl->LastRequestedFrame;
   _pimpl->LastRequestedFrame = n;
-  const int raw_step = pattern; // before the 0 -> 1 mapping below
   if (pattern == 0)
     pattern = 1;
 
@@ -317,8 +328,15 @@ PVideoFrame __stdcall Prefetcher::GetFrame(int n, IScriptEnvironment* env_)
 
 
   // unlocked: prefetch only after a short jump, see the pattern lock comment above
-  // (step 0 = the same frame again, e.g. from a second output: no direction)
-  const bool short_jump = raw_step != 0 && std::abs(raw_step) <= std::max(4, _pimpl->nPrefetchFrames);
+  // (distance 0 = the same frame again, e.g. from a second output: no direction)
+  const int short_limit = std::max(4, _pimpl->nPrefetchFrames);
+  bool short_jump = false;
+  for (int r : _pimpl->RecentRequests) {
+    const int d = n - r;
+    if (r >= 0 && d != 0 && std::abs(d) <= short_limit) { short_jump = true; break; }
+  }
+  _pimpl->RecentRequests[_pimpl->RecentPos] = n;
+  _pimpl->RecentPos = (_pimpl->RecentPos + 1) % PrefetcherPimpl::RECENT_REQUESTS;
   const bool do_prefetch = _pimpl->IsLocked || short_jump;
 
   // Prefetch 1
