@@ -25,6 +25,11 @@ Syntax and Parameters
     needed, use :ref:`ShowFrameNumber` before **DuplicateFrame** to make sure
     the right frames are selected.
 
+    The numbers are frame numbers of the source clip, in any order. A frame given
+    *n* times is duplicated *n* times. A number outside the clip (negative, or
+    ``FrameCount`` and above) is ignored (3.7.6 duplicated the last frame for a number
+    past the end, frame 0 for a negative one).
+
 
 Examples
 ---------
@@ -42,6 +47,9 @@ Changelog
 | Version        | Changes                              |
 +================+======================================+
 | AviSynth 2.5.8 | Added support for multiple arguments |
++----------------+--------------------------------------+
+| AviSynth+      | A frame number outside the clip is   |
+| 3.7.7          | ignored.                             |
 +----------------+--------------------------------------+
 
 $Date: 2022/03/02 19:42:53 $

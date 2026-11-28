@@ -362,15 +362,20 @@ bool DeleteFrame::GetParity(int n)
 AVSValue __cdecl DeleteFrame::Create(AVSValue args, void*, IScriptEnvironment* env)
 {
   AVS_UNUSED(env);
-  // Frame numbers of the source clip; a frame given more than once is deleted once.
+  // Frame numbers of the source clip; a frame given more than once is deleted once,
+  // a number outside the clip is ignored.
+  PClip result = args[0].AsClip();
+  const int num_frames = result->GetVideoInfo().num_frames;
   std::vector<int> frames;
-  for (int i = 0; i < args[1].ArraySize(); ++i)
-    frames.push_back(args[1][i].AsInt());
+  for (int i = 0; i < args[1].ArraySize(); ++i) {
+    const int f = args[1][i].AsInt();
+    if (f >= 0 && f < num_frames)
+      frames.push_back(f);
+  }
   std::sort(frames.begin(), frames.end());
   frames.erase(std::unique(frames.begin(), frames.end()), frames.end());
 
   // highest first: a deletion does not move the lower frame numbers
-  PClip result = args[0].AsClip();
   for (auto it = frames.rbegin(); it != frames.rend(); ++it)
     result = new DeleteFrame(*it, result);
   return result;
@@ -401,26 +406,21 @@ bool DuplicateFrame::GetParity(int n)
 AVSValue __cdecl DuplicateFrame::Create(AVSValue args, void*, IScriptEnvironment* env)
 {
   AVS_UNUSED(env);
-  const int n = args[1].ArraySize();
-  int *frames = new int[n];
-
-  frames[0] = args[1][0].AsInt();
-  for (int i=1; i<n; ++i) {
-    frames[i] = args[1][i].AsInt();
-    // Bubble insert
-    for (int j=0; j<i; ++j) {
-      if (frames[i] < frames[j]) {
-        const int t = frames[j];
-        frames[j] = frames[i];
-        frames[i] = t;
-      }
-    }
-  }
+  // Frame numbers of the source clip; a frame given n times is duplicated n times,
+  // a number outside the clip is ignored.
   PClip result = args[0].AsClip();
-  for (int k=n-1; k>=0; --k)
-    result = new DuplicateFrame(frames[k], result);
+  const int num_frames = result->GetVideoInfo().num_frames;
+  std::vector<int> frames;
+  for (int i = 0; i < args[1].ArraySize(); ++i) {
+    const int f = args[1][i].AsInt();
+    if (f >= 0 && f < num_frames)
+      frames.push_back(f);
+  }
+  std::sort(frames.begin(), frames.end());
 
-  delete[] frames;
+  // highest first: a duplicate does not move the lower frame numbers
+  for (auto it = frames.rbegin(); it != frames.rend(); ++it)
+    result = new DuplicateFrame(*it, result);
   return result;
 }
 

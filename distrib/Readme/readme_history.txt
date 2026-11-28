@@ -23,6 +23,8 @@ https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/changelist377.html
 - Loop: the audio follows the video when a frame is not a whole number of samples (29.97 fps at 48000 Hz), and no
   longer depends on how it is requested. DeleteFrame with a repeated frame number deletes all the listed frames.
   Dissolve with overlap 0: the last sample of the first clip no longer depends on the request. Details below.
+- DeleteFrame, DuplicateFrame: a frame number outside the clip is ignored (it deleted/duplicated the last or first
+  frame).
 
 20261123 3.7.6.r5024 (pre 3.7.7)
 --------------------------------
@@ -442,6 +444,10 @@ Bugfixes, bugs in normal use:
   DeleteFrame(5, 5, 5, 1) deleted only frame 1 (9 of 10 frames left, now 8). Frame numbers are those of the source
   clip; a frame given more than once is deleted once. DeleteFrame(3, 3, 1) and lists without repeats were right.
   Existed since 2.5.8 (more than one frame number).
+- Fix: DeleteFrame and DuplicateFrame with a frame number outside the clip changed the clip anyway: a number past
+  the end deleted (duplicated) the last frame, a negative one frame 0, e.g. DeleteFrame(1000) on 100 frames gave 99.
+  Such numbers are ignored now, so a generated frame list running past the end deletes nothing by mistake.
+  Existed since classic AviSynth.
 
 Bugfixes, accuracy: rounding, limited range levels:
   Output changes by a rounding step; the values now match ConvertBits and the other paths.

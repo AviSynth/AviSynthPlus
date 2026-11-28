@@ -122,6 +122,9 @@ All time arguments are in seconds, floating-point.
 
 * Trims on audio-only clips are accurate to the nearest audio sample.
 * Trims on clips with video are accurate to the nearest whole video frame.
+* With video, the video length follows the trimmed audio, rounded up to whole frames:
+  video longer than the audio is cut, audio longer than the video lengthens the video
+  by repeating its last frame (as ``pad=true`` of **Trim** lengthens the audio with silence).
 
 **AudioTrim** cannot trim a clip if there is no audio. Use `Trim`_ for that case.
 

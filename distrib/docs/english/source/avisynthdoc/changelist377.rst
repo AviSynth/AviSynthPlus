@@ -248,6 +248,8 @@ Bugs in normal use
   its first frame. ``Loop()``: the audio is no longer one frame longer than the video. Existed since classic AviSynth.
 - Fix: DeleteFrame with a repeated frame number followed by a smaller one kept a frame: ``DeleteFrame(5, 5, 5, 1)``
   deleted only frame 1. Existed since 2.5.8.
+- Fix: DeleteFrame, DuplicateFrame: a frame number outside the clip is ignored; it deleted (duplicated) the last
+  frame, or frame 0 for a negative number. Existed since classic AviSynth.
 
 Accuracy: rounding, limited range levels
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
