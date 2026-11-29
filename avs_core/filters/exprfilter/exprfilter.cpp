@@ -106,6 +106,42 @@ static ExprData::ProcessLineProc allocExecCode(const void* code, size_t size)
 }
 #endif
 
+#if defined(VS_TARGET_CPU_X86) && defined(AVS_EXPR_JIT_DUMP)
+#include <cstdio>
+#include <cstring>
+// Test builds only (define AVS_EXPR_JIT_DUMP): appends the JIT code of each processed plane to the file named
+// by the environment variable AVS_EXPR_JIT_DUMP, one text line per plane:
+//   <isa> plane=<n> width=<w> height=<h> single=<0|1> size=<bytes> blanked=<k> <hex bytes>
+// The constant table address (the only absolute address in the code) is replaced by zeros, so the code of two
+// builds can be compared byte for byte.
+static void exprJitDump(const char* isa, int plane, int width, int height, bool single, const void* code, size_t size,
+  const void* constaddr)
+{
+  const char* fn = getenv("AVS_EXPR_JIT_DUMP");
+  if (!fn || !*fn || !code)
+    return;
+  std::vector<uint8_t> b((const uint8_t*)code, (const uint8_t*)code + size);
+  const uintptr_t a = (uintptr_t)constaddr;
+  int blanked = 0;
+  for (size_t i = 0; i + sizeof(a) <= b.size(); ++i) {
+    if (memcmp(&b[i], &a, sizeof(a)) == 0) {
+      memset(&b[i], 0, sizeof(a));
+      ++blanked;
+      i += sizeof(a) - 1;
+    }
+  }
+  FILE* f = fopen(fn, "ab");
+  if (!f)
+    return;
+  fprintf(f, "%s plane=%d width=%d height=%d single=%d size=%u blanked=%d ", isa, plane, width, height, single ? 1 : 0,
+    (unsigned)size, blanked);
+  for (uint8_t c : b)
+    fprintf(f, "%02x", c);
+  fputc('\n', f);
+  fclose(f);
+}
+#endif
+
 #ifdef XP_TLS
 #ifdef MSVC_PURE
 // v141_xp workaround: disabling /O2 global optimizations reduces build time
@@ -7215,6 +7251,9 @@ Exprfilter::Exprfilter(const std::vector<PClip>& _child_array, const std::vector
           // avx2
           ExprEvalAvx2 ExprObj(d.ops[i], d.numInputs, env->GetCPUFlags(), planewidth_real_or_lut, planeheight, optSingleMode);
           if (ExprObj.GetCode(true) && ExprObj.GetCodeSize()) { // PF modded jitasm. true: epilog with vmovaps, and vzeroupper
+#ifdef AVS_EXPR_JIT_DUMP
+            exprJitDump("avx2", i, planewidth_real_or_lut, planeheight, optSingleMode, ExprObj.GetCode(), ExprObj.GetCodeSize(), logexpconst_avx);
+#endif
             d.proc[i] = allocExecCode(ExprObj.GetCode(), ExprObj.GetCodeSize());
             if (!d.proc[i])
               env->ThrowError("Expr: cannot allocate executable memory for the JIT code");
@@ -7225,6 +7264,9 @@ Exprfilter::Exprfilter(const std::vector<PClip>& _child_array, const std::vector
           // sse2, sse4
           ExprEval ExprObj(d.ops[i], d.numInputs, env->GetCPUFlags(), planewidth_real_or_lut, planeheight, optSingleMode);
           if (ExprObj.GetCode() && ExprObj.GetCodeSize()) {
+#ifdef AVS_EXPR_JIT_DUMP
+            exprJitDump("sse", i, planewidth_real_or_lut, planeheight, optSingleMode, ExprObj.GetCode(), ExprObj.GetCodeSize(), logexpconst);
+#endif
             d.proc[i] = allocExecCode(ExprObj.GetCode(), ExprObj.GetCodeSize());
             if (!d.proc[i])
               env->ThrowError("Expr: cannot allocate executable memory for the JIT code");
