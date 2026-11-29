@@ -213,7 +213,8 @@ enum {
     float_sinC3, float_sinC5, float_sinC7, float_sinC9,
     float_cosC2, float_cosC4, float_cosC6, float_cosC8,
     float_atan2f_rmul, float_atan2f_radd, float_atan2f_tmul, float_atan2f_tadd, float_atan2f_halfpi, float_atan2f_pi,
-    float_tan_2_over_pi, float_tan_c0, float_tan_c1, float_tan_c2, float_tan_c3, float_tan_c4, float_tan_c5
+    float_tan_2_over_pi, float_tan_c0, float_tan_c1, float_tan_c2, float_tan_c3, float_tan_c4, float_tan_c5,
+    spatialX3, spatialX4 // AVX2 lanes 2 and 3 (logexpconst_avx only)
 };
 
 // constants for xmm
@@ -304,7 +305,7 @@ static constexpr ExprUnion logexpconst alignas(16)[66][4] = {
 #undef XCONST
 #define XCONST(x) { x, x, x, x, x, x, x, x }
 
-static constexpr ExprUnion logexpconst_avx alignas(32)[66][8] = {
+static constexpr ExprUnion logexpconst_avx alignas(32)[68][8] = {
   XCONST(0x7FFFFFFF), // absmask
   XCONST(0x7F), // c7F
   XCONST(0x00800000), // min_norm_pos
@@ -373,6 +374,8 @@ static constexpr ExprUnion logexpconst_avx alignas(32)[66][8] = {
   XCONST(0x3cc8225c), // float_tan_c3 2.443044633e-02f
   XCONST(0x3b4c6f37), // float_tan_c4 3.119421890e-03f
   XCONST(0x3c19c679), // float_tan_c5 9.385698475e-03f
+  { 16.0f, 17.0f, 18.0f, 19.0f, 20.0f, 21.0f, 22.0f, 23.0f }, // spatialX3
+  { 24.0f, 25.0f, 26.0f, 27.0f, 28.0f, 29.0f, 30.0f, 31.0f }, // spatialX4
 };
 #undef XCONST
 
@@ -2294,7 +2297,7 @@ struct ExprEval : public jitasm::function<void, ExprEval, uint8_t *, const intpt
         jmp("wloop");
         L("wend");
 
-        emitRowRest(regptrs, regoffs, 4, [&](int ln, int mode) {
+        emitRowRest(regptrs, regoffs, 4, singleMode ? 1 : 2, [&](int ln, int mode) {
           if (ln == 2) {
             if (mode == LoopTail) processingLoop<2, LoopTail>(regptrs, zero, constptr, SpatialY);
             else processingLoop<2, LoopMasked>(regptrs, zero, constptr, SpatialY);
@@ -2331,9 +2334,8 @@ struct ExprEval : public jitasm::function<void, ExprEval, uint8_t *, const intpt
   //   pixels are calculated and stored again with the same values (each pixel depends only on its position and the
   //   inputs).
   // - planewidth < W*LN: one group at 0 of ceil(planewidth / W) lanes, its last lane masked.
-  template<class F> void emitRowRest(Reg& regptrs, Reg& regoffs, int W, F loop)
+  template<class F> void emitRowRest(Reg& regptrs, Reg& regoffs, int W, int LNm, F loop)
   {
-    const int LNm = singleMode ? 1 : 2;
     const int P = W * LNm;
     const int rest = planewidth % P;
     if (rest == 0)
@@ -2369,8 +2371,10 @@ struct ExprEvalAvx2 : public jitasm::function<void, ExprEvalAvx2, uint8_t *, con
     return std::to_string(++labelCount);
   }
 
-  ExprEvalAvx2(std::vector<ExprOp> &ops, int numInputs, int cpuFlags, int planewidth, int planeheight, bool singleMode) : ops(ops), numInputs(numInputs), cpuFlags(cpuFlags),
-    planewidth(planewidth), planeheight(planeheight), singleMode(singleMode), labelCount(0) {}
+  int lanes; // ymm registers per stack element: 1 (singleMode), 2, or 4 (with vec_regs32_)
+
+  ExprEvalAvx2(std::vector<ExprOp> &ops, int numInputs, int cpuFlags, int planewidth, int planeheight, bool singleMode, int lanes = 0) : ops(ops), numInputs(numInputs), cpuFlags(cpuFlags),
+    planewidth(planewidth), planeheight(planeheight), singleMode(singleMode), labelCount(0), lanes(lanes ? lanes : (singleMode ? 1 : 2)) {}
 
   // Load 8 pixels from [base + offset] and convert them to 8 floats
   AVS_FORCEINLINE void load8AsFloat(YmmReg& r, Reg& base, int offset, int op)
@@ -2518,7 +2522,7 @@ struct ExprEvalAvx2 : public jitasm::function<void, ExprEvalAvx2, uint8_t *, con
   template<int LN, int mode>
   AVS_FORCEINLINE void processingLoop(Reg &regptrs, YmmReg &zero, Reg &constptr, Reg &SpatialY)
   {
-    static_assert(LN == 1 || LN == 2, "AVX2 JIT: 1 or 2 lanes");
+    static_assert(LN >= 1 && LN <= 4, "AVX2 JIT: 1 to 4 lanes"); // LN > 2: with vec_regs32_ (32 ymm registers)
     std::list<Lanes<LN>> stack;
 
     // reason of masking: prevent loading 'junk', out of frame pixels, which can be NaN floats for example.
@@ -2545,7 +2549,7 @@ struct ExprEvalAvx2 : public jitasm::function<void, ExprEvalAvx2, uint8_t *, con
         vcvtdq2ps(r1x, r1x);
         vbroadcastss(r[0], r1x);
         splat(r);
-        for (int i = 0; i < LN; i++) vaddps(r[i], r[i], CPTR_AVX(spatialX + i)); // spatialX, spatialX2: x+0..7, x+8..15
+        for (int i = 0; i < LN; i++) vaddps(r[i], r[i], CPTR_AVX(i < 2 ? spatialX + i : spatialX3 + i - 2)); // x+0..7, x+8..15, (x+16..23, x+24..31)
         stack.push_back(r);
       }
       else if (iter.op == opLoadSpatialY) {
@@ -3041,10 +3045,12 @@ generated epilog example (new):
     sub(niter, 1);
 
     // process two sets, no partial input masking
-    if(singleMode)
+    if (lanes == 1)
       processingLoop<1, LoopMain>(regptrs, zero, constptr, SpatialY);
-    else
+    else if (lanes == 2)
       processingLoop<2, LoopMain>(regptrs, zero, constptr, SpatialY);
+    else
+      processingLoop<4, LoopMain>(regptrs, zero, constptr, SpatialY);
 
     // increase read and write pointers by 16 pixels
     const int EXTRA = 2; // output pointer, xcounter
@@ -3075,14 +3081,16 @@ generated epilog example (new):
     jmp("wloop");
     L("wend");
 
-    emitRowRest(regptrs, regoffs, 8, [&](int ln, int mode) {
-      if (ln == 2) {
-        if (mode == LoopTail) processingLoop<2, LoopTail>(regptrs, zero, constptr, SpatialY);
-        else processingLoop<2, LoopMasked>(regptrs, zero, constptr, SpatialY);
-      }
-      else {
-        if (mode == LoopTail) processingLoop<1, LoopTail>(regptrs, zero, constptr, SpatialY);
-        else processingLoop<1, LoopMasked>(regptrs, zero, constptr, SpatialY);
+    emitRowRest(regptrs, regoffs, 8, lanes, [&](int ln, int mode) {
+      switch (ln * 2 + (mode == LoopTail ? 0 : 1)) {
+      case 2: processingLoop<1, LoopTail>(regptrs, zero, constptr, SpatialY); break;
+      case 3: processingLoop<1, LoopMasked>(regptrs, zero, constptr, SpatialY); break;
+      case 4: processingLoop<2, LoopTail>(regptrs, zero, constptr, SpatialY); break;
+      case 5: processingLoop<2, LoopMasked>(regptrs, zero, constptr, SpatialY); break;
+      case 6: processingLoop<3, LoopTail>(regptrs, zero, constptr, SpatialY); break;
+      case 7: processingLoop<3, LoopMasked>(regptrs, zero, constptr, SpatialY); break;
+      case 8: processingLoop<4, LoopTail>(regptrs, zero, constptr, SpatialY); break;
+      default: processingLoop<4, LoopMasked>(regptrs, zero, constptr, SpatialY); break;
       }
     });
     // bug in jitasm?
@@ -3116,9 +3124,8 @@ generated epilog example (new):
   //   pixels are calculated and stored again with the same values (each pixel depends only on its position and the
   //   inputs).
   // - planewidth < W*LN: one group at 0 of ceil(planewidth / W) lanes, its last lane masked.
-  template<class F> void emitRowRest(Reg& regptrs, Reg& regoffs, int W, F loop)
+  template<class F> void emitRowRest(Reg& regptrs, Reg& regoffs, int W, int LNm, F loop)
   {
-    const int LNm = singleMode ? 1 : 2;
     const int P = W * LNm;
     const int rest = planewidth % P;
     if (rest == 0)
@@ -4427,7 +4434,7 @@ void Exprfilter::calculate_lut(IScriptEnvironment* env)
 
     // for simd:
     // same as in GetFrame
-    const int pixels_per_iter = (optAvx2 && d.planeOptAvx2[plane]) ? (optSingleMode ? 8 : 16) : (optSingleMode ? 4 : 8);
+    const int pixels_per_iter = d.pixelsPerIter[plane] ? d.pixelsPerIter[plane] : (optSingleMode ? 4 : 8); // JIT: from the code generator
     std::vector<intptr_t> ptroffsets(1 + 1 + MAX_EXPR_INPUTS);
     ptroffsets[RWPTR_START_OF_OUTPUT] = d.vi.ComponentSize() * pixels_per_iter; // stepping for output pointer
     ptroffsets[RWPTR_START_OF_XCOUNTER] = pixels_per_iter; // stepping for xcounter
@@ -4527,7 +4534,7 @@ PVideoFrame __stdcall Exprfilter::GetFrame(int n, IScriptEnvironment *env) {
       w = d.vi.width >> d.vi.GetPlaneWidthSubsampling(plane_enum_d);
 
       // for simd:
-      const int pixels_per_iter = (optAvx2 && d.planeOptAvx2[plane]) ? (optSingleMode ? 8 : 16) : (optSingleMode ? 4 : 8);
+      const int pixels_per_iter = d.pixelsPerIter[plane] ? d.pixelsPerIter[plane] : (optSingleMode ? 4 : 8); // JIT: from the code generator
       std::vector<intptr_t> ptroffsets(1 + 1 + MAX_EXPR_INPUTS);
       ptroffsets[RWPTR_START_OF_OUTPUT] = d.vi.ComponentSize() * pixels_per_iter; // stepping for output pointer
       ptroffsets[RWPTR_START_OF_XCOUNTER] = pixels_per_iter; // stepping for xcounter
@@ -6317,6 +6324,15 @@ Exprfilter::Exprfilter(const std::vector<PClip>& _child_array, const std::vector
 
           // avx2
           ExprEvalAvx2 ExprObj(d.ops[i], d.numInputs, env->GetCPUFlags(), planewidth_real_or_lut, planeheight, optSingleMode);
+          int lanes32 = 0; // lanes of the 32 register code: 0 = as the 16 register code
+#ifdef AVS_EXPR_JIT_DUMP
+          // test builds: AVS_EXPR_LANES=4 forces 4 lanes in the 32 register code (and selects it)
+          const char* forcelanes = getenv("AVS_EXPR_LANES");
+          const bool force4 = forcelanes && atoi(forcelanes) == 4 && (env->GetCPUFlags() & CPUF_AVX512_BASE);
+          if (force4) lanes32 = 4;
+#else
+          const bool force4 = false;
+#endif
 #ifdef JITASM64
           // AVX-512 (F, CD, BW, DQ, VL): the code is generated with 32 ymm registers as well (those above 15 EVEX encoded)
           // and the one with fewer instructions is kept. 32 registers remove spills and reloads when more than 16 values
@@ -6325,9 +6341,9 @@ Exprfilter::Exprfilter(const std::vector<PClip>& _child_array, const std::vector
           // size would count the longer EVEX encoding too. SetMaxCPU("avx2") keeps the 16 register code.
           std::unique_ptr<ExprEvalAvx2> ExprObj32;
           if (env->GetCPUFlags() & CPUF_AVX512_BASE) {
-            ExprObj32 = std::make_unique<ExprEvalAvx2>(d.ops[i], d.numInputs, env->GetCPUFlags(), planewidth_real_or_lut, planeheight, optSingleMode);
+            ExprObj32 = std::make_unique<ExprEvalAvx2>(d.ops[i], d.numInputs, env->GetCPUFlags(), planewidth_real_or_lut, planeheight, optSingleMode, lanes32);
             ExprObj32->vec_regs32_ = true;
-            if (!ExprObj32->GetCode(true) || !ExprObj32->GetCodeSize() || (ExprObj.GetCode(true) && ExprObj.GetCodeSize() && ExprObj.GetInstrCount() <= ExprObj32->GetInstrCount()))
+            if (!ExprObj32->GetCode(true) || !ExprObj32->GetCodeSize() || (!force4 && ExprObj.GetCode(true) && ExprObj.GetCodeSize() && ExprObj.GetInstrCount() <= ExprObj32->GetInstrCount()))
               ExprObj32.reset(); // the 16 register code has no more instructions
           }
           ExprEvalAvx2& ExprObj_ = ExprObj32 ? *ExprObj32 : ExprObj;
@@ -6342,6 +6358,7 @@ Exprfilter::Exprfilter(const std::vector<PClip>& _child_array, const std::vector
             if (!d.proc[i])
               env->ThrowError("Expr: cannot allocate executable memory for the JIT code");
             d.procSize[i] = ExprObj_.GetCodeSize();
+            d.pixelsPerIter[i] = 8 * ExprObj_.lanes;
           }
         }
         else if (optSSE2 && d.planeOptSSE2[i]) {
@@ -6355,6 +6372,7 @@ Exprfilter::Exprfilter(const std::vector<PClip>& _child_array, const std::vector
             if (!d.proc[i])
               env->ThrowError("Expr: cannot allocate executable memory for the JIT code");
             d.procSize[i] = ExprObj.GetCodeSize();
+            d.pixelsPerIter[i] = optSingleMode ? 4 : 8;
           }
         }
 

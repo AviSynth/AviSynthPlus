@@ -37,7 +37,7 @@
 
 // pad to 32 bytes boundary in x86: 64 * sizeof(pointer) is 32 byte aligned
 #define RWPTR_START_OF_USERVARIABLES (RWPTR_START_OF_INTERNAL_FRAMEPROP_VARIABLES + MAX_FRAMEPROP_VARIABLES) // count = max.256 (for 2*ymm sized variables)
-#define RWPTR_SIZE (RWPTR_START_OF_USERVARIABLES + MAX_USER_VARIABLES * (2*32 / sizeof(void *)))
+#define RWPTR_SIZE (RWPTR_START_OF_USERVARIABLES + MAX_USER_VARIABLES * (4*32 / sizeof(void *))) // up to 4 ymm lanes per variable
 
 struct split1 {
   enum empties_t { empties_ok, no_empties };
@@ -184,7 +184,8 @@ struct ExprData {
   typedef void(*ProcessLineProc)(void *rwptrs, intptr_t ptroff[RWPTR_SIZE], intptr_t niter, uint32_t spatialY);
   ProcessLineProc proc[4]; // 4th: alpha
   size_t procSize[4]; // mapped size of proc, for munmap
-  ExprData() : clips(), vi(), proc(), procSize() {}
+  int pixelsPerIter[4]; // pixels per iteration of proc (lanes * register width)
+  ExprData() : clips(), vi(), proc(), procSize(), pixelsPerIter() {}
 #else
   ExprData() : clips(), vi() {}
 #endif
