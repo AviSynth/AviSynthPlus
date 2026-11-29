@@ -1814,7 +1814,8 @@ struct ExprEval : public jitasm::function<void, ExprEval, uint8_t *, const intpt
 
   // Lane group: LN registers of 4 pixels each, a stack element (LN = 1: single mode or the row tail, LN = 2: dual).
   // The ops loop over the lanes per instruction step, in the order the separate single and dual code had.
-  // Where single and dual code differ (8/16 bit loads, packing stores, sgn, relative loads), if constexpr (LN == 1).
+  // Where two lanes share instructions (8/16 bit loads, packing stores, sgn): a loop over the lane pairs, then
+  // the last, odd lane; also the relative loads (relLoad8 per pair, relLoad4 for the odd lane).
   template<int LN> using Lanes = std::array<XmmReg, LN>;
 
   template<int LN, bool maskUnused>
@@ -1866,10 +1867,11 @@ struct ExprEval : public jitasm::function<void, ExprEval, uint8_t *, const intpt
         XmmReg filler_r; // borderConstant: filler value in all elements
         if (iter.bc == borderConstant)
           loadFiller(filler_r, iter.filler);
-        if constexpr (LN == 1)
-          relLoad4(r[0], a, regptrs, zero, iter.op, iter.dx, iter.bc, filler_r, &iter.conv, constptr); // 1x4 pixels
-        else
-          relLoad8(r[0], r[1], a, regptrs, zero, iter.op, iter.dx, iter.bc, filler_r, &iter.conv, constptr); // 2x4 pixels
+        // lane pairs: 2x4 pixels, lane i at x + dx + 4*i (LN > 2: border logic not checked for i > 0)
+        for (int i = 0; i + 1 < LN; i += 2)
+          relLoad8(r[i], r[i + 1], a, regptrs, zero, iter.op, iter.dx + 4 * i, iter.bc, filler_r, &iter.conv, constptr);
+        if constexpr (LN & 1) // last, odd lane: 1x4 pixels
+          relLoad4(r[LN - 1], a, regptrs, zero, iter.op, iter.dx + 4 * (LN - 1), iter.bc, filler_r, &iter.conv, constptr);
         if (iter.bc == borderConstant && iter.dy != 0) {
           std::string LabelOnScreen = "relRowOn" + getLabelCount();
           emitRowOffscreenCheck(*this, SpatialY, iter.dy, planeheight, LabelOnScreen);
@@ -1883,20 +1885,20 @@ struct ExprEval : public jitasm::function<void, ExprEval, uint8_t *, const intpt
         Lanes<LN> r;
         Reg a;
         mov(a, ptr[regptrs + sizeof(void *) * (iter.e.ival + RWPTR_START_OF_INPUTS)]);
-        if constexpr (LN == 1) {
-          movd(r[0], dword_ptr[a]); // 4 pixels, 4 bytes
-          punpcklbw(r[0], zero);
-          punpcklwd(r[0], zero);
-          cvtdq2ps(r[0], r[0]);
+        for (int i = 0; i + 1 < LN; i += 2) { // lane pairs: 8 pixels, 8 bytes, one load
+          movq(r[i], mmword_ptr[a + 4 * i]);
+          punpcklbw(r[i], zero);
+          movdqa(r[i + 1], r[i]);
+          punpcklwd(r[i], zero);
+          punpckhwd(r[i + 1], zero);
+          cvtdq2ps(r[i], r[i]);
+          cvtdq2ps(r[i + 1], r[i + 1]);
         }
-        else {
-          movq(r[0], mmword_ptr[a]);
-          punpcklbw(r[0], zero);
-          movdqa(r[1], r[0]);
-          punpcklwd(r[0], zero);
-          punpckhwd(r[1], zero);
-          cvtdq2ps(r[0], r[0]);
-          cvtdq2ps(r[1], r[1]);
+        if constexpr (LN & 1) { // last, odd lane: 4 pixels, 4 bytes
+          movd(r[LN - 1], dword_ptr[a + 4 * (LN - 1)]);
+          punpcklbw(r[LN - 1], zero);
+          punpcklwd(r[LN - 1], zero);
+          cvtdq2ps(r[LN - 1], r[LN - 1]);
         }
         if (maskIt)
           doMask(r[LN - 1], constptr, planewidth);
@@ -1906,18 +1908,18 @@ struct ExprEval : public jitasm::function<void, ExprEval, uint8_t *, const intpt
         Lanes<LN> r;
         Reg a;
         mov(a, ptr[regptrs + sizeof(void *) * (iter.e.ival + RWPTR_START_OF_INPUTS)]);
-        if constexpr (LN == 1) {
-          movq(r[0], mmword_ptr[a]); // 4 pixels, 8 bytes
-          punpcklwd(r[0], zero);
-          cvtdq2ps(r[0], r[0]);
+        for (int i = 0; i + 1 < LN; i += 2) { // lane pairs: 8 pixels, 16 bytes, one load
+          movdqa(r[i], xmmword_ptr[a + 8 * i]);
+          movdqa(r[i + 1], r[i]);
+          punpcklwd(r[i], zero);
+          punpckhwd(r[i + 1], zero);
+          cvtdq2ps(r[i], r[i]);
+          cvtdq2ps(r[i + 1], r[i + 1]);
         }
-        else {
-          movdqa(r[0], xmmword_ptr[a]);
-          movdqa(r[1], r[0]);
-          punpcklwd(r[0], zero);
-          punpckhwd(r[1], zero);
-          cvtdq2ps(r[0], r[0]);
-          cvtdq2ps(r[1], r[1]);
+        if constexpr (LN & 1) { // last, odd lane: 4 pixels, 8 bytes
+          movq(r[LN - 1], mmword_ptr[a + 8 * (LN - 1)]);
+          punpcklwd(r[LN - 1], zero);
+          cvtdq2ps(r[LN - 1], r[LN - 1]);
         }
         if (maskIt)
           doMask(r[LN - 1], constptr, planewidth);
@@ -2016,15 +2018,15 @@ struct ExprEval : public jitasm::function<void, ExprEval, uint8_t *, const intpt
         for (int i = 0; i < LN; i++) minps(t1[i], CPTR(elstore8));
         mov(a, ptr[regptrs]);
         for (int i = 0; i < LN; i++) cvttps2dq(t1[i], t1[i]); // 00 w3 00 w2 00 w1 00 w0 -- min/max clamp ensures that high words are zero
-        if constexpr (LN == 1) {
-          packssdw(t1[0], zero);  // _mm_packs_epi32: w7 w6 w5 w4 w3 w2 w1 w0
-          packuswb(t1[0], zero);  // _mm_packus_epi16: 0 0 0 0 0 0 0 0 b7 b6 b5 b4 b3 b2 b1 b0
-          movd(dword_ptr[a], t1[0]);
+        for (int i = 0; i + 1 < LN; i += 2) { // lane pairs: 8 bytes
+          packssdw(t1[i], t1[i + 1]); // _mm_packs_epi32: w7 w6 w5 w4 w3 w2 w1 w0
+          packuswb(t1[i], zero);      // _mm_packus_epi16: 0 0 0 0 0 0 0 0 b7 b6 b5 b4 b3 b2 b1 b0
+          movq(mmword_ptr[a + 4 * i], t1[i]);
         }
-        else {
-          packssdw(t1[0], t1[1]); // _mm_packs_epi32: w7 w6 w5 w4 w3 w2 w1 w0
-          packuswb(t1[0], zero);  // _mm_packus_epi16: 0 0 0 0 0 0 0 0 b7 b6 b5 b4 b3 b2 b1 b0
-          movq(mmword_ptr[a], t1[0]);
+        if constexpr (LN & 1) { // last, odd lane: 4 bytes
+          packssdw(t1[LN - 1], zero); // _mm_packs_epi32: 0 0 0 0 w3 w2 w1 w0
+          packuswb(t1[LN - 1], zero); // _mm_packus_epi16
+          movd(dword_ptr[a + 4 * (LN - 1)], t1[LN - 1]);
         }
       }
       else if (iter.op == opStore10 // avs+
@@ -2043,25 +2045,30 @@ struct ExprEval : public jitasm::function<void, ExprEval, uint8_t *, const intpt
         for (int i = 0; i < LN; i++) minps(t1[i], CPTR(storemax));
         mov(a, ptr[regptrs]);
         for (int i = 0; i < LN; i++) cvttps2dq(t1[i], t1[i]); // no cvtps, but cvttps: no bankers rounding
-        XmmReg& second = LN == 1 ? zero : t1[LN - 1]; // the upper 4 words
-        if (iter.op != opStore16) {
-          packssdw(t1[0], second);   // _mm_packs_epi32: w7 w6 w5 w4 w3 w2 w1 w0
-        }
-        else if (cpuFlags & CPUF_SSE4_1) {
-          packusdw(t1[0], second);   // _mm_packus_epi32: w7 w6 w5 w4 w3 w2 w1 w0
-        }
-        else {
-          // old, sse2
-          for (int i = 0; i < LN; i++) movdqa(r[i], t1[i]); // 00 w3 00 w2 00 w1 00 w0 -- min/max clamp ensures that high words are zero
+        if (iter.op == opStore16 && !(cpuFlags & CPUF_SSE4_1)) {
+          // old, sse2: 00 w3 00 w2 00 w1 00 w0 -> w3 w2 w1 w0 in the low 64 bits, per lane
+          for (int i = 0; i < LN; i++) movdqa(r[i], t1[i]); // min/max clamp ensures that high words are zero
           for (int i = 0; i < LN; i++) psrldq(t1[i], 6);
           for (int i = 0; i < LN; i++) por(t1[i], r[i]);
           for (int i = 0; i < LN; i++) pshuflw(t1[i], t1[i], 0b11011000);
-          punpcklqdq(t1[0], second);
         }
-        if constexpr (LN == 1)
-          movq(mmword_ptr[a], t1[0]);
-        else
-          movdqa(xmmword_ptr[a], t1[0]);
+        // the 4 words of 'lo' and of 'hi' (the next lane, or zero after the last, odd lane) into 'lo'
+        auto pack = [&](XmmReg& lo, XmmReg& hi) {
+          if (iter.op != opStore16)
+            packssdw(lo, hi);   // _mm_packs_epi32: w7 w6 w5 w4 w3 w2 w1 w0
+          else if (cpuFlags & CPUF_SSE4_1)
+            packusdw(lo, hi);   // _mm_packus_epi32: w7 w6 w5 w4 w3 w2 w1 w0
+          else
+            punpcklqdq(lo, hi); // sse2, after the word shuffles above
+        };
+        for (int i = 0; i + 1 < LN; i += 2) { // lane pairs: 16 bytes
+          pack(t1[i], t1[i + 1]);
+          movdqa(xmmword_ptr[a + 8 * i], t1[i]);
+        }
+        if constexpr (LN & 1) { // last, odd lane: 8 bytes
+          pack(t1[LN - 1], zero);
+          movq(mmword_ptr[a + 8 * (LN - 1)], t1[LN - 1]);
+        }
       }
       else if (iter.op == opStoreF32) {
         auto t1 = pop();
@@ -2098,37 +2105,38 @@ struct ExprEval : public jitasm::function<void, ExprEval, uint8_t *, const intpt
           }
         */
         auto &t1 = stack.back();
-        if constexpr (LN == 1) {
-          XmmReg r1, r2;
-          xorps(r2, r2);
-          movaps(r1, t1[0]);
-          movaps(t1[0], r2);
-          cmpltps(t1[0], r1);
-          cmpltps(r1, r2);
-          andps(t1[0], CPTR(elfloat_one));
-          andps(r1, CPTR(elfloat_minusone));
-          orps(t1[0], r1);
-        }
-        else {
+        for (int i = 0; i + 1 < LN; i += 2) { // lane pairs: shared zero and constant registers
           XmmReg r2, r3, r4, r5;
           xorps(r2, r2);
           xorps(r3, r3);
-          cmpltps(r3, t1[0]);
-          cmpltps(t1[0], r2);
-          movaps(r4, t1[0]);
+          cmpltps(r3, t1[i]);
+          cmpltps(t1[i], r2);
+          movaps(r4, t1[i]);
           andnps(r4, r3);
           movaps(r3, CPTR(elfloat_one));
           xorps(r5, r5);
-          cmpltps(r5, t1[1]);
-          cmpltps(t1[1], r2);
+          cmpltps(r5, t1[i + 1]);
+          cmpltps(t1[i + 1], r2);
           movaps(r2, CPTR(elfloat_minusone));
-          andps(t1[0], r2);
-          andps(r2, t1[1]);
-          andnps(t1[1], r5);
+          andps(t1[i], r2);
+          andps(r2, t1[i + 1]);
+          andnps(t1[i + 1], r5);
           andps(r4, r3);
-          orps(t1[0], r4);
-          andps(t1[1], r3);
-          orps(t1[1], r2);
+          orps(t1[i], r4);
+          andps(t1[i + 1], r3);
+          orps(t1[i + 1], r2);
+        }
+        if constexpr (LN & 1) { // last, odd lane
+          XmmReg r1, r2;
+          auto& x = t1[LN - 1];
+          xorps(r2, r2);
+          movaps(r1, x);
+          movaps(x, r2);
+          cmpltps(x, r1);
+          cmpltps(r1, r2);
+          andps(x, CPTR(elfloat_one));
+          andps(r1, CPTR(elfloat_minusone));
+          orps(x, r1);
         }
       }
       else if (iter.op == opNeg) {
@@ -2442,7 +2450,8 @@ struct ExprEvalAvx2 : public jitasm::function<void, ExprEvalAvx2, uint8_t *, con
 
   // Lane group: LN registers of 8 pixels each, a stack element (LN = 1: single mode or the row tail, LN = 2: dual).
   // The ops loop over the lanes per instruction step, in the order the separate single and dual code had.
-  // Where single and dual code differ (8/16 bit loads, 8 bit store, sgn, relative loads), if constexpr (LN == 1).
+  // Where two lanes share instructions (8/16 bit loads, 8 bit store, sgn): a loop over the lane pairs, then
+  // the last, odd lane; also the relative loads (relLoad16 per pair, relLoad8 for the odd lane).
   template<int LN> using Lanes = std::array<YmmReg, LN>;
 
   template<int LN, bool maskUnused>
@@ -2512,10 +2521,11 @@ struct ExprEvalAvx2 : public jitasm::function<void, ExprEvalAvx2, uint8_t *, con
         XmmReg filler_r; // borderConstant: filler value in all elements
         if (iter.bc == borderConstant)
           loadFiller(filler_r, iter.filler);
-        if constexpr (LN == 1)
-          relLoad8(r[0], a, regptrs, zero, iter.op, iter.dx, iter.bc, filler_r, &iter.conv); // 8 pixels
-        else
-          relLoad16(r[0], r[1], a, regptrs, zero, iter.op, iter.dx, iter.bc, filler_r, &iter.conv); // 16 pixels
+        // lane pairs: 16 pixels, lane i at x + dx + 8*i (LN > 2: border logic not checked for i > 0)
+        for (int i = 0; i + 1 < LN; i += 2)
+          relLoad16(r[i], r[i + 1], a, regptrs, zero, iter.op, iter.dx + 8 * i, iter.bc, filler_r, &iter.conv);
+        if constexpr (LN & 1) // last, odd lane: 8 pixels
+          relLoad8(r[LN - 1], a, regptrs, zero, iter.op, iter.dx + 8 * (LN - 1), iter.bc, filler_r, &iter.conv);
         if (iter.bc == borderConstant && iter.dy != 0) {
           std::string LabelOnScreen = "relRowOn" + getLabelCount();
           emitRowOffscreenCheck(*this, SpatialY, iter.dy, planeheight, LabelOnScreen);
@@ -2529,27 +2539,25 @@ struct ExprEvalAvx2 : public jitasm::function<void, ExprEvalAvx2, uint8_t *, con
         Lanes<LN> r;
         Reg a;
         mov(a, ptr[regptrs + sizeof(void *) * (iter.e.ival + RWPTR_START_OF_INPUTS)]);
-        if constexpr (LN == 1) {
-          // 8 bytes, 8 pixels * uint8_t
-          vmovq(r1x, mmword_ptr[a]);
-          // 8->32 bits like _mm256_cvtepu8_epi32
-          vpmovzxbd(r[0], r1x);
-          // int -> float
-          vcvtdq2ps(r[0], r[0]);
-        }
-        else {
-          // 16 bytes, 16 pixels * uint8_t
-          vmovdqa(r1x, xmmword_ptr[a]);
+        for (int i = 0; i + 1 < LN; i += 2) { // lane pairs: 16 bytes, 16 pixels * uint8_t, one load
+          vmovdqa(r1x, xmmword_ptr[a + 8 * i]);
           // 8->16 bits like _mm256_cvtepu8_epi16
-          vpmovzxbw(r[0], r1x);
+          vpmovzxbw(r[i], r1x);
           // 16->32 bit like _mm256_cvtepu16_epi32
-          vextracti128(r1x, r[0], 1); // upper 128
-          vpmovzxwd(r[1], r1x);
-          vextracti128(r1x, r[0], 0); // lower 128
-          vpmovzxwd(r[0], r1x);
+          vextracti128(r1x, r[i], 1); // upper 128
+          vpmovzxwd(r[i + 1], r1x);
+          vextracti128(r1x, r[i], 0); // lower 128
+          vpmovzxwd(r[i], r1x);
           // int -> float
-          vcvtdq2ps(r[0], r[0]);
-          vcvtdq2ps(r[1], r[1]);
+          vcvtdq2ps(r[i], r[i]);
+          vcvtdq2ps(r[i + 1], r[i + 1]);
+        }
+        if constexpr (LN & 1) { // last, odd lane: 8 bytes, 8 pixels * uint8_t
+          vmovq(r1x, mmword_ptr[a + 8 * (LN - 1)]);
+          // 8->32 bits like _mm256_cvtepu8_epi32
+          vpmovzxbd(r[LN - 1], r1x);
+          // int -> float
+          vcvtdq2ps(r[LN - 1], r[LN - 1]);
         }
         if (maskIt)
           vblendps(r[LN - 1], zero, r[LN - 1], mask);
@@ -2560,25 +2568,23 @@ struct ExprEvalAvx2 : public jitasm::function<void, ExprEvalAvx2, uint8_t *, con
         Lanes<LN> r;
         Reg a;
         mov(a, ptr[regptrs + sizeof(void *) * (iter.e.ival + RWPTR_START_OF_INPUTS)]);
-        if constexpr (LN == 1) {
-          // 16 bytes, 8 pixels * uint16_t
-          vmovdqa(r1x, xmmword_ptr[a]);
+        for (int i = 0; i + 1 < LN; i += 2) { // lane pairs: 32 bytes, 16 pixels * uint16_t, one load
+          vmovdqa(r[i], ymmword_ptr[a + 16 * i]);
           // 16->32 bit like _mm256_cvtepu16_epi32
-          vpmovzxwd(r[0], r1x);
+          vextracti128(r1x, r[i], 1); // upper 128
+          vpmovzxwd(r[i + 1], r1x);
+          vextracti128(r1x, r[i], 0); // lower 128
+          vpmovzxwd(r[i], r1x);
           // int -> float
-          vcvtdq2ps(r[0], r[0]);
+          vcvtdq2ps(r[i], r[i]);
+          vcvtdq2ps(r[i + 1], r[i + 1]);
         }
-        else {
-          // 32 bytes, 16 pixels * uint16_t
-          vmovdqa(r[0], ymmword_ptr[a]);
+        if constexpr (LN & 1) { // last, odd lane: 16 bytes, 8 pixels * uint16_t
+          vmovdqa(r1x, xmmword_ptr[a + 16 * (LN - 1)]);
           // 16->32 bit like _mm256_cvtepu16_epi32
-          vextracti128(r1x, r[0], 1); // upper 128
-          vpmovzxwd(r[1], r1x);
-          vextracti128(r1x, r[0], 0); // lower 128
-          vpmovzxwd(r[0], r1x);
+          vpmovzxwd(r[LN - 1], r1x);
           // int -> float
-          vcvtdq2ps(r[0], r[0]);
-          vcvtdq2ps(r[1], r[1]);
+          vcvtdq2ps(r[LN - 1], r[LN - 1]);
         }
         if (maskIt)
           vblendps(r[LN - 1], zero, r[LN - 1], mask);
@@ -2665,34 +2671,33 @@ struct ExprEvalAvx2 : public jitasm::function<void, ExprEvalAvx2, uint8_t *, con
         for (int i = 0; i < LN; i++) vminps(t1[i], t1[i], CPTR_AVX(elstore8));
         mov(a, ptr[regptrs]);
         for (int i = 0; i < LN; i++) vcvttps2dq(t1[i], t1[i]);   // float to int32 no bankers rounding
-        if constexpr (LN == 1) {
-          XmmReg r1x, r2x;
-          // 32 -> 16 bits from ymm 8 integers to xmm 8 words
-          // first
-          vextracti128(r1x, t1[0], 0);
-          vextracti128(r2x, t1[0], 1);
-          vpackusdw(r1x, r1x, r2x); // _mm_packus_epi32: w7 w6 w5 w4 w3 w2 w1 w0
-          // 16 -> 8 bits
-          vpackuswb(r1x, r1x, r1x); // _mm_packus_epi16: w3 w2 w1 w0 w3 w2 w1 w0
-          vmovq(mmword_ptr[a], r1x); // store 8 bytes
-        }
-        else {
-          // we have 8 integers in t[0] and another 8 in t[1]
-          // t[1]                             t[0]
+        for (int i = 0; i + 1 < LN; i += 2) { // lane pairs: 16 bytes
+          // we have 8 integers in t[i] and another 8 in t[i+1]
+          // t[i+1]                           t[i]
           // d15 d14 d13 d12 d11 d10 d9 d8    d7 d6 d5 d4 d3 d2 d1 d0  // 16x32 bit integers in two ymm registers. not really 256 bits, but 2x128 bits
           XmmReg r1x, r2x, r_lo_x;
           // 32 -> 16 bits from ymm 8 integers to xmm 8 words
           // first
-          vextracti128(r1x, t1[0], 0);
-          vextracti128(r2x, t1[0], 1);
+          vextracti128(r1x, t1[i], 0);
+          vextracti128(r2x, t1[i], 1);
           vpackusdw(r_lo_x, r1x, r2x); // _mm_packus_epi32: w7 w6 w5 w4 w3 w2 w1 w0
           // second
-          vextracti128(r1x, t1[1], 0); // not perfect, lower 128 bits of t1 could be used as xmm in packus. Cannot tell jitasm that xxmN is lower ymmN
-          vextracti128(r2x, t1[1], 1);
+          vextracti128(r1x, t1[i + 1], 0); // not perfect, lower 128 bits of t1 could be used as xmm in packus. Cannot tell jitasm that xxmN is lower ymmN
+          vextracti128(r2x, t1[i + 1], 1);
           vpackusdw(r1x, r1x, r2x); //  _mm_packus_epi32: w7 w6 w5 w4 w3 w2 w1 w0
           // 16 -> 8 bits
           vpackuswb(r1x, r_lo_x, r1x); // _mm_packus_epi16: w3 w2 w1 w0 w3 w2 w1 w0
-          vmovdqa(xmmword_ptr[a], r1x); // store 16 bytes
+          vmovdqa(xmmword_ptr[a + 8 * i], r1x); // store 16 bytes
+        }
+        if constexpr (LN & 1) { // last, odd lane: 8 bytes
+          XmmReg r1x, r2x;
+          // 32 -> 16 bits from ymm 8 integers to xmm 8 words
+          vextracti128(r1x, t1[LN - 1], 0);
+          vextracti128(r2x, t1[LN - 1], 1);
+          vpackusdw(r1x, r1x, r2x); // _mm_packus_epi32: w7 w6 w5 w4 w3 w2 w1 w0
+          // 16 -> 8 bits
+          vpackuswb(r1x, r1x, r1x); // _mm_packus_epi16: w3 w2 w1 w0 w3 w2 w1 w0
+          vmovq(mmword_ptr[a + 8 * (LN - 1)], r1x); // store 8 bytes
         }
       }
       else if (iter.op == opStore10 // avs+
@@ -2746,28 +2751,29 @@ struct ExprEvalAvx2 : public jitasm::function<void, ExprEvalAvx2, uint8_t *, con
       else if (iter.op == opSgn) {
         // 1, 0, -1
         auto &t1 = stack.back();
-        if constexpr (LN == 1) {
-          YmmReg r1, r2;
-          vxorps(r2, r2, r2);
-          vcmpps(r1, t1[0], r2, _CMP_GT_OQ);
-          vcmpps(t1[0], t1[0], r2, _CMP_LT_OQ);
-          vandps(r1, r1, CPTR_AVX(elfloat_one));
-          vandps(t1[0], t1[0], CPTR_AVX(elfloat_minusone));
-          vorps(t1[0], r1, t1[0]);
-        }
-        else {
+        for (int i = 0; i + 1 < LN; i += 2) { // lane pairs: shared zero and constant registers
           YmmReg r2, r3, r4, r5;
           vxorps(r2, r2, r2);
-          vcmpps(r3, t1[0], r2, _CMP_GT_OQ);
-          vcmpps(t1[0], t1[0], r2, _CMP_LT_OQ);
-          vcmpps(r4, t1[1], r2, _CMP_GT_OQ);
-          vcmpps(t1[1], t1[1], r2, _CMP_LT_OQ);
+          vcmpps(r3, t1[i], r2, _CMP_GT_OQ);
+          vcmpps(t1[i], t1[i], r2, _CMP_LT_OQ);
+          vcmpps(r4, t1[i + 1], r2, _CMP_GT_OQ);
+          vcmpps(t1[i + 1], t1[i + 1], r2, _CMP_LT_OQ);
           vmovaps(r2, CPTR_AVX(elfloat_one));
           vandps(r3, r3, r2);
           vmovaps(r5, CPTR_AVX(elfloat_minusone));
-          vblendvps(t1[0], r3, r5, t1[0]);
+          vblendvps(t1[i], r3, r5, t1[i]);
           vandps(r2, r4, r2);
-          vblendvps(t1[1], r2, r5, t1[1]);
+          vblendvps(t1[i + 1], r2, r5, t1[i + 1]);
+        }
+        if constexpr (LN & 1) { // last, odd lane
+          YmmReg r1, r2;
+          auto& x = t1[LN - 1];
+          vxorps(r2, r2, r2);
+          vcmpps(r1, x, r2, _CMP_GT_OQ);
+          vcmpps(x, x, r2, _CMP_LT_OQ);
+          vandps(r1, r1, CPTR_AVX(elfloat_one));
+          vandps(x, x, CPTR_AVX(elfloat_minusone));
+          vorps(x, r1, x);
         }
       }
       else if (iter.op == opNeg) {
