@@ -23,6 +23,7 @@ https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/changelist377.html
 - Loop: the audio follows the video when a frame is not a whole number of samples (29.97 fps at 48000 Hz), and no
   longer depends on how it is requested. DeleteFrame with a repeated frame number deletes all the listed frames.
   Dissolve with overlap 0: the last sample of the first clip no longer depends on the request. Details below.
+  SelectRangeEvery audio: the same, each selected range follows its frames, for any request size.
 - DeleteFrame, DuplicateFrame: a frame number outside the clip is ignored (it deleted/duplicated the last or first
   frame).
 - ChangeFPS no longer makes Prefetch single threaded: a Prefetch(8) chain with ChangeFPS is up to 6x quicker.
@@ -449,6 +450,20 @@ Bugfixes, bugs in normal use:
   (12.5 ms) at the loop end, the clip 599 samples short, and 5000 of 10000 samples read after the loop differed
   between one request and requests of 1000. Loop() (endless): the audio was one frame longer than the video.
   Existed since classic AviSynth.
+- Fix: SelectRangeEvery audio (audio=true, the default). A request starting inside a frame, as encoders read in
+  blocks that are not frame aligned, took its first piece too long by that offset: up to one frame of audio from the
+  skipped frames was played at the start of the next range, and the rest of that request was shifted by the offset.
+  When length frames are not a whole number of samples (SelectRangeEvery(10, 3) at 29.97 fps, 48000 Hz: 4804.8),
+  each range was rounded down, and the audio drifted 0.8 sample per range against the video, even in one request.
+  Now an output sample keeps its distance from the start of its range: range k starts at the sample of output
+  frame k * length and reads from the sample of input frame offset + k * every; samples before 0 are silent.
+  Test with a source whose sample value is its index, 20 s, every output sample checked against that mapping:
+    SelectRangeEvery(10, 3) 25 fps, read in blocks of 1000:       24000 of 288000 samples wrong -> 0
+    SelectRangeEvery(7, 2, 5) 25 fps, blocks of 4096:            126976 of 272640 wrong -> 0
+    SelectRangeEvery(10, 3) 29.97 fps, one request:              278680 of 288288 wrong (drift) -> 0
+  With frames of whole samples, read in one request, the output is unchanged.
+  Existed since AviSynth 2.5.5 (audio parameter); 3.7.1 fixed the step to the next range (issue #232), these two
+  remained.
 - Fix: DeleteFrame with a frame number given more than once, followed by a smaller number, kept a frame:
   DeleteFrame(5, 5, 5, 1) deleted only frame 1 (9 of 10 frames left, now 8). Frame numbers are those of the source
   clip; a frame given more than once is deleted once. DeleteFrame(3, 3, 1) and lists without repeats were right.

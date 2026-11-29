@@ -247,6 +247,10 @@ Bugs in normal use
   rounded-down audio length, the audio drifted against the video (``Loop(1000,2,2)``: 12.5 ms at the loop end), the
   clip was short, and the samples after the loop depended on the request size. Each pass now starts at the sample of
   its first frame. ``Loop()``: the audio is no longer one frame longer than the video. Existed since classic AviSynth.
+- Fix: SelectRangeEvery audio: a request starting inside a frame (encoders read in blocks) played up to a frame of
+  the skipped audio at the next range and shifted the rest of that request; with ranges that are not a whole number
+  of samples (29.97 fps, 48000 Hz) the audio drifted against the video. Each range now starts at the sample of its
+  first frame, for any request size. Existed since AviSynth 2.5.5.
 - Fix: DeleteFrame with a repeated frame number followed by a smaller one kept a frame: ``DeleteFrame(5, 5, 5, 1)``
   deleted only frame 1. Existed since 2.5.8.
 - Fix: DeleteFrame, DuplicateFrame: a frame number outside the clip is ignored; it deleted (duplicated) the last

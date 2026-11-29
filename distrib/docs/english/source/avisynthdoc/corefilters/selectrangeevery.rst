@@ -38,6 +38,10 @@ Syntax and Parameters
 .. describe:: audio
 
     Audio processing; set it to false to keep the original audio.
+    With true each selected range keeps its own audio: range *k* (output frames
+    *k* * *length* ...) plays the audio of input frames *offset* + *k* * *every* ...,
+    starting at the audio sample of its first frame. The output does not depend
+    on how the audio is requested.
 
     Default: true
 
@@ -57,6 +61,20 @@ Selects the frames 0 to 13, 280 to 293, 560 to 573, etc. ::
 Selects the frames 2 to 15, 282 to 295, 562 to 575, etc. ::
 
     SelectRangeEvery(clip, every=280, length=14, offset=2)
+
+
+Changelog
+---------
+
++-----------------+------------------------------------------------------------+
+| Version         | Changes                                                    |
++=================+============================================================+
+| AviSynth+ 3.7.7 || Fix: audio of a request starting inside a frame (up to a  |
+|                 |  frame of skipped audio played); audio drift when a range  |
+|                 |  is not a whole number of samples (29.97 fps, 48000 Hz).   |
++-----------------+------------------------------------------------------------+
+| AviSynth 2.5.5  | Added ``audio`` parameter.                                 |
++-----------------+------------------------------------------------------------+
 
 $Date: 2022/02/05 18:54:28 $
 

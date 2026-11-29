@@ -43,6 +43,7 @@
 #include "../core/internal.h"
 #include "../convert/convert_helper.h"
 #include <vector>
+#include <cstring>
 
 
 /**** Factory methods ****/
@@ -1116,32 +1117,40 @@ bool __stdcall SelectRangeEvery::GetParity(int n)
 
 void __stdcall SelectRangeEvery::GetAudio(void* buf, int64_t start, int64_t count, IScriptEnvironment* env)
 {
-  if (!audio) {
+  if (!audio || !vi.HasAudio()) {
   // Use original unTrim'd child
     achild->GetAudio(buf, start, count, env);
     return;
   }
 
-  int64_t samples_filled = 0;
+  // Each pass (iteration) of 'length' output frames is one piece of the input, starting at input frame
+  // iteration*every (child is already Trim'd by offset). An output sample keeps its distance from the start
+  // of its pass: in = AudioSamplesFromFrames(iteration*every) + (out - AudioSamplesFromFrames(iteration*length)).
+  // This depends on the sample only, not on where a request starts, and the passes follow the frames.
   BYTE* samples = (BYTE*)buf;
   const int bps = vi.BytesPerAudioSample();
-  int startframe = vi.FramesFromAudioSamples(start);
-  int64_t general_offset = start - vi.AudioSamplesFromFrames(startframe);  // General compensation for startframe rounding.
+  int64_t pos = start;
+  const int64_t end = start + count;
 
-  while (samples_filled < count) {
-    const int iteration = startframe / length;                    // Which iteration is this.
-    const int iteration_into = startframe % length;               // How far, in frames are we into this iteration.
-    const int iteration_left = length - iteration_into;           // How many frames is left of this iteration.
+  if (pos < 0) { // before the first frame: silence
+    const int64_t n = min(end, (int64_t)0) - pos;
+    memset(samples, 0, (size_t)(n * bps));
+    pos += n;
+  }
 
-    const int64_t iteration_left_samples = vi.AudioSamplesFromFrames(iteration_left);
-    // This is the number of samples we can get without either having to skip, or being finished.
-    const int64_t getsamples = min(iteration_left_samples, count-samples_filled);
-    const int64_t start_offset = vi.AudioSamplesFromFrames(iteration * every + iteration_into) + general_offset;
+  while (pos < end) {
+    // the frame of pos; FramesFromAudioSamples is the floor for pos >= 0, the loops only guard the rounding
+    int frame = vi.FramesFromAudioSamples(pos);
+    while (frame > 0 && vi.AudioSamplesFromFrames(frame) > pos) --frame;
+    while (vi.AudioSamplesFromFrames(frame + 1) <= pos) ++frame;
+    const int iteration = frame / length;
+    const int64_t out_pass_start = vi.AudioSamplesFromFrames(iteration * length);
+    const int64_t out_pass_end = vi.AudioSamplesFromFrames((iteration + 1) * length);
+    const int64_t getsamples = min(out_pass_end, end) - pos;
+    const int64_t in_start = vi.AudioSamplesFromFrames(iteration * every) + (pos - out_pass_start);
 
-    child->GetAudio(&samples[samples_filled*bps], start_offset, getsamples, env);
-    samples_filled += getsamples;
-    startframe = (iteration+1) * length;
-    general_offset = 0; // On the following loops, general offset should be 0, as we are either skipping.
+    child->GetAudio(&samples[(pos - start) * bps], in_start, getsamples, env);
+    pos += getsamples;
   }
 }
 
