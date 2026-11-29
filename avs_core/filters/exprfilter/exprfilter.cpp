@@ -6566,18 +6566,21 @@ Exprfilter::Exprfilter(const std::vector<PClip>& _child_array, const std::vector
           const char* forcelanes = getenv("AVS_EXPR_LANES");
           const bool force4 = forcelanes && atoi(forcelanes) == 4 && (env->GetCPUFlags() & CPUF_AVX512_BASE);
           if (force4) lanes32 = 4;
+          // test builds: AVS_EXPR_ZMM=0 keeps ymm on AVX-512 (16 or 32 registers, see below)
           const char* forcezmm = getenv("AVS_EXPR_ZMM");
-          const bool zmm = forcezmm && atoi(forcezmm) == 1 && (env->GetCPUFlags() & CPUF_AVX512_BASE);
+          const bool zmm = !(forcezmm && atoi(forcezmm) == 0) && !force4 && (env->GetCPUFlags() & CPUF_AVX512_BASE);
 #else
           const bool force4 = false;
-          const bool zmm = false;
+          const bool zmm = (env->GetCPUFlags() & CPUF_AVX512_BASE) != 0;
 #endif
 #ifdef JITASM64
-          // AVX-512 (F, CD, BW, DQ, VL): the code is generated with 32 ymm registers as well (those above 15 EVEX encoded)
-          // and the one with fewer instructions is kept. 32 registers remove spills and reloads when more than 16 values
-          // are live, but the 0..15 constraint of the VEX-only instructions (vcmpps, vblendvps...) makes the allocator
-          // add register moves, also when no register above 15 is needed. Both change the instruction count; the code
-          // size would count the longer EVEX encoding too. SetMaxCPU("avx2") keeps the 16 register code.
+          // AVX-512 (F, CD, BW, DQ, VL; SetMaxCPU("avx2") disables it): zmm code, 16 pixels per register, 32 registers.
+          // i7-11700, 1920x1080: 1.6-2.3x faster than ymm, except memory bound float expressions (equal).
+          // Without zmm (test builds only): the code is generated with 32 ymm registers as well (those above 15 EVEX
+          // encoded) and the one with fewer instructions is kept. 32 registers remove spills and reloads when more than
+          // 16 values are live, but the 0..15 constraint of the VEX-only instructions (vcmpps, vblendvps...) makes the
+          // allocator add register moves, also when no register above 15 is needed. Both change the instruction count;
+          // the code size would count the longer EVEX encoding too.
           std::unique_ptr<ExprEvalAvx2> ExprObj32;
           if (env->GetCPUFlags() & CPUF_AVX512_BASE) {
             ExprObj32 = std::make_unique<ExprEvalAvx2>(d.ops[i], d.numInputs, env->GetCPUFlags(), planewidth_real_or_lut, planeheight, optSingleMode, lanes32);
