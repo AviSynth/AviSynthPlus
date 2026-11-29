@@ -381,6 +381,20 @@ static constexpr ExprUnion logexpconst_avx alignas(32)[68][8] = {
 
 #define CPTR_AVX(x) (ymmword_ptr[constptr + (x) * 32])
 
+// AVX-512 (zmm): the AVX2 table with 16 elements per row (64 bytes); the spatial X rows are x+0..15, x+16..31,
+// x+32..47, x+48..63 for the zmm lanes.
+alignas(64) static ExprUnion logexpconst_avx512[68][16];
+static const bool logexpconst_avx512_ready = [] {
+  for (int r = 0; r < 68; r++)
+    for (int j = 0; j < 16; j++)
+      logexpconst_avx512[r][j] = logexpconst_avx[r][j % 8];
+  const int spatial_rows[4] = { spatialX, spatialX2, spatialX3, spatialX4 };
+  for (int k = 0; k < 4; k++)
+    for (int j = 0; j < 16; j++)
+      logexpconst_avx512[spatial_rows[k]][j] = ExprUnion((float)(16 * k + j));
+  return true;
+}();
+
 #define EXP_PS(x) { \
 XmmReg fx, emm0, etmp, y, mask, z; \
 minps(x, CPTR(elexp_hi)); \
@@ -520,103 +534,9 @@ movaps(p_base, pw_neg); \
 L(pw_end); \
 }
 
-#define EXP_PS_AVX(x) { \
-YmmReg fx, emm0, etmp, y, mask, z; \
-vminps(x, x, CPTR_AVX(elexp_hi)); \
-vmaxps(x, x, CPTR_AVX(elexp_lo)); \
-vmulps(fx, x, CPTR_AVX(elcephes_LOG2EF)); \
-vaddps(fx, fx, CPTR_AVX(elfloat_half)); \
-vcvttps2dq(emm0, fx); \
-vcvtdq2ps(etmp, emm0); \
-vcmpps(mask, etmp, fx, _CMP_GT_OQ); /* cmpnleps */ \
-vandps(mask, mask, CPTR_AVX(elfloat_one)); \
-vsubps(fx, etmp, mask); \
-vfnmadd231ps(x, fx, CPTR_AVX(elcephes_exp_C1)); \
-vfnmadd231ps(x, fx, CPTR_AVX(elcephes_exp_C2)); \
-vmulps(z, x, x); \
-vmovaps(y, CPTR_AVX(elcephes_exp_p0)); \
-vfmadd213ps(y, x, CPTR_AVX(elcephes_exp_p1)); \
-vfmadd213ps(y, x, CPTR_AVX(elcephes_exp_p2)); \
-vfmadd213ps(y, x, CPTR_AVX(elcephes_exp_p3)); \
-vfmadd213ps(y, x, CPTR_AVX(elcephes_exp_p4)); \
-vfmadd213ps(y, x, CPTR_AVX(elcephes_exp_p5)); \
-vfmadd213ps(y, z, x); \
-vaddps(y, y, CPTR_AVX(elfloat_one)); \
-vcvttps2dq(emm0, fx); \
-vpaddd(emm0, emm0, CPTR_AVX(elc7F)); \
-vpslld(emm0, emm0, 23); \
-vmulps(x, y, emm0); \
-}
 
 // see POW_PS
-#define POW_PS_AVX(p_base, p_exp) { \
-YmmReg pw_src, pw_isint, pw_sign, pw_neg, pw_mask; \
-Reg32 pw_allpos; \
-const std::string pw_end = "powEnd" + getLabelCount(); \
-vmovaps(pw_src, p_base); \
-vandps(p_base, p_base, CPTR_AVX(elabsmask)); \
-vmaxps(p_base, p_base, zero); \
-LOG_PS_AVX(p_base); \
-vmulps(p_base, p_base, p_exp); \
-EXP_PS_AVX(p_base); \
-vcmpps(pw_neg, zero, pw_src, _CMP_LT_OQ); \
-vmovmskps(pw_allpos, pw_neg); \
-cmp(pw_allpos, 0xFF); \
-je(pw_end); \
-vcmpps(pw_neg, pw_src, zero, _CMP_LT_OQ); \
-vcvttps2dq(pw_sign, p_exp); \
-vcvtdq2ps(pw_isint, pw_sign); \
-vcmpps(pw_isint, pw_isint, p_exp, _CMP_EQ_OQ); \
-vpslld(pw_sign, pw_sign, 31); \
-vandps(pw_sign, pw_sign, pw_neg); \
-vandps(pw_sign, pw_sign, pw_isint); \
-vxorps(p_base, p_base, pw_sign); \
-vandnps(pw_isint, pw_isint, pw_neg); \
-vorps(p_base, p_base, pw_isint); \
-vcmpps(pw_mask, p_exp, zero, _CMP_NEQ_OQ); \
-vcmpps(pw_neg, pw_src, pw_src, _CMP_UNORD_Q); \
-vandps(pw_neg, pw_neg, pw_mask); \
-vorps(p_base, p_base, pw_neg); \
-vcmpps(pw_neg, pw_src, zero, _CMP_EQ_OQ); \
-vcmpps(pw_mask, zero, p_exp, _CMP_LT_OQ); \
-vandps(pw_neg, pw_neg, pw_mask); \
-vandnps(p_base, pw_neg, p_base); \
-L(pw_end); \
-}
 
-#define LOG_PS_AVX(x) { \
-YmmReg emm0, invalid_mask, mask, y, etmp, z; \
-vcmpps(invalid_mask, zero, x, _CMP_GT_OQ); /* cmpnleps. or signalling _CMP_NLE_US? */ \
-vmaxps(x, x, CPTR_AVX(elmin_norm_pos)); \
-vpsrld(emm0, x, 23); \
-vandps(x, x, CPTR_AVX(elinv_mant_mask)); \
-vorps(x, x, CPTR_AVX(elfloat_half)); \
-vpsubd(emm0, emm0, CPTR_AVX(elc7F)); \
-vcvtdq2ps(emm0, emm0); \
-vaddps(emm0, emm0, CPTR_AVX(elfloat_one)); \
-vcmpps(mask, x, CPTR_AVX(elcephes_SQRTHF), _CMP_LT_OQ); /* cmpltps. or signalling _CMP_LT_OS? */ \
-vandps(etmp, x, mask); \
-vsubps(x, x, CPTR_AVX(elfloat_one)); \
-vandps(mask, mask, CPTR_AVX(elfloat_one)); \
-vsubps(emm0, emm0, mask); \
-vaddps(x, x, etmp); \
-vmulps(z, x, x); \
-vmovaps(y, CPTR_AVX(elcephes_log_p0)); \
-vfmadd213ps(y, x, CPTR_AVX(elcephes_log_p1)); \
-vfmadd213ps(y, x, CPTR_AVX(elcephes_log_p2)); \
-vfmadd213ps(y, x, CPTR_AVX(elcephes_log_p3)); \
-vfmadd213ps(y, x, CPTR_AVX(elcephes_log_p4)); \
-vfmadd213ps(y, x, CPTR_AVX(elcephes_log_p5)); \
-vfmadd213ps(y, x, CPTR_AVX(elcephes_log_p6)); \
-vfmadd213ps(y, x, CPTR_AVX(elcephes_log_p7)); \
-vfmadd213ps(y, x, CPTR_AVX(elcephes_log_p8)); \
-vmulps(y, y, x); \
-vmulps(y, y, z); \
-vfmadd231ps(y, emm0, CPTR_AVX(elcephes_log_q1)); \
-vfnmadd231ps(y, z, CPTR_AVX(elfloat_half)); \
-vaddps(x, x, y); \
-vfmadd231ps(x, emm0, CPTR_AVX(elcephes_log_q2)); \
-vorps(x, x, invalid_mask); }
 
 // Note: VS Expr changed a lot since ported to Avisynth, 
 // Here we are using their VEX macros for easy port of new sin and cos
@@ -753,37 +673,6 @@ VEX2(divps, x0, x3, x4); \
 }
 
 // Fast tangent approximation for AVX version, see fast_tanf
-#define TAN_PS_AVX(x0) { \
-YmmReg x1, x2, x3, x4; \
-/* k = round(x * 2/pi): adding 1.5*2^23 rounds to integer, lowest mantissa bit is the parity of k */ \
-vmovaps(x1, CPTR_AVX(float_tan_2_over_pi)); \
-vfmadd213ps(x1, x0, CPTR_AVX(float_rintf)); /* biased k */ \
-vpslld(x2, x1, 31); /* odd quadrant: sign bit set, enough for vblendvps */ \
-vsubps(x1, x1, CPTR_AVX(float_rintf)); /* k */ \
-vmulps(x1, x1, CPTR_AVX(elfloat_half)); /* k/2: k * pi/2 = k/2 * pi, exact */ \
-/* r = x - k * pi/2, four-part pi for precision, |r| <= pi/4 */ \
-vmovaps(x3, x0); \
-vfnmadd231ps(x3, x1, CPTR_AVX(float_pi1)); \
-vfnmadd231ps(x3, x1, CPTR_AVX(float_pi2)); \
-vfnmadd231ps(x3, x1, CPTR_AVX(float_pi3)); \
-vfnmadd231ps(x3, x1, CPTR_AVX(float_pi4)); /* r */ \
-/* tan(r) = r + r*z*P(z), z = r^2 */ \
-vmulps(x4, x3, x3); /* z */ \
-vmovaps(x1, CPTR_AVX(float_tan_c5)); \
-vfmadd213ps(x1, x4, CPTR_AVX(float_tan_c4)); \
-vfmadd213ps(x1, x4, CPTR_AVX(float_tan_c3)); \
-vfmadd213ps(x1, x4, CPTR_AVX(float_tan_c2)); \
-vfmadd213ps(x1, x4, CPTR_AVX(float_tan_c1)); \
-vfmadd213ps(x1, x4, CPTR_AVX(float_tan_c0)); /* P(z) */ \
-vmulps(x4, x4, x3); /* r*z */ \
-vfmadd213ps(x1, x4, x3); /* t = tan(r) = r*z*P(z) + r */ \
-/* odd k: -1/t, even k: t/1 */ \
-vmovaps(x3, CPTR_AVX(elfloat_minusone)); \
-vblendvps(x3, x1, x3, x2); /* numerator */ \
-vmovaps(x4, CPTR_AVX(elfloat_one)); \
-vblendvps(x4, x4, x1, x2); /* denominator */ \
-vdivps(x0, x3, x4); \
-}
 
 // atan2: based on https://stackoverflow.com/questions/46210708/atan2-approximation-with-11bits-in-mantissa-on-x86with-sse2-and-armwith-vfpv4?noredirect=1&lq=1
 #if 0
@@ -893,52 +782,6 @@ VEX2(andps, x0, x0, x3); \
 /* input was "x0 for y */ \
 }
 
-#define ATAN2_PS_AVX(x0 /*y*/, x1 /*x*/) { \
-YmmReg x2, x3, x4, x5, x6, x7, x8; \
-/* Remove sign */ \
-/* vmovaps(x1, x); */ \
-/* vmovaps(x0, y); */ \
-vmovaps(x2, CPTR_AVX(elabsmask)); \
-vandps(x8, x1, x2); /* ax = fabsf (x); */ \
-vandps(x2, x0, x2); /* ay = fabsf (y); */ \
-vmaxps(x4, x8, x2); /* mx = fmaxf (ay, ax); */ \
-vminps(x5, x8, x2); /* fminf (ay, ax); */ \
-vdivps(x4, x5, x4); /* a = mn / mx; */ \
-vmulps(x5, x4, x4); /* s = a * a; */ \
-vmulps(x6, x5, x5); /* q = s * s; */ \
-vmovaps(x7, CPTR_AVX(float_atan2f_rmul)); \
-vmovaps(x3, CPTR_AVX(float_atan2f_radd)); \
-vfmadd213ps(x7, x6, CPTR_AVX(float_atan2f_radd)); /* r = atan2f_rmul * q + atan2f_radd; */ \
-vmovaps(x3, CPTR_AVX(float_atan2f_tmul)); \
-vfmadd213ps(x3, x6, CPTR_AVX(float_atan2f_tadd)); /* t = atan2f_tmul * q + atan2f_tadd */ \
-vmulps(x6, x5, x4); \
-vfmadd231ps(x3, x5, x7); /* r = r * s + t; */ \
-vfmadd213ps(x3, x6, x4); /* r = (r * c) + a */ \
-/* Map to full circle */ \
-/* if (ay > ax) r = atan2f_halfpi - r; */ \
-/* if (x < 0) r = atan2f_pi - r; */ \
-/* if (y < 0) r = -r; */ \
-/* r = atan2f_pi - r */ \
-vmovaps(x4, CPTR_AVX(float_atan2f_halfpi)); \
-vsubps(x4, x4, x3); /* r = atan2f_halfpi - r */ \
-vcmpps(x2, x8, x2, _CMP_LT_OQ); /*vcmpltps(x2, x8, x2);*/ /* if (ay > ax) */ \
-vblendvps(x2, x3, x4, x2); \
-vmovaps(x3, CPTR_AVX(float_atan2f_pi)); \
-vsubps(x3, x3, x2); /* r = atan2f_pi - r */ \
-vxorps(x4, x4, x4); \
-vcmpps(x1, x1, x4, _CMP_LT_OQ); /* vcmpltps(x1, x1, x4); */ /* if (x < 0) */ \
-vblendvps(x1, x2, x3, x1); \
-vmovaps(x2, CPTR_AVX(elsignmask)); \
-vxorps(x2, x1, x2); /* r = -r */ \
-vcmpps(x0, x0, x4, _CMP_LT_OQ); /* vcmpltps(x0, x0, x4); */ /* if (y < 0) */ \
-vblendvps(x0, x1, x2, x0); \
-/* extra check when 0,0 given -> convert NaN to 0 */ \
-vcmpps(x3, x0, x0, _CMP_ORD_Q); /* vcmpordps, x3, x3, x3);*/ /* find NaNs. 0: NaN in either. FFFF: both non-Nan */ \
-/* mask NaN to zero */ \
-vandps(x0, x0, x3); \
-/* return value in y */ \
-/* no need. input was "x0" for y */ \
-}
 
 // sin/cos: k = round(x/pi) (1.5*2^23 shifter), r = x - k*pi (four-part pi, Cody-Waite),
 // sign flipped for odd k; sin(r) = r + r^3*P(r^2) (degree 9), cos(r) = 1 + r^2*Q(r^2) (degree 8),
@@ -1030,53 +873,6 @@ VEX2(xorps, y, t1, sign); \
 
 // sin/cos, AVX2 version of SINCOS_PS
 // y dst x src
-#define SINCOS_PS_AVX(issin, y, x) { \
-YmmReg t1, sign, t2, t3, t4; \
-/* // Remove sign */ \
-vmovaps(t1, CPTR_AVX(elabsmask)); \
-if (issin) { \
-  vmovaps(sign, t1); \
-  vandnps(sign, sign, x); \
-} \
-else { \
-  vxorps(sign, sign, sign); \
-} \
-vandps(t1, t1, x); \
-/*// Range reduction*/ \
-vmovaps(t3, CPTR_AVX(float_rintf)); \
-vmulps(t2, t1, CPTR_AVX(float_invpi)); \
-vaddps(t2, t2, t3); \
-vpslld(t4, t2, 31); \
-vxorps(sign, sign, t4); \
-vsubps(t2, t2, t3); \
-vfnmadd231ps(t1, t2, CPTR_AVX(float_pi1)); \
-vfnmadd231ps(t1, t2, CPTR_AVX(float_pi2)); \
-vfnmadd231ps(t1, t2, CPTR_AVX(float_pi3)); \
-vfnmadd231ps(t1, t2, CPTR_AVX(float_pi4)); \
-if (issin) { \
-  /* // Evaluate minimax polynomial for sin(x) in [-pi/2, pi/2] interval */ \
-  /* // Y <- X + X * X^2 * (C3 + X^2 * (C5 + X^2 * (C7 + X^2 * C9))) */ \
-  vmulps(t2, t1, t1); \
-  vmovaps(t3,  CPTR_AVX(float_sinC7)); \
-  vfmadd231ps(t3, t2, CPTR_AVX(float_sinC9)); \
-  vfmadd213ps(t3, t2, CPTR_AVX(float_sinC5)); \
-  vfmadd213ps(t3, t2, CPTR_AVX(float_sinC3)); \
-  vmulps(t3, t3, t2); \
-  vfmadd231ps(t1, t1, t3); \
-} \
-else { \
-/*  // Evaluate minimax polynomial for cos(x) in [-pi/2, pi/2] interval */ \
-/*  // Y <- 1 + X^2 * (C2 + X^2 * (C4 + X^2 * (C6 + X^2 * C8))) */ \
-  vmulps(t2, t1, t1); \
-  vmovaps(t1, CPTR_AVX(float_cosC6)); \
-  vfmadd231ps(t1, t2, CPTR_AVX(float_cosC8)); \
-  vfmadd213ps(t1, t2, CPTR_AVX(float_cosC4)); \
-  vfmadd213ps(t1, t2, CPTR_AVX(float_cosC2)); \
-  vfmadd213ps(t1, t2, CPTR_AVX(elfloat_one)); \
-} \
-/*// Apply sign */ \
-vxorps(y, t1, sign); \
-}
 
 // x % d, same result as C fmodf when |x/d| < 2^24:
 // q = trunc(|x|/|d|) can be one too big (division rounding), never too small.
@@ -1135,22 +931,6 @@ orps(x, aR); /* sign of x */ \
 orps(x, aD); /* d == 0: NaN */ \
 }
 
-#define FMOD_PS_AVX(x, d) { \
-YmmReg aX, aD, aQ, aZ; \
-vandps(aX, x, CPTR_AVX(elabsmask)); /* |x| */ \
-vandps(aD, d, CPTR_AVX(elabsmask)); /* |d| */ \
-vdivps(aQ, aX, aD); \
-vroundps(aQ, aQ, FROUND_TO_ZERO | FROUND_NO_EXC); /* q = trunc(|x|/|d|) */ \
-vfnmadd231ps(aX, aQ, aD); /* r = |x| - q*|d|, single rounding: exact */ \
-vxorps(aZ, aZ, aZ); \
-vcmpps(aQ, aX, aZ, _CMP_LT_OQ); \
-vandps(aQ, aQ, aD); \
-vaddps(aX, aX, aQ); /* r < 0: r += |d| */ \
-vcmpps(aD, aD, aZ, _CMP_EQ_OQ); /* d == 0 */ \
-vandps(x, x, CPTR_AVX(elsignmask)); \
-vorps(x, x, aX); /* sign of x */ \
-vorps(x, x, aD); /* d == 0: NaN */ \
-}
 
 // processingLoop modes (template parameter):
 // LoopMain: a group of full registers inside the row.
@@ -2376,6 +2156,291 @@ struct ExprEvalAvx2 : public jitasm::function<void, ExprEvalAvx2, uint8_t *, con
   ExprEvalAvx2(std::vector<ExprOp> &ops, int numInputs, int cpuFlags, int planewidth, int planeheight, bool singleMode, int lanes = 0) : ops(ops), numInputs(numInputs), cpuFlags(cpuFlags),
     planewidth(planewidth), planeheight(planeheight), singleMode(singleMode), labelCount(0), lanes(lanes ? lanes : (singleMode ? 1 : 2)) {}
 
+  // ---- register width helpers: R = YmmReg (AVX2, 8 floats) or ZmmReg (AVX-512, 16 floats) ----
+  // The math functions keep the AVX2 vector mask idiom (a compare gives all ones / zero per element, masks are and-ed,
+  // blended by the sign bit). zmm: compares go through k7 and back to a vector (vpmovm2d), blends through k7 (vpmovd2m,
+  // vblendmps). ymm: exactly the AVX2 instructions.
+  template<class R> static constexpr bool IsZmm() { return std::is_same<R, ZmmReg>::value; }
+  // constant table element x (constptr: logexpconst_avx, or logexpconst_avx512 for zmm)
+  template<class R> auto cptr(Reg& constptr, int x) {
+    if constexpr (IsZmm<R>()) return zmmword_ptr[constptr + x * 64];
+    else return ymmword_ptr[constptr + x * 32];
+  }
+  template<class R, class B> void vcmp(R& dst, const R& a, const B& b, int pred) {
+    if constexpr (IsZmm<R>()) { vcmpps(KReg(jitasm::K7), a, b, pred); vpmovm2d(dst, KReg(jitasm::K7)); }
+    else vcmpps(dst, a, b, pred);
+  }
+  // dst = mask (sign bit) ? b : a
+  template<class R> void vblendv(R& dst, const R& a, const R& b, const R& mask) {
+    if constexpr (IsZmm<R>()) { vpmovd2m(KReg(jitasm::K7), mask); vblendmps(dst, KReg(jitasm::K7), false, a, b); }
+    else vblendvps(dst, a, b, mask);
+  }
+  template<class R, class S> void vround(R& dst, const S& src, int imm) {
+    if constexpr (IsZmm<R>()) vrndscaleps(dst, src, imm);
+    else vroundps(dst, src, imm);
+  }
+  // sign bits of all elements to r, compared with 'all set'
+  template<class R> void movmsk_cmp_all(Reg32& r, const R& v) {
+    if constexpr (IsZmm<R>()) { vpmovd2m(KReg(jitasm::K7), v); kmovw(r, KReg(jitasm::K7)); cmp(r, 0xFFFF); }
+    else { vmovmskps(r, v); cmp(r, 0xFF); }
+  }
+
+  // ---- math functions (were the *_PS_AVX macros) ----
+  template<class R>
+  AVS_FORCEINLINE void exp_ps_avx(R& x, const R& zero, Reg& constptr)
+  {
+    R fx, emm0, etmp, y, mask, z;
+    vminps(x, x, cptr<R>(constptr, elexp_hi));
+    vmaxps(x, x, cptr<R>(constptr, elexp_lo));
+    vmulps(fx, x, cptr<R>(constptr, elcephes_LOG2EF));
+    vaddps(fx, fx, cptr<R>(constptr, elfloat_half));
+    vcvttps2dq(emm0, fx);
+    vcvtdq2ps(etmp, emm0);
+    vcmp(mask, etmp, fx, _CMP_GT_OQ); /* cmpnleps */
+    vandps(mask, mask, cptr<R>(constptr, elfloat_one));
+    vsubps(fx, etmp, mask);
+    vfnmadd231ps(x, fx, cptr<R>(constptr, elcephes_exp_C1));
+    vfnmadd231ps(x, fx, cptr<R>(constptr, elcephes_exp_C2));
+    vmulps(z, x, x);
+    vmovaps(y, cptr<R>(constptr, elcephes_exp_p0));
+    vfmadd213ps(y, x, cptr<R>(constptr, elcephes_exp_p1));
+    vfmadd213ps(y, x, cptr<R>(constptr, elcephes_exp_p2));
+    vfmadd213ps(y, x, cptr<R>(constptr, elcephes_exp_p3));
+    vfmadd213ps(y, x, cptr<R>(constptr, elcephes_exp_p4));
+    vfmadd213ps(y, x, cptr<R>(constptr, elcephes_exp_p5));
+    vfmadd213ps(y, z, x);
+    vaddps(y, y, cptr<R>(constptr, elfloat_one));
+    vcvttps2dq(emm0, fx);
+    vpaddd(emm0, emm0, cptr<R>(constptr, elc7F));
+    vpslld(emm0, emm0, 23);
+    vmulps(x, y, emm0);
+  }
+
+  template<class R>
+  AVS_FORCEINLINE void log_ps_avx(R& x, const R& zero, Reg& constptr)
+  {
+    R emm0, invalid_mask, mask, y, etmp, z;
+    vcmp(invalid_mask, zero, x, _CMP_GT_OQ); /* cmpnleps. or signalling _CMP_NLE_US? */
+    vmaxps(x, x, cptr<R>(constptr, elmin_norm_pos));
+    vpsrld(emm0, x, 23);
+    vandps(x, x, cptr<R>(constptr, elinv_mant_mask));
+    vorps(x, x, cptr<R>(constptr, elfloat_half));
+    vpsubd(emm0, emm0, cptr<R>(constptr, elc7F));
+    vcvtdq2ps(emm0, emm0);
+    vaddps(emm0, emm0, cptr<R>(constptr, elfloat_one));
+    vcmp(mask, x, cptr<R>(constptr, elcephes_SQRTHF), _CMP_LT_OQ); /* cmpltps. or signalling _CMP_LT_OS? */
+    vandps(etmp, x, mask);
+    vsubps(x, x, cptr<R>(constptr, elfloat_one));
+    vandps(mask, mask, cptr<R>(constptr, elfloat_one));
+    vsubps(emm0, emm0, mask);
+    vaddps(x, x, etmp);
+    vmulps(z, x, x);
+    vmovaps(y, cptr<R>(constptr, elcephes_log_p0));
+    vfmadd213ps(y, x, cptr<R>(constptr, elcephes_log_p1));
+    vfmadd213ps(y, x, cptr<R>(constptr, elcephes_log_p2));
+    vfmadd213ps(y, x, cptr<R>(constptr, elcephes_log_p3));
+    vfmadd213ps(y, x, cptr<R>(constptr, elcephes_log_p4));
+    vfmadd213ps(y, x, cptr<R>(constptr, elcephes_log_p5));
+    vfmadd213ps(y, x, cptr<R>(constptr, elcephes_log_p6));
+    vfmadd213ps(y, x, cptr<R>(constptr, elcephes_log_p7));
+    vfmadd213ps(y, x, cptr<R>(constptr, elcephes_log_p8));
+    vmulps(y, y, x);
+    vmulps(y, y, z);
+    vfmadd231ps(y, emm0, cptr<R>(constptr, elcephes_log_q1));
+    vfnmadd231ps(y, z, cptr<R>(constptr, elfloat_half));
+    vaddps(x, x, y);
+    vfmadd231ps(x, emm0, cptr<R>(constptr, elcephes_log_q2));
+    vorps(x, x, invalid_mask);
+  }
+
+  template<class R>
+  AVS_FORCEINLINE void pow_ps_avx(R& p_base, const R& p_exp, const R& zero, Reg& constptr)
+  {
+    R pw_src, pw_isint, pw_sign, pw_neg, pw_mask;
+    Reg32 pw_allpos;
+    const std::string pw_end = "powEnd" + getLabelCount();
+    vmovaps(pw_src, p_base);
+    vandps(p_base, p_base, cptr<R>(constptr, elabsmask));
+    vmaxps(p_base, p_base, zero);
+    log_ps_avx(p_base, zero, constptr);
+    vmulps(p_base, p_base, p_exp);
+    exp_ps_avx(p_base, zero, constptr);
+    vcmp(pw_neg, zero, pw_src, _CMP_LT_OQ);
+    movmsk_cmp_all(pw_allpos, pw_neg); // all elements: 0xFF (ymm) / 0xFFFF (zmm)
+    je(pw_end);
+    vcmp(pw_neg, pw_src, zero, _CMP_LT_OQ);
+    vcvttps2dq(pw_sign, p_exp);
+    vcvtdq2ps(pw_isint, pw_sign);
+    vcmp(pw_isint, pw_isint, p_exp, _CMP_EQ_OQ);
+    vpslld(pw_sign, pw_sign, 31);
+    vandps(pw_sign, pw_sign, pw_neg);
+    vandps(pw_sign, pw_sign, pw_isint);
+    vxorps(p_base, p_base, pw_sign);
+    vandnps(pw_isint, pw_isint, pw_neg);
+    vorps(p_base, p_base, pw_isint);
+    vcmp(pw_mask, p_exp, zero, _CMP_NEQ_OQ);
+    vcmp(pw_neg, pw_src, pw_src, _CMP_UNORD_Q);
+    vandps(pw_neg, pw_neg, pw_mask);
+    vorps(p_base, p_base, pw_neg);
+    vcmp(pw_neg, pw_src, zero, _CMP_EQ_OQ);
+    vcmp(pw_mask, zero, p_exp, _CMP_LT_OQ);
+    vandps(pw_neg, pw_neg, pw_mask);
+    vandnps(p_base, pw_neg, p_base);
+    L(pw_end);
+  }
+
+  template<class R>
+  AVS_FORCEINLINE void tan_ps_avx(R& x0, const R& zero, Reg& constptr)
+  {
+    R x1, x2, x3, x4;
+    /* k = round(x * 2/pi): adding 1.5*2^23 rounds to integer, lowest mantissa bit is the parity of k */
+    vmovaps(x1, cptr<R>(constptr, float_tan_2_over_pi));
+    vfmadd213ps(x1, x0, cptr<R>(constptr, float_rintf)); /* biased k */
+    vpslld(x2, x1, 31); /* odd quadrant: sign bit set, enough for vblendvps */
+    vsubps(x1, x1, cptr<R>(constptr, float_rintf)); /* k */
+    vmulps(x1, x1, cptr<R>(constptr, elfloat_half)); /* k/2: k * pi/2 = k/2 * pi, exact */
+    /* r = x - k * pi/2, four-part pi for precision, |r| <= pi/4 */
+    vmovaps(x3, x0);
+    vfnmadd231ps(x3, x1, cptr<R>(constptr, float_pi1));
+    vfnmadd231ps(x3, x1, cptr<R>(constptr, float_pi2));
+    vfnmadd231ps(x3, x1, cptr<R>(constptr, float_pi3));
+    vfnmadd231ps(x3, x1, cptr<R>(constptr, float_pi4)); /* r */
+    /* tan(r) = r + r*z*P(z), z = r^2 */
+    vmulps(x4, x3, x3); /* z */
+    vmovaps(x1, cptr<R>(constptr, float_tan_c5));
+    vfmadd213ps(x1, x4, cptr<R>(constptr, float_tan_c4));
+    vfmadd213ps(x1, x4, cptr<R>(constptr, float_tan_c3));
+    vfmadd213ps(x1, x4, cptr<R>(constptr, float_tan_c2));
+    vfmadd213ps(x1, x4, cptr<R>(constptr, float_tan_c1));
+    vfmadd213ps(x1, x4, cptr<R>(constptr, float_tan_c0)); /* P(z) */
+    vmulps(x4, x4, x3); /* r*z */
+    vfmadd213ps(x1, x4, x3); /* t = tan(r) = r*z*P(z) + r */
+    /* odd k: -1/t, even k: t/1 */
+    vmovaps(x3, cptr<R>(constptr, elfloat_minusone));
+    vblendv(x3, x1, x3, x2); /* numerator */
+    vmovaps(x4, cptr<R>(constptr, elfloat_one));
+    vblendv(x4, x4, x1, x2); /* denominator */
+    vdivps(x0, x3, x4);
+  }
+
+  template<class R>
+  AVS_FORCEINLINE void atan2_ps_avx(R& x0, R& x1, const R& zero, Reg& constptr)
+  {
+    R x2, x3, x4, x5, x6, x7, x8;
+    /* Remove sign */
+    /* vmovaps(x1, x); */
+    /* vmovaps(x0, y); */
+    vmovaps(x2, cptr<R>(constptr, elabsmask));
+    vandps(x8, x1, x2); /* ax = fabsf (x); */
+    vandps(x2, x0, x2); /* ay = fabsf (y); */
+    vmaxps(x4, x8, x2); /* mx = fmaxf (ay, ax); */
+    vminps(x5, x8, x2); /* fminf (ay, ax); */
+    vdivps(x4, x5, x4); /* a = mn / mx; */
+    vmulps(x5, x4, x4); /* s = a * a; */
+    vmulps(x6, x5, x5); /* q = s * s; */
+    vmovaps(x7, cptr<R>(constptr, float_atan2f_rmul));
+    vmovaps(x3, cptr<R>(constptr, float_atan2f_radd));
+    vfmadd213ps(x7, x6, cptr<R>(constptr, float_atan2f_radd)); /* r = atan2f_rmul * q + atan2f_radd; */
+    vmovaps(x3, cptr<R>(constptr, float_atan2f_tmul));
+    vfmadd213ps(x3, x6, cptr<R>(constptr, float_atan2f_tadd)); /* t = atan2f_tmul * q + atan2f_tadd */
+    vmulps(x6, x5, x4);
+    vfmadd231ps(x3, x5, x7); /* r = r * s + t; */
+    vfmadd213ps(x3, x6, x4); /* r = (r * c) + a */
+    /* Map to full circle */
+    /* if (ay > ax) r = atan2f_halfpi - r; */
+    /* if (x < 0) r = atan2f_pi - r; */
+    /* if (y < 0) r = -r; */
+    /* r = atan2f_pi - r */
+    vmovaps(x4, cptr<R>(constptr, float_atan2f_halfpi));
+    vsubps(x4, x4, x3); /* r = atan2f_halfpi - r */
+    vcmp(x2, x8, x2, _CMP_LT_OQ); /*vcmpltps(x2, x8, x2);*/ /* if (ay > ax) */
+    vblendv(x2, x3, x4, x2);
+    vmovaps(x3, cptr<R>(constptr, float_atan2f_pi));
+    vsubps(x3, x3, x2); /* r = atan2f_pi - r */
+    vxorps(x4, x4, x4);
+    vcmp(x1, x1, x4, _CMP_LT_OQ); /* vcmpltps(x1, x1, x4); */ /* if (x < 0) */
+    vblendv(x1, x2, x3, x1);
+    vmovaps(x2, cptr<R>(constptr, elsignmask));
+    vxorps(x2, x1, x2); /* r = -r */
+    vcmp(x0, x0, x4, _CMP_LT_OQ); /* vcmpltps(x0, x0, x4); */ /* if (y < 0) */
+    vblendv(x0, x1, x2, x0);
+    /* extra check when 0,0 given -> convert NaN to 0 */
+    vcmp(x3, x0, x0, _CMP_ORD_Q); /* vcmpordps, x3, x3, x3);*/ /* find NaNs. 0: NaN in either. FFFF: both non-Nan */
+    /* mask NaN to zero */
+    vandps(x0, x0, x3);
+    /* return value in y */
+    /* no need. input was "x0" for y */
+  }
+
+  template<class R>
+  AVS_FORCEINLINE void sincos_ps_avx(bool issin, R& y, const R& x, const R& zero, Reg& constptr)
+  {
+    R t1, sign, t2, t3, t4;
+    /* // Remove sign */
+    vmovaps(t1, cptr<R>(constptr, elabsmask));
+    if (issin) {
+      vmovaps(sign, t1);
+      vandnps(sign, sign, x);
+    }
+    else {
+      vxorps(sign, sign, sign);
+    }
+    vandps(t1, t1, x);
+    /*// Range reduction*/
+    vmovaps(t3, cptr<R>(constptr, float_rintf));
+    vmulps(t2, t1, cptr<R>(constptr, float_invpi));
+    vaddps(t2, t2, t3);
+    vpslld(t4, t2, 31);
+    vxorps(sign, sign, t4);
+    vsubps(t2, t2, t3);
+    vfnmadd231ps(t1, t2, cptr<R>(constptr, float_pi1));
+    vfnmadd231ps(t1, t2, cptr<R>(constptr, float_pi2));
+    vfnmadd231ps(t1, t2, cptr<R>(constptr, float_pi3));
+    vfnmadd231ps(t1, t2, cptr<R>(constptr, float_pi4));
+    if (issin) {
+      /* // Evaluate minimax polynomial for sin(x) in [-pi/2, pi/2] interval */
+      /* // Y <- X + X * X^2 * (C3 + X^2 * (C5 + X^2 * (C7 + X^2 * C9))) */
+      vmulps(t2, t1, t1);
+      vmovaps(t3,  cptr<R>(constptr, float_sinC7));
+      vfmadd231ps(t3, t2, cptr<R>(constptr, float_sinC9));
+      vfmadd213ps(t3, t2, cptr<R>(constptr, float_sinC5));
+      vfmadd213ps(t3, t2, cptr<R>(constptr, float_sinC3));
+      vmulps(t3, t3, t2);
+      vfmadd231ps(t1, t1, t3);
+    }
+    else {
+    /*  // Evaluate minimax polynomial for cos(x) in [-pi/2, pi/2] interval */
+    /*  // Y <- 1 + X^2 * (C2 + X^2 * (C4 + X^2 * (C6 + X^2 * C8))) */
+      vmulps(t2, t1, t1);
+      vmovaps(t1, cptr<R>(constptr, float_cosC6));
+      vfmadd231ps(t1, t2, cptr<R>(constptr, float_cosC8));
+      vfmadd213ps(t1, t2, cptr<R>(constptr, float_cosC4));
+      vfmadd213ps(t1, t2, cptr<R>(constptr, float_cosC2));
+      vfmadd213ps(t1, t2, cptr<R>(constptr, elfloat_one));
+    }
+    /*// Apply sign */
+    vxorps(y, t1, sign);
+  }
+
+  template<class R>
+  AVS_FORCEINLINE void fmod_ps_avx(R& x, const R& d, const R& zero, Reg& constptr)
+  {
+    R aX, aD, aQ, aZ;
+    vandps(aX, x, cptr<R>(constptr, elabsmask)); /* |x| */
+    vandps(aD, d, cptr<R>(constptr, elabsmask)); /* |d| */
+    vdivps(aQ, aX, aD);
+    vround(aQ, aQ, FROUND_TO_ZERO | FROUND_NO_EXC); /* q = trunc(|x|/|d|) */
+    vfnmadd231ps(aX, aQ, aD); /* r = |x| - q*|d|, single rounding: exact */
+    vxorps(aZ, aZ, aZ);
+    vcmp(aQ, aX, aZ, _CMP_LT_OQ);
+    vandps(aQ, aQ, aD);
+    vaddps(aX, aX, aQ); /* r < 0: r += |d| */
+    vcmp(aD, aD, aZ, _CMP_EQ_OQ); /* d == 0 */
+    vandps(x, x, cptr<R>(constptr, elsignmask));
+    vorps(x, x, aX); /* sign of x */
+    vorps(x, x, aD); /* d == 0: NaN */
+  }
+
   // Load 8 pixels from [base + offset] and convert them to 8 floats
   AVS_FORCEINLINE void load8AsFloat(YmmReg& r, Reg& base, int offset, int op)
   {
@@ -2476,6 +2541,90 @@ struct ExprEvalAvx2 : public jitasm::function<void, ExprEvalAvx2, uint8_t *, con
     L(LabelEnd);
   }
 
+  // zmm: load 16 pixels from [base + offset] and convert them to 16 floats
+  AVS_FORCEINLINE void load16AsFloat(ZmmReg& r, Reg& base, int offset, int op)
+  {
+    if (op == opLoadRelSrc8) {
+      vpmovzxbd(r, xmmword_ptr[base + offset]);
+      vcvtdq2ps(r, r);
+    }
+    else if (op == opLoadRelSrc16) {
+      vpmovzxwd(r, ymmword_ptr[base + offset]);
+      vcvtdq2ps(r, r);
+    }
+    else // opLoadRelSrcF32
+      vmovups(r, zmmword_ptr[base + offset]);
+  }
+
+  // zmm: scale_inputs conversion of the 16 loaded pixels (as convert8)
+  AVS_FORCEINLINE void convert16(ZmmReg& r, const ExprLoadConv* conv)
+  {
+    if (conv == nullptr || !conv->active())
+      return;
+    enum { Sub, Mul, Add };
+    auto step = [&](float value, int kind) {
+      uint32_t bits;
+      memcpy(&bits, &value, sizeof(bits));
+      Reg32 t;
+      XmmReg cx;
+      ZmmReg c;
+      mov(t, (int32_t)bits);
+      vmovd(cx, t);
+      vbroadcastss(c, cx);
+      if (kind == Sub) vsubps(r, r, c);
+      else if (kind == Mul) vmulps(r, r, c);
+      else vaddps(r, r, c);
+    };
+    if (conv->sub != 0.0f) step(conv->sub, Sub);
+    if (conv->mul != 1.0f) step(conv->mul, Mul);
+    if (conv->add != 0.0f) step(conv->add, Add);
+    if (conv->add_uv != 0.0f) step(conv->add_uv, Add);
+  }
+
+  // zmm: 16 pixels at x + dx (x = xcounter, a multiple of 4), off-screen positions by border mode bc.
+  // Fast path: no pixel of the group off-screen, one load. Otherwise four emitRelLoad4 (VEX) at dx, dx + 4, + 8, + 12.
+  AVS_FORCEINLINE void relLoad16z(ZmmReg& r, Reg& a, Reg& regptrs, ZmmReg& zero, int op, int dx, int bc, XmmReg& filler_r, const ExprLoadConv* conv)
+  {
+    const int shift = op == opLoadRelSrc8 ? 0 : op == opLoadRelSrc16 ? 1 : 2; // log2(bytes per pixel)
+    if (dx == 0) {
+      load16AsFloat(r, a, 0, op);
+      convert16(r, conv);
+      return;
+    }
+    std::string LabelEdge = "relEdge16z_" + getLabelCount();
+    std::string LabelEnd = "relEnd16z_" + getLabelCount();
+    Reg newx;
+    mov(newx, ptr[regptrs + sizeof(void*) * (RWPTR_START_OF_XCOUNTER)]);
+    add(newx, dx);
+    cmp(newx, dx < 0 ? 0 : planewidth - 16);
+    if (dx < 0)
+      jl(LabelEdge); // newx < 0
+    else
+      jg(LabelEdge); // newx > planewidth - 16
+    load16AsFloat(r, a, dx << shift, op);
+    convert16(r, conv);
+    jmp(LabelEnd);
+    L(LabelEdge);
+    XmmReg q0, q1, q2, q3;
+    emitRelLoad4<true>(*this, q0, a, regptrs, nullptr, op, dx, planewidth, bc, filler_r, conv, nullptr);
+    emitRelLoad4<true>(*this, q1, a, regptrs, nullptr, op, dx + 4, planewidth, bc, filler_r, conv, nullptr);
+    emitRelLoad4<true>(*this, q2, a, regptrs, nullptr, op, dx + 8, planewidth, bc, filler_r, conv, nullptr);
+    emitRelLoad4<true>(*this, q3, a, regptrs, nullptr, op, dx + 12, planewidth, bc, filler_r, conv, nullptr);
+    vinsertf32x4(r, zero, q0, 0);
+    vinsertf32x4(r, r, q1, 1);
+    vinsertf32x4(r, r, q2, 2);
+    vinsertf32x4(r, r, q3, 3);
+    L(LabelEnd);
+  }
+
+  // the last lane of a partial group: the elements from 'valid' on are zeroed (ymm: vblendps with zero, zmm: k7)
+  template<class R> void tailMask(R& r, const R& zero, int mask) {
+    if constexpr (IsZmm<R>()) { Reg32 t; mov(t, mask); kmovw(KReg(jitasm::K7), t); vmovaps(r, KReg(jitasm::K7), true, r); }
+    else vblendps(r, zero, r, mask);
+  }
+
+  bool zmm_ = false; // AVX-512: 16 pixels per register (zmm), set before GetCode
+
   // Generates code that loads 16 pixels at x + dx (x = current xcounter, multiple of 16) as floats.
   // Fast path: a single check for the whole group; otherwise relLoad8 at dx and dx + 8.
   AVS_FORCEINLINE void relLoad16(YmmReg& r1, YmmReg& r2, Reg& a, Reg& regptrs, YmmReg& zero, int op, int dx, int bc, XmmReg& filler_r, const ExprLoadConv* conv)
@@ -2515,20 +2664,24 @@ struct ExprEvalAvx2 : public jitasm::function<void, ExprEvalAvx2, uint8_t *, con
   // The ops loop over the lanes per instruction step, in the order the separate single and dual code had.
   // Where two lanes share instructions (8/16 bit loads, 8 bit store, sgn): a loop over the lane pairs, then
   // the last, odd lane; also the relative loads (relLoad16 per pair, relLoad8 for the odd lane).
-  template<int LN> using Lanes = std::array<YmmReg, LN>;
 
-  int maskValid = 8; // LoopTail, LoopMasked: valid (not past the row end) pixels of the last lane, 1..8
+  int maskValid = 8; // LoopTail, LoopMasked: valid (not past the row end) pixels of the last lane, 1..8 (zmm: 1..16)
 
-  template<int LN, int mode>
-  AVS_FORCEINLINE void processingLoop(Reg &regptrs, YmmReg &zero, Reg &constptr, Reg &SpatialY)
+  // R: YmmReg (8 floats per register) or ZmmReg (AVX-512, 16 floats per register)
+  template<int LN, int mode, class R = YmmReg>
+  AVS_FORCEINLINE void processingLoop(Reg &regptrs, R &zero, Reg &constptr, Reg &SpatialY)
   {
-    static_assert(LN >= 1 && LN <= 4, "AVX2 JIT: 1 to 4 lanes"); // LN > 2: with vec_regs32_ (32 ymm registers)
-    std::list<Lanes<LN>> stack;
+    constexpr bool Z = IsZmm<R>();
+    constexpr int W = Z ? 16 : 8;   // pixels per register
+    constexpr int RB = Z ? 64 : 32; // bytes per register
+    static_assert(LN >= 1 && LN <= (Z ? 2 : 4), "AVX2 JIT: 1 to 4 ymm or 1 to 2 zmm lanes"); // ymm LN > 2: with vec_regs32_
+    using Lanes = std::array<R, LN>;
+    std::list<Lanes> stack;
 
     // reason of masking: prevent loading 'junk', out of frame pixels, which can be NaN floats for example.
     // In dual register mode (LN == 2) masking occurs only for the high register,
     // when there is no need for dual registers (width mod 16 is <= 8 pixels), LN == 1 is used
-    const bool maskIt = mode != LoopMain && maskValid < 8;
+    const bool maskIt = mode != LoopMain && maskValid < W;
     const int mask = ((1 << maskValid) - 1); // vblendps: the valid elements from the loaded register
 
     // mask by zero when we have only 1-7 valid pixels in the lower (single register) or upper (dual register)
@@ -2539,21 +2692,21 @@ struct ExprEvalAvx2 : public jitasm::function<void, ExprEvalAvx2, uint8_t *, con
     // pop the top element (a copy: the registers stay referenced)
     auto pop = [&]() { auto t = stack.back(); stack.pop_back(); return t; };
     // lanes 1.. get a copy of lane 0 (broadcast values)
-    auto splat = [&](Lanes<LN>& r) { for (int i = 1; i < LN; i++) vmovaps(r[i], r[0]); };
+    auto splat = [&](Lanes& r) { for (int i = 1; i < LN; i++) vmovaps(r[i], r[0]); };
 
     for (const auto &iter : ops) {
       if (iter.op == opLoadSpatialX) {
-        Lanes<LN> r;
+        Lanes r;
         XmmReg r1x;
         vmovd(r1x, dword_ptr[regptrs + sizeof(void *) * (RWPTR_START_OF_XCOUNTER)]);
         vcvtdq2ps(r1x, r1x);
         vbroadcastss(r[0], r1x);
         splat(r);
-        for (int i = 0; i < LN; i++) vaddps(r[i], r[i], CPTR_AVX(i < 2 ? spatialX + i : spatialX3 + i - 2)); // x+0..7, x+8..15, (x+16..23, x+24..31)
+        for (int i = 0; i < LN; i++) vaddps(r[i], r[i], cptr<R>(constptr, i < 2 ? spatialX + i : spatialX3 + i - 2)); // x+0..7, x+8..15, (x+16..23, x+24..31)
         stack.push_back(r);
       }
       else if (iter.op == opLoadSpatialY) {
-        Lanes<LN> r;
+        Lanes r;
         XmmReg r1x;
 #ifdef JITASM64
         vmovq(r1x, SpatialY);
@@ -2567,7 +2720,7 @@ struct ExprEvalAvx2 : public jitasm::function<void, ExprEvalAvx2, uint8_t *, con
       }
       else if (iter.op == opLoadInternalVar || iter.op == opLoadFramePropVar) {
         const int start = iter.op == opLoadInternalVar ? RWPTR_START_OF_INTERNAL_VARIABLES : RWPTR_START_OF_INTERNAL_FRAMEPROP_VARIABLES;
-        Lanes<LN> r;
+        Lanes r;
         XmmReg r1x;
         vmovd(r1x, dword_ptr[regptrs + sizeof(void *) * (iter.e.ival + start)]);
         vbroadcastss(r[0], r1x);
@@ -2582,15 +2735,21 @@ struct ExprEvalAvx2 : public jitasm::function<void, ExprEvalAvx2, uint8_t *, con
         // handles y shift and vertical border repeat/reflextions
         emitRowAdjust(*this, a, regptrs, SpatialY, iter.e.ival, iter.dy, iter.bc, planeheight);
         // 'a' now points to xcounter in the source row
-        Lanes<LN> r;
+        Lanes r;
         XmmReg filler_r; // borderConstant: filler value in all elements
         if (iter.bc == borderConstant)
           loadFiller(filler_r, iter.filler);
-        // lane pairs: 16 pixels, lane i at x + dx + 8*i (LN > 2: border logic not checked for i > 0)
-        for (int i = 0; i + 1 < LN; i += 2)
-          relLoad16(r[i], r[i + 1], a, regptrs, zero, iter.op, iter.dx + 8 * i, iter.bc, filler_r, &iter.conv);
-        if constexpr (LN & 1) // last, odd lane: 8 pixels
-          relLoad8(r[LN - 1], a, regptrs, zero, iter.op, iter.dx + 8 * (LN - 1), iter.bc, filler_r, &iter.conv);
+        if constexpr (Z) {
+          for (int i = 0; i < LN; i++) // 16 pixels per lane at x + dx + 16*i
+            relLoad16z(r[i], a, regptrs, zero, iter.op, iter.dx + 16 * i, iter.bc, filler_r, &iter.conv);
+        }
+        else {
+          // lane pairs: 16 pixels, lane i at x + dx + 8*i (LN > 2: border logic not checked for i > 0)
+          for (int i = 0; i + 1 < LN; i += 2)
+            relLoad16(r[i], r[i + 1], a, regptrs, zero, iter.op, iter.dx + 8 * i, iter.bc, filler_r, &iter.conv);
+          if constexpr (LN & 1) // last, odd lane: 8 pixels
+            relLoad8(r[LN - 1], a, regptrs, zero, iter.op, iter.dx + 8 * (LN - 1), iter.bc, filler_r, &iter.conv);
+        }
         if (iter.bc == borderConstant && iter.dy != 0) {
           std::string LabelOnScreen = "relRowOn" + getLabelCount();
           emitRowOffscreenCheck(*this, SpatialY, iter.dy, planeheight, LabelOnScreen);
@@ -2601,9 +2760,16 @@ struct ExprEvalAvx2 : public jitasm::function<void, ExprEvalAvx2, uint8_t *, con
       }
       else if (iter.op == opLoadSrc8) {
         XmmReg r1x;
-        Lanes<LN> r;
+        Lanes r;
         Reg a;
         mov(a, ptr[regptrs + sizeof(void *) * (iter.e.ival + RWPTR_START_OF_INPUTS)]);
+        if constexpr (Z) {
+          for (int i = 0; i < LN; i++) { // 16 bytes, 16 pixels per lane
+            vpmovzxbd(r[i], xmmword_ptr[a + 16 * i]);
+            vcvtdq2ps(r[i], r[i]);
+          }
+        }
+        else {
         for (int i = 0; i + 1 < LN; i += 2) { // lane pairs: 16 bytes, 16 pixels * uint8_t, one load
           vmovdqu(r1x, xmmword_ptr[a + 8 * i]);
           // 8->16 bits like _mm256_cvtepu8_epi16
@@ -2624,15 +2790,23 @@ struct ExprEvalAvx2 : public jitasm::function<void, ExprEvalAvx2, uint8_t *, con
           // int -> float
           vcvtdq2ps(r[LN - 1], r[LN - 1]);
         }
+        }
         if (maskIt)
-          vblendps(r[LN - 1], zero, r[LN - 1], mask);
+          tailMask(r[LN - 1], zero, mask);
         stack.push_back(r);
       }
       else if (iter.op == opLoadSrc16) {
         XmmReg r1x;
-        Lanes<LN> r;
+        Lanes r;
         Reg a;
         mov(a, ptr[regptrs + sizeof(void *) * (iter.e.ival + RWPTR_START_OF_INPUTS)]);
+        if constexpr (Z) {
+          for (int i = 0; i < LN; i++) { // 32 bytes, 16 pixels per lane
+            vpmovzxwd(r[i], ymmword_ptr[a + 32 * i]);
+            vcvtdq2ps(r[i], r[i]);
+          }
+        }
+        else {
         for (int i = 0; i + 1 < LN; i += 2) { // lane pairs: 32 bytes, 16 pixels * uint16_t, one load
           vmovdqu(r[i], ymmword_ptr[a + 16 * i]);
           // 16->32 bit like _mm256_cvtepu16_epi32
@@ -2651,40 +2825,50 @@ struct ExprEvalAvx2 : public jitasm::function<void, ExprEvalAvx2, uint8_t *, con
           // int -> float
           vcvtdq2ps(r[LN - 1], r[LN - 1]);
         }
+        }
         if (maskIt)
-          vblendps(r[LN - 1], zero, r[LN - 1], mask);
+          tailMask(r[LN - 1], zero, mask);
         stack.push_back(r);
       }
       else if (iter.op == opLoadSrcF32) {
-        Lanes<LN> r;
+        Lanes r;
         Reg a;
         mov(a, ptr[regptrs + sizeof(void *) * (iter.e.ival + RWPTR_START_OF_INPUTS)]);
         // 32 bytes, 8 * float per lane; dual: needs 64 byte aligned data to prevent read past valid data!
-        for (int i = 0; i < LN; i++) vmovdqu(r[i], ymmword_ptr[a + 32 * i]);
+        for (int i = 0; i < LN; i++) {
+          if constexpr (Z) vmovups(r[i], zmmword_ptr[a + 64 * i]);
+          else vmovdqu(r[i], ymmword_ptr[a + 32 * i]);
+        }
         if (maskIt)
-          vblendps(r[LN - 1], zero, r[LN - 1], mask);
+          tailMask(r[LN - 1], zero, mask);
         stack.push_back(r);
       }
       else if (iter.op == opLoadSrcF16) { // not supported in avs+
-        Lanes<LN> r;
+        Lanes r;
         Reg a;
         mov(a, ptr[regptrs + sizeof(void *) * (iter.e.ival + RWPTR_START_OF_INPUTS)]);
-        for (int i = 0; i < LN; i++) vcvtph2ps(r[i], xmmword_ptr[a + 16 * i]);
+        for (int i = 0; i < LN; i++) {
+          if constexpr (Z) vcvtph2ps(r[i], ymmword_ptr[a + 32 * i]);
+          else vcvtph2ps(r[i], xmmword_ptr[a + 16 * i]);
+        }
         if (maskIt)
-          vblendps(r[LN - 1], zero, r[LN - 1], mask);
+          tailMask(r[LN - 1], zero, mask);
         stack.push_back(r);
       }
       else if (iter.op == opLoadVar) {
-        Lanes<LN> r;
+        Lanes r;
         // 32 bytes per lane and variable
-        int offset = sizeof(void *) * RWPTR_START_OF_USERVARIABLES + 32 * LN * iter.e.ival;
-        for (int i = 0; i < LN; i++) vmovdqa(r[i], ymmword_ptr[regptrs + offset + 32 * i]);
+        int offset = sizeof(void *) * RWPTR_START_OF_USERVARIABLES + RB * LN * iter.e.ival;
+        for (int i = 0; i < LN; i++) {
+          if constexpr (Z) vmovups(r[i], zmmword_ptr[regptrs + offset + 64 * i]); // the area is 32 byte aligned
+          else vmovdqa(r[i], ymmword_ptr[regptrs + offset + 32 * i]);
+        }
         if (maskIt)
-          vblendps(r[LN - 1], zero, r[LN - 1], mask);
+          tailMask(r[LN - 1], zero, mask);
         stack.push_back(r);
       }
       else if (iter.op == opLoadConst) {
-        Lanes<LN> r;
+        Lanes r;
         Reg32 a;
         XmmReg r1x;
         mov(a, iter.e.ival);
@@ -2695,7 +2879,7 @@ struct ExprEvalAvx2 : public jitasm::function<void, ExprEvalAvx2, uint8_t *, con
       }
       else if (iter.op == opDup) {
         auto p = std::next(stack.rbegin(), iter.e.ival);
-        Lanes<LN> r;
+        Lanes r;
         for (int i = 0; i < LN; i++) vmovaps(r[i], (*p)[i]);
         stack.push_back(r);
       }
@@ -2719,7 +2903,7 @@ struct ExprEvalAvx2 : public jitasm::function<void, ExprEvalAvx2, uint8_t *, con
       else if (iter.op == opFmod) {
         auto t1 = pop();
         auto &t2 = stack.back();
-        for (int i = 0; i < LN; i++) { FMOD_PS_AVX(t2[i], t1[i]) }
+        for (int i = 0; i < LN; i++) fmod_ps_avx(t2[i], t1[i], zero, constptr);
       }
       else if (iter.op == opSqrt) {
         auto &t1 = stack.back();
@@ -2730,12 +2914,16 @@ struct ExprEvalAvx2 : public jitasm::function<void, ExprEvalAvx2, uint8_t *, con
         auto t1 = pop();
         Reg a;
         for (int i = 0; i < LN; i++) {
-          vaddps(t1[i], t1[i], CPTR_AVX(elfloat_half)); // rounder for truncate! no banker's rounding
+          vaddps(t1[i], t1[i], cptr<R>(constptr, elfloat_half)); // rounder for truncate! no banker's rounding
           vmaxps(t1[i], t1[i], zero);
         }
-        for (int i = 0; i < LN; i++) vminps(t1[i], t1[i], CPTR_AVX(elstore8));
+        for (int i = 0; i < LN; i++) vminps(t1[i], t1[i], cptr<R>(constptr, elstore8));
         mov(a, ptr[regptrs]);
         for (int i = 0; i < LN; i++) vcvttps2dq(t1[i], t1[i]);   // float to int32 no bankers rounding
+        if constexpr (Z) {
+          for (int i = 0; i < LN; i++) vpmovusdb(xmmword_ptr[a + 16 * i], t1[i]); // 16 bytes per lane
+        }
+        else {
         for (int i = 0; i + 1 < LN; i += 2) { // lane pairs: 16 bytes
           // we have 8 integers in t[i] and another 8 in t[i+1]
           // t[i+1]                           t[i]
@@ -2764,6 +2952,7 @@ struct ExprEvalAvx2 : public jitasm::function<void, ExprEvalAvx2, uint8_t *, con
           vpackuswb(r1x, r1x, r1x); // _mm_packus_epi16: w3 w2 w1 w0 w3 w2 w1 w0
           vmovq(mmword_ptr[a + 8 * (LN - 1)], r1x); // store 8 bytes
         }
+        }
       }
       else if (iter.op == opStore10 // avs+
         || iter.op == opStore12 // avs+
@@ -2773,13 +2962,17 @@ struct ExprEvalAvx2 : public jitasm::function<void, ExprEvalAvx2, uint8_t *, con
         auto t1 = pop();
         Reg a;
         for (int i = 0; i < LN; i++) {
-          vaddps(t1[i], t1[i], CPTR_AVX(elfloat_half)); // rounder for truncate! no banker's rounding
+          vaddps(t1[i], t1[i], cptr<R>(constptr, elfloat_half)); // rounder for truncate! no banker's rounding
           vmaxps(t1[i], t1[i], zero);
         }
         const int storemax = iter.op == opStore10 ? elstore10 : iter.op == opStore12 ? elstore12 : iter.op == opStore14 ? elstore14 : elstore16;
-        for (int i = 0; i < LN; i++) vminps(t1[i], t1[i], CPTR_AVX(storemax));
+        for (int i = 0; i < LN; i++) vminps(t1[i], t1[i], cptr<R>(constptr, storemax));
         mov(a, ptr[regptrs]);
         for (int i = 0; i < LN; i++) vcvttps2dq(t1[i], t1[i]);   // min / max clamp ensures that high words are zero
+        if constexpr (Z) {
+          for (int i = 0; i < LN; i++) vpmovusdw(ymmword_ptr[a + 32 * i], t1[i]); // 32 bytes per lane
+        }
+        else {
         XmmReg r1x, r2x;
         // 32 -> 16 bits from ymm 8 integers to xmm 8 words, 16 bytes stored per lane
         for (int i = 0; i < LN; i++) {
@@ -2788,79 +2981,103 @@ struct ExprEvalAvx2 : public jitasm::function<void, ExprEvalAvx2, uint8_t *, con
           vpackusdw(r1x, r1x, r2x); //  _mm_packus_epi32: w7 w6 w5 w4 w3 w2 w1 w0
           vmovdqu(xmmword_ptr[a + 16 * i], r1x);
         }
+        }
       }
       else if (iter.op == opStoreF32) {
         auto t1 = pop();
         Reg a;
         mov(a, ptr[regptrs]);
-        for (int i = 0; i < LN; i++) vmovups(ymmword_ptr[a + 32 * i], t1[i]);
+        for (int i = 0; i < LN; i++) {
+          if constexpr (Z) vmovups(zmmword_ptr[a + 64 * i], t1[i]);
+          else vmovups(ymmword_ptr[a + 32 * i], t1[i]);
+        }
       }
       else if (iter.op == opStoreF16) { // not supported in avs+
         auto t1 = pop();
         Reg a;
         mov(a, ptr[regptrs]);
-        for (int i = 0; i < LN; i++) vcvtps2ph(xmmword_ptr[a + 16 * i], t1[i], 0);
+        for (int i = 0; i < LN; i++) {
+          if constexpr (Z) vcvtps2ph(ymmword_ptr[a + 32 * i], t1[i], 0);
+          else vcvtps2ph(xmmword_ptr[a + 16 * i], t1[i], 0);
+        }
       }
       else if (iter.op == opStoreVar || iter.op == opStoreVarAndDrop1) {
         auto t1 = stack.back();
         // 32 bytes per lane and variable
-        int offset = sizeof(void *) * RWPTR_START_OF_USERVARIABLES + 32 * LN * iter.e.ival;
-        for (int i = 0; i < LN; i++) vmovaps(ymmword_ptr[regptrs + offset + 32 * i], t1[i]); // dual: this needs 64 byte aligned data to prevent overwrite!
+        int offset = sizeof(void *) * RWPTR_START_OF_USERVARIABLES + RB * LN * iter.e.ival;
+        for (int i = 0; i < LN; i++) {
+          if constexpr (Z) vmovups(zmmword_ptr[regptrs + offset + 64 * i], t1[i]); // the area is 32 byte aligned
+          else vmovaps(ymmword_ptr[regptrs + offset + 32 * i], t1[i]);
+        }
         if (iter.op == opStoreVarAndDrop1)
           stack.pop_back();
       }
       else if (iter.op == opAbs) {
         auto &t1 = stack.back();
-        for (int i = 0; i < LN; i++) vandps(t1[i], t1[i], CPTR_AVX(elabsmask));
+        for (int i = 0; i < LN; i++) vandps(t1[i], t1[i], cptr<R>(constptr, elabsmask));
       }
       else if (iter.op == opSgn) {
         // 1, 0, -1
         auto &t1 = stack.back();
+        if constexpr (Z) {
+          for (int i = 0; i < LN; i++) {
+            R r1, r2;
+            auto& x = t1[i];
+            vxorps(r2, r2, r2);
+            vcmp(r1, x, r2, _CMP_GT_OQ);
+            vcmp(x, x, r2, _CMP_LT_OQ);
+            vandps(r1, r1, cptr<R>(constptr, elfloat_one));
+            vandps(x, x, cptr<R>(constptr, elfloat_minusone));
+            vorps(x, r1, x);
+          }
+        }
+        else {
         for (int i = 0; i + 1 < LN; i += 2) { // lane pairs: shared zero and constant registers
-          YmmReg r2, r3, r4, r5;
+          R r2, r3, r4, r5;
           vxorps(r2, r2, r2);
-          vcmpps(r3, t1[i], r2, _CMP_GT_OQ);
-          vcmpps(t1[i], t1[i], r2, _CMP_LT_OQ);
-          vcmpps(r4, t1[i + 1], r2, _CMP_GT_OQ);
-          vcmpps(t1[i + 1], t1[i + 1], r2, _CMP_LT_OQ);
-          vmovaps(r2, CPTR_AVX(elfloat_one));
+          vcmp(r3, t1[i], r2, _CMP_GT_OQ);
+          vcmp(t1[i], t1[i], r2, _CMP_LT_OQ);
+          vcmp(r4, t1[i + 1], r2, _CMP_GT_OQ);
+          vcmp(t1[i + 1], t1[i + 1], r2, _CMP_LT_OQ);
+          vmovaps(r2, cptr<R>(constptr, elfloat_one));
           vandps(r3, r3, r2);
-          vmovaps(r5, CPTR_AVX(elfloat_minusone));
+          vmovaps(r5, cptr<R>(constptr, elfloat_minusone));
           vblendvps(t1[i], r3, r5, t1[i]);
           vandps(r2, r4, r2);
           vblendvps(t1[i + 1], r2, r5, t1[i + 1]);
         }
         if constexpr (LN & 1) { // last, odd lane
-          YmmReg r1, r2;
+          R r1, r2;
           auto& x = t1[LN - 1];
           vxorps(r2, r2, r2);
-          vcmpps(r1, x, r2, _CMP_GT_OQ);
-          vcmpps(x, x, r2, _CMP_LT_OQ);
-          vandps(r1, r1, CPTR_AVX(elfloat_one));
-          vandps(x, x, CPTR_AVX(elfloat_minusone));
+          vcmp(r1, x, r2, _CMP_GT_OQ);
+          vcmp(x, x, r2, _CMP_LT_OQ);
+          vandps(r1, r1, cptr<R>(constptr, elfloat_one));
+          vandps(x, x, cptr<R>(constptr, elfloat_minusone));
           vorps(x, r1, x);
+        }
         }
       }
       else if (iter.op == opNeg) {
         auto &t1 = stack.back();
-        for (int i = 0; i < LN; i++) vcmpps(t1[i], t1[i], zero, _CMP_LE_OQ); // cmpleps
-        for (int i = 0; i < LN; i++) vandps(t1[i], t1[i], CPTR_AVX(elfloat_one));
+        for (int i = 0; i < LN; i++) vcmp(t1[i], t1[i], zero, _CMP_LE_OQ); // cmpleps
+        for (int i = 0; i < LN; i++) vandps(t1[i], t1[i], cptr<R>(constptr, elfloat_one));
       }
       else if (iter.op == opNegSign) {
         auto& t1 = stack.back();
-        for (int i = 0; i < LN; i++) vxorps(t1[i], t1[i], CPTR_AVX(elsignmask));
+        for (int i = 0; i < LN; i++) vxorps(t1[i], t1[i], cptr<R>(constptr, elsignmask));
       }
       else if (iter.op == opAnd || iter.op == opOr || iter.op == opXor) {
         auto t1 = pop();
         auto t2 = pop();
-        for (int i = 0; i < LN; i++) vcmpps(t1[i], t1[i], zero, _CMP_GT_OQ);
-        for (int i = 0; i < LN; i++) vcmpps(t2[i], t2[i], zero, _CMP_GT_OQ);
+        for (int i = 0; i < LN; i++) vcmp(t1[i], t1[i], zero, _CMP_GT_OQ);
+        for (int i = 0; i < LN; i++) vcmp(t2[i], t2[i], zero, _CMP_GT_OQ);
         for (int i = 0; i < LN; i++) {
           if (iter.op == opAnd) vandps(t1[i], t1[i], t2[i]);
           else if (iter.op == opOr) vorps(t1[i], t1[i], t2[i]);
           else vxorps(t1[i], t1[i], t2[i]);
         }
-        for (int i = 0; i < LN; i++) vandps(t1[i], t1[i], CPTR_AVX(elfloat_one));
+        for (int i = 0; i < LN; i++) vandps(t1[i], t1[i], cptr<R>(constptr, elfloat_one));
         stack.push_back(t1);
       }
       else if (iter.op == opGt || iter.op == opLt || iter.op == opEq || iter.op == opNotEq || iter.op == opLE || iter.op == opGE) {
@@ -2871,17 +3088,17 @@ struct ExprEvalAvx2 : public jitasm::function<void, ExprEvalAvx2, uint8_t *, con
           iter.op == opNotEq ? _CMP_NEQ_OQ : iter.op == opLE ? _CMP_GE_OS : _CMP_LE_OS;
         auto t1 = pop();
         auto t2 = pop();
-        for (int i = 0; i < LN; i++) vcmpps(t1[i], t1[i], t2[i], pred);
-        for (int i = 0; i < LN; i++) vandps(t1[i], t1[i], CPTR_AVX(elfloat_one));
+        for (int i = 0; i < LN; i++) vcmp(t1[i], t1[i], t2[i], pred);
+        for (int i = 0; i < LN; i++) vandps(t1[i], t1[i], cptr<R>(constptr, elfloat_one));
         stack.push_back(t1);
       }
       else if (iter.op == opTernary) {
         auto t1 = pop();
         auto t2 = pop();
         auto t3 = pop();
-        Lanes<LN> r;
+        Lanes r;
         for (int i = 0; i < LN; i++) vxorps(r[i], r[i], r[i]);
-        for (int i = 0; i < LN; i++) vcmpps(r[i], r[i], t3[i], _CMP_LT_OQ); // cmpltps -> vcmpps ... _CMP_LT_OQ
+        for (int i = 0; i < LN; i++) vcmp(r[i], r[i], t3[i], _CMP_LT_OQ); // cmpltps -> vcmpps ... _CMP_LT_OQ
         for (int i = 0; i < LN; i++) vandps(t2[i], t2[i], r[i]);
         for (int i = 0; i < LN; i++) vandnps(r[i], r[i], t1[i]);
         for (int i = 0; i < LN; i++) vorps(r[i], r[i], t2[i]);
@@ -2889,30 +3106,30 @@ struct ExprEvalAvx2 : public jitasm::function<void, ExprEvalAvx2, uint8_t *, con
       }
       else if (iter.op == opExp) {
         auto &t1 = stack.back();
-        for (int i = 0; i < LN; i++) { EXP_PS_AVX(t1[i]); }
+        for (int i = 0; i < LN; i++) exp_ps_avx(t1[i], zero, constptr);
       }
       else if (iter.op == opLog) {
         auto &t1 = stack.back();
-        for (int i = 0; i < LN; i++) { LOG_PS_AVX(t1[i]); }
+        for (int i = 0; i < LN; i++) log_ps_avx(t1[i], zero, constptr);
       }
       else if (iter.op == opPow) {
         auto t1 = pop();
         auto &t2 = stack.back();
-        for (int i = 0; i < LN; i++) { POW_PS_AVX(t2[i], t1[i]); }
+        for (int i = 0; i < LN; i++) pow_ps_avx(t2[i], t1[i], zero, constptr);
       }
       else if (iter.op == opSin || iter.op == opCos) {
         const bool issin = iter.op == opSin;
         auto& _t1 = stack.back();
-        for (int i = 0; i < LN; i++) { SINCOS_PS_AVX(issin, _t1[i], _t1[i]); }
+        for (int i = 0; i < LN; i++) sincos_ps_avx(issin, _t1[i], _t1[i], zero, constptr);
       }
       else if (iter.op == opTan) {
         auto& t1 = stack.back();
-        for (int i = 0; i < LN; i++) { TAN_PS_AVX(t1[i]); }
+        for (int i = 0; i < LN; i++) tan_ps_avx(t1[i], zero, constptr);
       }
       else if (iter.op == opAtan2) {
         auto t1 = pop();
         auto &t2 = stack.back();
-        for (int i = 0; i < LN; i++) { ATAN2_PS_AVX(t2[i], t1[i]); }
+        for (int i = 0; i < LN; i++) atan2_ps_avx(t2[i], t1[i], zero, constptr);
       }
       else if (iter.op == opClip) {
         // clip(a, low, high) = min(max(a, low),high)
@@ -2931,7 +3148,7 @@ struct ExprEvalAvx2 : public jitasm::function<void, ExprEvalAvx2, uint8_t *, con
           (iter.op == opCeil) ? (FROUND_TO_POS_INF | FROUND_NO_EXC) :
           (FROUND_TO_ZERO | FROUND_NO_EXC); // opTrunc
         auto& t1 = stack.back();
-        for (int i = 0; i < LN; i++) vroundps(t1[i], t1[i], rounder_flag);
+        for (int i = 0; i < LN; i++) vround(t1[i], t1[i], rounder_flag);
       }
     }
   }
@@ -3034,10 +3251,21 @@ generated epilog example (new):
 */
   void main(Reg regptrs, Reg regoffs, Reg niter, Reg SpatialY)
   {
-    YmmReg zero;
-    vpxor(zero, zero, zero);
+    if (zmm_)
+      mainT<ZmmReg>(regptrs, regoffs, niter, SpatialY);
+    else
+      mainT<YmmReg>(regptrs, regoffs, niter, SpatialY);
+  }
+
+  template<class R>
+  void mainT(Reg& regptrs, Reg& regoffs, Reg& niter, Reg& SpatialY)
+  {
+    constexpr bool Z = IsZmm<R>();
+    R zero;
+    if constexpr (Z) vpxord(zero, zero, zero);
+    else vpxor(zero, zero, zero);
     Reg constptr;
-    mov(constptr, (uintptr_t)logexpconst_avx);
+    mov(constptr, Z ? (uintptr_t)logexpconst_avx512 : (uintptr_t)logexpconst_avx);
 
     L("wloop");
     cmp(niter, 0); // while(niter>0)
@@ -3046,11 +3274,13 @@ generated epilog example (new):
 
     // process two sets, no partial input masking
     if (lanes == 1)
-      processingLoop<1, LoopMain>(regptrs, zero, constptr, SpatialY);
+      processingLoop<1, LoopMain, R>(regptrs, zero, constptr, SpatialY);
+    else if constexpr (Z)
+      processingLoop<2, LoopMain, R>(regptrs, zero, constptr, SpatialY); // zmm: 1 or 2 lanes
     else if (lanes == 2)
-      processingLoop<2, LoopMain>(regptrs, zero, constptr, SpatialY);
+      processingLoop<2, LoopMain, R>(regptrs, zero, constptr, SpatialY);
     else
-      processingLoop<4, LoopMain>(regptrs, zero, constptr, SpatialY);
+      processingLoop<4, LoopMain, R>(regptrs, zero, constptr, SpatialY);
 
     // increase read and write pointers by 16 pixels
     const int EXTRA = 2; // output pointer, xcounter
@@ -3081,16 +3311,22 @@ generated epilog example (new):
     jmp("wloop");
     L("wend");
 
-    emitRowRest(regptrs, regoffs, 8, lanes, [&](int ln, int mode) {
+    emitRowRest(regptrs, regoffs, Z ? 16 : 8, lanes, [&](int ln, int mode) {
       switch (ln * 2 + (mode == LoopTail ? 0 : 1)) {
-      case 2: processingLoop<1, LoopTail>(regptrs, zero, constptr, SpatialY); break;
-      case 3: processingLoop<1, LoopMasked>(regptrs, zero, constptr, SpatialY); break;
-      case 4: processingLoop<2, LoopTail>(regptrs, zero, constptr, SpatialY); break;
-      case 5: processingLoop<2, LoopMasked>(regptrs, zero, constptr, SpatialY); break;
-      case 6: processingLoop<3, LoopTail>(regptrs, zero, constptr, SpatialY); break;
-      case 7: processingLoop<3, LoopMasked>(regptrs, zero, constptr, SpatialY); break;
-      case 8: processingLoop<4, LoopTail>(regptrs, zero, constptr, SpatialY); break;
-      default: processingLoop<4, LoopMasked>(regptrs, zero, constptr, SpatialY); break;
+      case 2: processingLoop<1, LoopTail, R>(regptrs, zero, constptr, SpatialY); break;
+      case 3: processingLoop<1, LoopMasked, R>(regptrs, zero, constptr, SpatialY); break;
+      case 4: processingLoop<2, LoopTail, R>(regptrs, zero, constptr, SpatialY); break;
+      case 5: processingLoop<2, LoopMasked, R>(regptrs, zero, constptr, SpatialY); break;
+      default:
+        if constexpr (!Z) {
+          switch (ln * 2 + (mode == LoopTail ? 0 : 1)) {
+          case 6: processingLoop<3, LoopTail, R>(regptrs, zero, constptr, SpatialY); break;
+          case 7: processingLoop<3, LoopMasked, R>(regptrs, zero, constptr, SpatialY); break;
+          case 8: processingLoop<4, LoopTail, R>(regptrs, zero, constptr, SpatialY); break;
+          default: processingLoop<4, LoopMasked, R>(regptrs, zero, constptr, SpatialY); break;
+          }
+        }
+        break;
       }
     });
     // bug in jitasm?
@@ -6330,8 +6566,11 @@ Exprfilter::Exprfilter(const std::vector<PClip>& _child_array, const std::vector
           const char* forcelanes = getenv("AVS_EXPR_LANES");
           const bool force4 = forcelanes && atoi(forcelanes) == 4 && (env->GetCPUFlags() & CPUF_AVX512_BASE);
           if (force4) lanes32 = 4;
+          const char* forcezmm = getenv("AVS_EXPR_ZMM");
+          const bool zmm = forcezmm && atoi(forcezmm) == 1 && (env->GetCPUFlags() & CPUF_AVX512_BASE);
 #else
           const bool force4 = false;
+          const bool zmm = false;
 #endif
 #ifdef JITASM64
           // AVX-512 (F, CD, BW, DQ, VL): the code is generated with 32 ymm registers as well (those above 15 EVEX encoded)
@@ -6343,7 +6582,9 @@ Exprfilter::Exprfilter(const std::vector<PClip>& _child_array, const std::vector
           if (env->GetCPUFlags() & CPUF_AVX512_BASE) {
             ExprObj32 = std::make_unique<ExprEvalAvx2>(d.ops[i], d.numInputs, env->GetCPUFlags(), planewidth_real_or_lut, planeheight, optSingleMode, lanes32);
             ExprObj32->vec_regs32_ = true;
-            if (!ExprObj32->GetCode(true) || !ExprObj32->GetCodeSize() || (!force4 && ExprObj.GetCode(true) && ExprObj.GetCodeSize() && ExprObj.GetInstrCount() <= ExprObj32->GetInstrCount()))
+            ExprObj32->zmm_ = zmm;
+            if (zmm && lanes32 == 0) ExprObj32->lanes = optSingleMode ? 1 : 2; // zmm: 1 or 2 lanes
+            if (!ExprObj32->GetCode(true) || !ExprObj32->GetCodeSize() || (!force4 && !zmm && ExprObj.GetCode(true) && ExprObj.GetCodeSize() && ExprObj.GetInstrCount() <= ExprObj32->GetInstrCount()))
               ExprObj32.reset(); // the 16 register code has no more instructions
           }
           ExprEvalAvx2& ExprObj_ = ExprObj32 ? *ExprObj32 : ExprObj;
@@ -6352,13 +6593,13 @@ Exprfilter::Exprfilter(const std::vector<PClip>& _child_array, const std::vector
 #endif
           if (ExprObj_.GetCode(true) && ExprObj_.GetCodeSize()) { // PF modded jitasm. true: epilog with vmovaps, and vzeroupper
 #ifdef AVS_EXPR_JIT_DUMP
-            exprJitDump("avx2", i, planewidth_real_or_lut, planeheight, optSingleMode, ExprObj_.GetCode(), ExprObj_.GetCodeSize(), logexpconst_avx);
+            exprJitDump(ExprObj_.zmm_ ? "zmm" : "avx2", i, planewidth_real_or_lut, planeheight, optSingleMode, ExprObj_.GetCode(), ExprObj_.GetCodeSize(), ExprObj_.zmm_ ? (const void*)logexpconst_avx512 : (const void*)logexpconst_avx);
 #endif
             d.proc[i] = allocExecCode(ExprObj_.GetCode(), ExprObj_.GetCodeSize());
             if (!d.proc[i])
               env->ThrowError("Expr: cannot allocate executable memory for the JIT code");
             d.procSize[i] = ExprObj_.GetCodeSize();
-            d.pixelsPerIter[i] = 8 * ExprObj_.lanes;
+            d.pixelsPerIter[i] = (ExprObj_.zmm_ ? 16 : 8) * ExprObj_.lanes;
           }
         }
         else if (optSSE2 && d.planeOptSSE2[i]) {
