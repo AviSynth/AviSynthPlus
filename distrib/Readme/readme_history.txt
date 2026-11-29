@@ -11,7 +11,7 @@ https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/changelist377.html
 
 20261128 3.7.6.r50xx (pre 3.7.7)
 --------------------------------
-- Expr on x64 AVX-512 CPUs: the AVX2 code can use 32 YMM registers, long expressions up to ~16% faster.
+- Expr on x64 AVX-512 CPUs: AVX-512 (zmm) JIT code, 16 pixels per register: 1.6-2.3x faster (memory bound float: equal).
 - SSRC no longer leaks memory on seeking (existed since 2003)
 - Frame cache: two filters reading the same clip a few frames apart are cached again, e.g. a ScriptClip switching
   between a TDecimate and a ChangeFPS branch of one source (regression of 3.7.6, r5024 still slow after a few
@@ -54,15 +54,20 @@ TL;DR, the most important changes since 3.7.6 (details below):
   installer installs its VC++ redistributable now (it never did); no DevIL.dll in the system folder any more.
 
 Additions, changes:
-- Expr, x64, AVX-512 (F, CD, BW, DQ, VL: SetMaxCPU level avx512base): the AVX2 JIT code of each plane is generated
-  with 32 YMM registers as well, and the version with fewer machine instructions is kept. jitasm got EVEX encoding
-  for the registers 16..31 (a VEX instruction using one of them gets the EVEX prefix, same opcode) and allocates 32
-  vector registers in this mode. The instructions without an EVEX vector form (vcmpps, vblendvps, vblendps,
-  vmovmskps) keep their operands in 0..15; the allocator adds moves for that, which costs when no register above 15
-  is needed, so the 16 register code is kept then. Output identical (JIT test corpus, 3183 cases, all modes).
-  1920x1080, ms per frame, 16 -> 32 registers: 17 live values Y8 5.7-6.2 -> 5.1-5.3, Y32 2.8-2.9 -> 2.3-2.4;
-  sin/cos/pow/log and short expressions: unchanged (16 registers kept). SetMaxCPU("avx2") keeps the 16 register code.
-  Encoder checked against ml64 (helper/expr_jit_check/evex_test).
+- Expr, x64, AVX-512 (F, CD, BW, DQ, VL: SetMaxCPU level avx512base): the JIT code uses zmm registers, 16 pixels per
+  register (1 or 2 registers per stack element as the AVX2 single/dual mode), 32 vector registers. The AVX2
+  generator is generic in the register width. Comparisons, logic operators, ?:, sgn and the masks in exp, log,
+  pow, tan, atan2 and % use opmask registers directly (compare into k, zero-masked 1.0, masked add, vblendmps:
+  shorter code, same results); 8 and 16 bit pixels are loaded with vpmovzxbd/vpmovzxwd and stored with the
+  saturating vpmovusdb/vpmovusdw, the last group of a row is masked with an opmask. SetMaxCPU("avx2") gives the AVX2
+  code. Output identical to the AVX2 code (JIT test corpus, 3183 cases, all modes).
+  i7-11700, 1920x1080, ms per frame, AVX2 -> AVX-512:
+    17 live values (x 1 + x 2 + ... x 17 + + ...)   Y8 5.3 -> 2.3    Y32 2.65 -> 1.65
+    sin, cos, pow, log                              Y8 8.1 -> 4.65   Y32 7.1 -> 4.5
+    x y + 2 /                                       Y8 0.72 -> 0.45  Y32 1.61 -> 1.69 (memory bound, within noise)
+    medium (mul, add, abs, max, min, div)           Y8 1.62 -> 1.0   Y32 1.60 -> 1.66 (within noise)
+  jitasm: EVEX encoding (xmm/ymm/zmm 0..31, opmask registers k0..k7, {k}{z} masking), zmm register allocation and
+  32 vector registers; checked against ml64 (helper/expr_jit_check/evex_test, 4023 instruction forms).
 - Expr JIT internals: the single and dual register code paths (SSE2, AVX2) are one lane generic code; the last pixel
   group of a row is right-aligned (overlapping the previous one) instead of a masked partial group; unaligned input
   and output access. JIT output identical.
