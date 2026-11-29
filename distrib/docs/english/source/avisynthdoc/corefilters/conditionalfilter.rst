@@ -69,6 +69,21 @@ The string operator can be
   * "greaterthan" or ">"
   * "lessthan" or "<".
 
+How the two results are compared:
+
+  * int and bool: exactly, in 64 bit.
+  * float (or float and int): ">" and "<" exactly, in double, or in 32 bit float
+    when either side is a 32 bit float value, the same rule as the script
+    operators. **"=" is true when the two differ by less than 0.000001**, an
+    absolute tolerance, not the exact compare of the script ``==`` (or of
+    ``=``/``==`` in :doc:`Expr <expr>`, exact in 32 bit float). Near the
+    tolerance "=" and "<" (or ">") can both be true. A small average counts as 0:
+    ``"AverageLuma", "=", "0"`` is true on a 1920x1080 frame with one pixel of
+    value 1 (1/2073600 = 0.00000048). For an exact test write the compare in
+    *expression1* (``"AverageLuma == 0"``, operator ``"="``, *expression2*
+    ``"true"``), or use ``"<"`` with your own limit.
+  * string: case sensitive (the script ``==`` ignores case).
+
 Examples
 ~~~~~~~~
 
