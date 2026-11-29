@@ -6317,14 +6317,31 @@ Exprfilter::Exprfilter(const std::vector<PClip>& _child_array, const std::vector
 
           // avx2
           ExprEvalAvx2 ExprObj(d.ops[i], d.numInputs, env->GetCPUFlags(), planewidth_real_or_lut, planeheight, optSingleMode);
-          if (ExprObj.GetCode(true) && ExprObj.GetCodeSize()) { // PF modded jitasm. true: epilog with vmovaps, and vzeroupper
-#ifdef AVS_EXPR_JIT_DUMP
-            exprJitDump("avx2", i, planewidth_real_or_lut, planeheight, optSingleMode, ExprObj.GetCode(), ExprObj.GetCodeSize(), logexpconst_avx);
+#ifdef JITASM64
+          // AVX-512 (F, CD, BW, DQ, VL): the code is generated with 32 ymm registers as well (those above 15 EVEX encoded)
+          // and the one with fewer instructions is kept. 32 registers remove spills and reloads when more than 16 values
+          // are live, but the 0..15 constraint of the VEX-only instructions (vcmpps, vblendvps...) makes the allocator
+          // add register moves, also when no register above 15 is needed. Both change the instruction count; the code
+          // size would count the longer EVEX encoding too. SetMaxCPU("avx2") keeps the 16 register code.
+          std::unique_ptr<ExprEvalAvx2> ExprObj32;
+          if (env->GetCPUFlags() & CPUF_AVX512_BASE) {
+            ExprObj32 = std::make_unique<ExprEvalAvx2>(d.ops[i], d.numInputs, env->GetCPUFlags(), planewidth_real_or_lut, planeheight, optSingleMode);
+            ExprObj32->vec_regs32_ = true;
+            if (!ExprObj32->GetCode(true) || !ExprObj32->GetCodeSize() || (ExprObj.GetCode(true) && ExprObj.GetCodeSize() && ExprObj.GetInstrCount() <= ExprObj32->GetInstrCount()))
+              ExprObj32.reset(); // the 16 register code has no more instructions
+          }
+          ExprEvalAvx2& ExprObj_ = ExprObj32 ? *ExprObj32 : ExprObj;
+#else
+          ExprEvalAvx2& ExprObj_ = ExprObj;
 #endif
-            d.proc[i] = allocExecCode(ExprObj.GetCode(), ExprObj.GetCodeSize());
+          if (ExprObj_.GetCode(true) && ExprObj_.GetCodeSize()) { // PF modded jitasm. true: epilog with vmovaps, and vzeroupper
+#ifdef AVS_EXPR_JIT_DUMP
+            exprJitDump("avx2", i, planewidth_real_or_lut, planeheight, optSingleMode, ExprObj_.GetCode(), ExprObj_.GetCodeSize(), logexpconst_avx);
+#endif
+            d.proc[i] = allocExecCode(ExprObj_.GetCode(), ExprObj_.GetCodeSize());
             if (!d.proc[i])
               env->ThrowError("Expr: cannot allocate executable memory for the JIT code");
-            d.procSize[i] = ExprObj.GetCodeSize();
+            d.procSize[i] = ExprObj_.GetCodeSize();
           }
         }
         else if (optSSE2 && d.planeOptSSE2[i]) {

@@ -26,6 +26,10 @@ The most important changes since 3.7.6; details in the sections below.
 
 Additions, changes
 ~~~~~~~~~~~~~~~~~~
+- Expr, x64, AVX-512 CPUs: the AVX2 JIT code of a plane is generated with 32 YMM registers as well (the registers above
+  15 EVEX encoded), the version with fewer instructions is used. Same output; long expressions with more than 16 live
+  values swap less to memory: up to ~16% faster (1920x1080, 17 live values). ``SetMaxCPU("avx2")`` keeps the 16
+  register code.
 - Overlay, Layer, Subtitle, Text: chroma of subsampled formats: low-pass filter kernels instead of point samples.
   ``top_left`` on 4:2:0 (3x3), 4:2:2 and 4:4:0: ``[1 2 1]``. 4:1:1 and 4:1:0: ``[1 2 3 4 3 2 1]/16`` (co-sited) and
   ``[1 3 5 7 7 5 3 1]/32`` (centred) per axis, also instead of the centred box; 4:1:0 ``left``, ``bottom_left``,

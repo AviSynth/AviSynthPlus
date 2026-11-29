@@ -11,6 +11,7 @@ https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/changelist377.html
 
 20261128 3.7.6.r50xx (pre 3.7.7)
 --------------------------------
+- Expr on x64 AVX-512 CPUs: the AVX2 code can use 32 YMM registers, long expressions up to ~16% faster.
 - SSRC no longer leaks memory on seeking (existed since 2003)
 - Frame cache: two filters reading the same clip a few frames apart are cached again, e.g. a ScriptClip switching
   between a TDecimate and a ChangeFPS branch of one source (regression of 3.7.6, r5024 still slow after a few
@@ -53,6 +54,18 @@ TL;DR, the most important changes since 3.7.6 (details below):
   installer installs its VC++ redistributable now (it never did); no DevIL.dll in the system folder any more.
 
 Additions, changes:
+- Expr, x64, AVX-512 (F, CD, BW, DQ, VL: SetMaxCPU level avx512base): the AVX2 JIT code of each plane is generated
+  with 32 YMM registers as well, and the version with fewer machine instructions is kept. jitasm got EVEX encoding
+  for the registers 16..31 (a VEX instruction using one of them gets the EVEX prefix, same opcode) and allocates 32
+  vector registers in this mode. The instructions without an EVEX vector form (vcmpps, vblendvps, vblendps,
+  vmovmskps) keep their operands in 0..15; the allocator adds moves for that, which costs when no register above 15
+  is needed, so the 16 register code is kept then. Output identical (JIT test corpus, 3183 cases, all modes).
+  1920x1080, ms per frame, 16 -> 32 registers: 17 live values Y8 5.7-6.2 -> 5.1-5.3, Y32 2.8-2.9 -> 2.3-2.4;
+  sin/cos/pow/log and short expressions: unchanged (16 registers kept). SetMaxCPU("avx2") keeps the 16 register code.
+  Encoder checked against ml64 (helper/expr_jit_check/evex_test).
+- Expr JIT internals: the single and dual register code paths (SSE2, AVX2) are one lane generic code; the last pixel
+  group of a row is right-aligned (overlapping the previous one) instead of a masked partial group; unaligned input
+  and output access. JIT output identical.
 - Frame properties: _Range is added, the number follows ITU-T H.273, as in VapourSynth: 1 is full, 0 is limited.
   _ColorRange stays reserved and it is its older name with 0 and 1 swapped: the two are one property, the frame holds it
   as _Range. All env->propXXX (C and C++ API) and the script functions map the name, integers are swapped when used as

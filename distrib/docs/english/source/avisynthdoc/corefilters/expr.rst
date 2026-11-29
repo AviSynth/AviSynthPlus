@@ -52,6 +52,12 @@ Syntax and Parameters
     Enables or disables `AVX2`_ code generation if available. Do nothing if AVX2
     is not supported in AviSynth. False disables AVX2.
 
+    On x64 CPUs with AVX-512 (``SetMaxCPU`` level ``avx512base``) the AVX2 code of
+    each plane is generated with 32 YMM registers as well, and the version with
+    fewer instructions is used: long expressions with more than 16 live values need
+    fewer swaps to memory slots. The registers above 15 are EVEX encoded; the
+    output is the same. ``SetMaxCPU("avx2")`` keeps the 16 register code.
+
     Default: auto
 
 .. describe:: optSingleMode
@@ -901,6 +907,10 @@ Changelog
 +-----------------+----------------------------------------------------------+
 | Version         | Changes                                                  |
 +=================+==========================================================+
+| 3.7.7           || x64, AVX-512 CPUs: the AVX2 code may use 32 YMM         |
+|                 |  registers (per plane, when it needs fewer instructions).|
+|                 |  Same output; long expressions up to ~16% faster.        |
++-----------------+----------------------------------------------------------+
 | 3.7.6           || Fix: round, floor, ceil or trunc before a relative      |
 |                 |  pixel load: crash on AVX2 CPUs; before asin, acos,      |
 |                 |  atan: wrong results (JIT). Bug since 3.7.1.             |
