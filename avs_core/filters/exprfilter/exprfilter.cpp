@@ -1149,6 +1149,14 @@ vorps(x, x, aX); /* sign of x */ \
 vorps(x, x, aD); /* d == 0: NaN */ \
 }
 
+// processingLoop modes (template parameter):
+// LoopMain: a group of full registers inside the row.
+// LoopTail: the last group of the row, right-aligned up to a multiple of 4 pixels (see emitRowRest): it overlaps the
+//   previous group and reaches past the row end by 0..3 pixels, those are zeroed after the load (maskValid).
+// LoopMasked: the only, partial group of a plane narrower than one register (4 or 8 pixels), the pixels past the
+//   row end zeroed after the load (maskValid).
+enum { LoopMain, LoopTail, LoopMasked };
+
 // Register types for the code generator functions below. They are not class members,
 // so they cannot use the evaluators' inherited Reg / XmmReg names.
 using JitReg = jitasm::Reg;
@@ -1697,7 +1705,6 @@ static void emitRelLoad4(J& j, JitXmmReg& r, JitReg& a, JitReg& regptrs, const J
   j.L(LabelEnd);
 }
 
-
 struct ExprEval : public jitasm::function<void, ExprEval, uint8_t *, const intptr_t *, intptr_t, intptr_t> {
 
   std::vector<ExprOp> ops;
@@ -1716,9 +1723,10 @@ struct ExprEval : public jitasm::function<void, ExprEval, uint8_t *, const intpt
   ExprEval(std::vector<ExprOp> &ops, int numInputs, int cpuFlags, int planewidth, int planeheight, bool singleMode) : ops(ops), numInputs(numInputs), cpuFlags(cpuFlags),
     planeheight(planeheight), planewidth(planewidth), singleMode(singleMode), labelCount(0) {}
 
-  AVS_FORCEINLINE void doMask(XmmReg &r, Reg &constptr, int _planewidth)
+  // zeroes the elements from 'valid' (1..3) on
+  AVS_FORCEINLINE void doMask(XmmReg &r, Reg &constptr, int valid)
   {
-    switch (_planewidth & 3) {
+    switch (valid & 3) {
     case 1: andps(r, CPTR(loadmask1000)); break;
     case 2: andps(r, CPTR(loadmask1100)); break;
     case 3: andps(r, CPTR(loadmask1110)); break;
@@ -1818,13 +1826,15 @@ struct ExprEval : public jitasm::function<void, ExprEval, uint8_t *, const intpt
   // the last, odd lane; also the relative loads (relLoad8 per pair, relLoad4 for the odd lane).
   template<int LN> using Lanes = std::array<XmmReg, LN>;
 
-  template<int LN, bool maskUnused>
+  int maskValid = 4; // LoopTail, LoopMasked: valid (not past the row end) pixels of the last lane, 1..4
+
+  template<int LN, int mode>
   AVS_FORCEINLINE void processingLoop(Reg &regptrs, XmmReg &zero, Reg &constptr, Reg &SpatialY)
   {
     static_assert(LN == 1 || LN == 2, "SSE JIT: 1 or 2 lanes");
     std::list<Lanes<LN>> stack;
 
-    const bool maskIt = (maskUnused && ((planewidth & 3) != 0));
+    const bool maskIt = mode != LoopMain && maskValid < 4;
 
     // pop the top element (a copy: the registers stay referenced)
     auto pop = [&]() { auto t = stack.back(); stack.pop_back(); return t; };
@@ -1901,7 +1911,7 @@ struct ExprEval : public jitasm::function<void, ExprEval, uint8_t *, const intpt
           cvtdq2ps(r[LN - 1], r[LN - 1]);
         }
         if (maskIt)
-          doMask(r[LN - 1], constptr, planewidth);
+          doMask(r[LN - 1], constptr, maskValid);
         stack.push_back(r);
       }
       else if (iter.op == opLoadSrc16) {
@@ -1909,7 +1919,7 @@ struct ExprEval : public jitasm::function<void, ExprEval, uint8_t *, const intpt
         Reg a;
         mov(a, ptr[regptrs + sizeof(void *) * (iter.e.ival + RWPTR_START_OF_INPUTS)]);
         for (int i = 0; i + 1 < LN; i += 2) { // lane pairs: 8 pixels, 16 bytes, one load
-          movdqa(r[i], xmmword_ptr[a + 8 * i]);
+          movdqu(r[i], xmmword_ptr[a + 8 * i]);
           movdqa(r[i + 1], r[i]);
           punpcklwd(r[i], zero);
           punpckhwd(r[i + 1], zero);
@@ -1922,16 +1932,16 @@ struct ExprEval : public jitasm::function<void, ExprEval, uint8_t *, const intpt
           cvtdq2ps(r[LN - 1], r[LN - 1]);
         }
         if (maskIt)
-          doMask(r[LN - 1], constptr, planewidth);
+          doMask(r[LN - 1], constptr, maskValid);
         stack.push_back(r);
       }
       else if (iter.op == opLoadSrcF32) {
         Lanes<LN> r;
         Reg a;
         mov(a, ptr[regptrs + sizeof(void *) * (iter.e.ival + RWPTR_START_OF_INPUTS)]);
-        for (int i = 0; i < LN; i++) movdqa(r[i], xmmword_ptr[a + 16 * i]);
+        for (int i = 0; i < LN; i++) movdqu(r[i], xmmword_ptr[a + 16 * i]);
         if (maskIt)
-          doMask(r[LN - 1], constptr, planewidth);
+          doMask(r[LN - 1], constptr, maskValid);
         stack.push_back(r);
       }
       else if (iter.op == opLoadSrcF16) { // not supported in avs+
@@ -1940,7 +1950,7 @@ struct ExprEval : public jitasm::function<void, ExprEval, uint8_t *, const intpt
         mov(a, ptr[regptrs + sizeof(void *) * (iter.e.ival + RWPTR_START_OF_INPUTS)]);
         for (int i = 0; i < LN; i++) vcvtph2ps(r[i], qword_ptr[a + 8 * i]);
         if (maskIt)
-          doMask(r[LN - 1], constptr, planewidth);
+          doMask(r[LN - 1], constptr, maskValid);
         stack.push_back(r);
       }
       else if (iter.op == opLoadVar) {
@@ -1949,7 +1959,7 @@ struct ExprEval : public jitasm::function<void, ExprEval, uint8_t *, const intpt
         int offset = sizeof(void *) * RWPTR_START_OF_USERVARIABLES + 16 * LN * iter.e.ival;
         for (int i = 0; i < LN; i++) movdqa(r[i], xmmword_ptr[regptrs + offset + 16 * i]);
         if (maskIt)
-          doMask(r[LN - 1], constptr, planewidth);
+          doMask(r[LN - 1], constptr, maskValid);
         stack.push_back(r);
       }
       else if (iter.op == opLoadConst) {
@@ -1960,7 +1970,7 @@ struct ExprEval : public jitasm::function<void, ExprEval, uint8_t *, const intpt
         shufps(r[0], r[0], 0);
         splat(r);
         if (maskIt)
-          doMask(r[LN - 1], constptr, planewidth);
+          doMask(r[LN - 1], constptr, maskValid);
         stack.push_back(r);
       }
       else if (iter.op == opDup) {
@@ -2063,7 +2073,7 @@ struct ExprEval : public jitasm::function<void, ExprEval, uint8_t *, const intpt
         };
         for (int i = 0; i + 1 < LN; i += 2) { // lane pairs: 16 bytes
           pack(t1[i], t1[i + 1]);
-          movdqa(xmmword_ptr[a + 8 * i], t1[i]);
+          movdqu(xmmword_ptr[a + 8 * i], t1[i]);
         }
         if constexpr (LN & 1) { // last, odd lane: 8 bytes
           pack(t1[LN - 1], zero);
@@ -2074,7 +2084,7 @@ struct ExprEval : public jitasm::function<void, ExprEval, uint8_t *, const intpt
         auto t1 = pop();
         Reg a;
         mov(a, ptr[regptrs]);
-        for (int i = 0; i < LN; i++) movaps(xmmword_ptr[a + 16 * i], t1[i]);
+        for (int i = 0; i < LN; i++) movups(xmmword_ptr[a + 16 * i], t1[i]);
       }
       else if (iter.op == opStoreF16) { // not supported in avs+
         auto t1 = pop();
@@ -2256,9 +2266,9 @@ struct ExprEval : public jitasm::function<void, ExprEval, uint8_t *, const intpt
 
         // process two sets, no partial input masking
         if (singleMode)
-          processingLoop<1, false>(regptrs, zero, constptr, SpatialY);
+          processingLoop<1, LoopMain>(regptrs, zero, constptr, SpatialY);
         else
-          processingLoop<2, false>(regptrs, zero, constptr, SpatialY);
+          processingLoop<2, LoopMain>(regptrs, zero, constptr, SpatialY);
 
         const int EXTRA = 2; // output pointer, xcounter
         if constexpr(sizeof(void *) == 8) {
@@ -2284,14 +2294,63 @@ struct ExprEval : public jitasm::function<void, ExprEval, uint8_t *, const intpt
         jmp("wloop");
         L("wend");
 
-        int nrestpixels = planewidth & (singleMode ? 3 : 7);
-        if (nrestpixels > 4) // dual process with masking
-          processingLoop<2, true>(regptrs, zero, constptr, SpatialY);
-        else if (nrestpixels == 4) // single process, no masking
-          processingLoop<1, false>(regptrs, zero, constptr, SpatialY);
-        else if (nrestpixels > 0) // single process, masking
-          processingLoop<1, true>(regptrs, zero, constptr, SpatialY);
+        emitRowRest(regptrs, regoffs, 4, [&](int ln, int mode) {
+          if (ln == 2) {
+            if (mode == LoopTail) processingLoop<2, LoopTail>(regptrs, zero, constptr, SpatialY);
+            else processingLoop<2, LoopMasked>(regptrs, zero, constptr, SpatialY);
+          }
+          else {
+            if (mode == LoopTail) processingLoop<1, LoopTail>(regptrs, zero, constptr, SpatialY);
+            else processingLoop<1, LoopMasked>(regptrs, zero, constptr, SpatialY);
+          }
+        });
     }
+
+  // Moves the output, xcounter and input pointers by 'pixels' (may be negative). regoffs: the stepping of
+  // pointer i for one iteration of 'step' pixels (pixel size * step, 0 for unused inputs); step is a power of 2.
+  void shiftPointers(Reg& regptrs, Reg& regoffs, int pixels, int step)
+  {
+    if (pixels == 0)
+      return;
+    int log2step = 0;
+    while ((1 << log2step) < step) log2step++;
+    const int EXTRA = 2; // output pointer, xcounter
+    for (int i = 0; i < numInputs + EXTRA; i++) {
+      Reg t;
+      mov(t, ptr[regoffs + sizeof(void*) * i]);
+      sar(t, log2step); // pixel size (xcounter: 1)
+      imul(t, t, pixels);
+      add(ptr[regptrs + sizeof(void*) * i], t);
+    }
+  }
+
+  // The rest of a row after the main loop (rest = planewidth % group width W*LN pixels, W = 4 SSE, 8 AVX2):
+  // - planewidth >= W*LN: one more group of ceil(rest / W) lanes, right-aligned: from planewidth - lanes*W, rounded
+  //   up to a multiple of 4 (xcounter % 4 == 0 for the relative loads), so it ends 0..3 pixels past the row end
+  //   (masked, reads and writes there are within the frame padding). It overlaps the previous group: the overlapped
+  //   pixels are calculated and stored again with the same values (each pixel depends only on its position and the
+  //   inputs).
+  // - planewidth < W*LN: one group at 0 of ceil(planewidth / W) lanes, its last lane masked.
+  template<class F> void emitRowRest(Reg& regptrs, Reg& regoffs, int W, F loop)
+  {
+    const int LNm = singleMode ? 1 : 2;
+    const int P = W * LNm;
+    const int rest = planewidth % P;
+    if (rest == 0)
+      return;
+    const int LNt = (rest + W - 1) / W; // rest <= W: a single lane is enough
+    if (planewidth < P) {
+      // narrower than one group: a single group at 0, the last lane masked (no mask when planewidth == W)
+      maskValid = planewidth - (LNt - 1) * W;
+      loop(LNt, LoopMasked);
+      return;
+    }
+    const int pos = planewidth - rest; // pointers are here after the main loop, a multiple of 4
+    const int tailX = (planewidth - LNt * W + 3) & ~3; // <= pos
+    shiftPointers(regptrs, regoffs, tailX - pos, P);
+    maskValid = planewidth - (tailX + (LNt - 1) * W); // the last lane: W - (0..3)
+    loop(LNt, LoopTail);
+  }
 };
 
 // avx2 evaluator with two ymm registers
@@ -2454,7 +2513,9 @@ struct ExprEvalAvx2 : public jitasm::function<void, ExprEvalAvx2, uint8_t *, con
   // the last, odd lane; also the relative loads (relLoad16 per pair, relLoad8 for the odd lane).
   template<int LN> using Lanes = std::array<YmmReg, LN>;
 
-  template<int LN, bool maskUnused>
+  int maskValid = 8; // LoopTail, LoopMasked: valid (not past the row end) pixels of the last lane, 1..8
+
+  template<int LN, int mode>
   AVS_FORCEINLINE void processingLoop(Reg &regptrs, YmmReg &zero, Reg &constptr, Reg &SpatialY)
   {
     static_assert(LN == 1 || LN == 2, "AVX2 JIT: 1 or 2 lanes");
@@ -2463,8 +2524,8 @@ struct ExprEvalAvx2 : public jitasm::function<void, ExprEvalAvx2, uint8_t *, con
     // reason of masking: prevent loading 'junk', out of frame pixels, which can be NaN floats for example.
     // In dual register mode (LN == 2) masking occurs only for the high register,
     // when there is no need for dual registers (width mod 16 is <= 8 pixels), LN == 1 is used
-    const bool maskIt = maskUnused && ((planewidth & 7) != 0);
-    const int mask = ((1 << (planewidth & 7)) - 1);
+    const bool maskIt = mode != LoopMain && maskValid < 8;
+    const int mask = ((1 << maskValid) - 1); // vblendps: the valid elements from the loaded register
 
     // mask by zero when we have only 1-7 valid pixels in the lower (single register) or upper (dual register)
     // 1: 2-1   = 1   // 00000001
@@ -2540,7 +2601,7 @@ struct ExprEvalAvx2 : public jitasm::function<void, ExprEvalAvx2, uint8_t *, con
         Reg a;
         mov(a, ptr[regptrs + sizeof(void *) * (iter.e.ival + RWPTR_START_OF_INPUTS)]);
         for (int i = 0; i + 1 < LN; i += 2) { // lane pairs: 16 bytes, 16 pixels * uint8_t, one load
-          vmovdqa(r1x, xmmword_ptr[a + 8 * i]);
+          vmovdqu(r1x, xmmword_ptr[a + 8 * i]);
           // 8->16 bits like _mm256_cvtepu8_epi16
           vpmovzxbw(r[i], r1x);
           // 16->32 bit like _mm256_cvtepu16_epi32
@@ -2569,7 +2630,7 @@ struct ExprEvalAvx2 : public jitasm::function<void, ExprEvalAvx2, uint8_t *, con
         Reg a;
         mov(a, ptr[regptrs + sizeof(void *) * (iter.e.ival + RWPTR_START_OF_INPUTS)]);
         for (int i = 0; i + 1 < LN; i += 2) { // lane pairs: 32 bytes, 16 pixels * uint16_t, one load
-          vmovdqa(r[i], ymmword_ptr[a + 16 * i]);
+          vmovdqu(r[i], ymmword_ptr[a + 16 * i]);
           // 16->32 bit like _mm256_cvtepu16_epi32
           vextracti128(r1x, r[i], 1); // upper 128
           vpmovzxwd(r[i + 1], r1x);
@@ -2580,7 +2641,7 @@ struct ExprEvalAvx2 : public jitasm::function<void, ExprEvalAvx2, uint8_t *, con
           vcvtdq2ps(r[i + 1], r[i + 1]);
         }
         if constexpr (LN & 1) { // last, odd lane: 16 bytes, 8 pixels * uint16_t
-          vmovdqa(r1x, xmmword_ptr[a + 16 * (LN - 1)]);
+          vmovdqu(r1x, xmmword_ptr[a + 16 * (LN - 1)]);
           // 16->32 bit like _mm256_cvtepu16_epi32
           vpmovzxwd(r[LN - 1], r1x);
           // int -> float
@@ -2595,7 +2656,7 @@ struct ExprEvalAvx2 : public jitasm::function<void, ExprEvalAvx2, uint8_t *, con
         Reg a;
         mov(a, ptr[regptrs + sizeof(void *) * (iter.e.ival + RWPTR_START_OF_INPUTS)]);
         // 32 bytes, 8 * float per lane; dual: needs 64 byte aligned data to prevent read past valid data!
-        for (int i = 0; i < LN; i++) vmovdqa(r[i], ymmword_ptr[a + 32 * i]);
+        for (int i = 0; i < LN; i++) vmovdqu(r[i], ymmword_ptr[a + 32 * i]);
         if (maskIt)
           vblendps(r[LN - 1], zero, r[LN - 1], mask);
         stack.push_back(r);
@@ -2687,7 +2748,7 @@ struct ExprEvalAvx2 : public jitasm::function<void, ExprEvalAvx2, uint8_t *, con
           vpackusdw(r1x, r1x, r2x); //  _mm_packus_epi32: w7 w6 w5 w4 w3 w2 w1 w0
           // 16 -> 8 bits
           vpackuswb(r1x, r_lo_x, r1x); // _mm_packus_epi16: w3 w2 w1 w0 w3 w2 w1 w0
-          vmovdqa(xmmword_ptr[a + 8 * i], r1x); // store 16 bytes
+          vmovdqu(xmmword_ptr[a + 8 * i], r1x); // store 16 bytes
         }
         if constexpr (LN & 1) { // last, odd lane: 8 bytes
           XmmReg r1x, r2x;
@@ -2721,14 +2782,14 @@ struct ExprEvalAvx2 : public jitasm::function<void, ExprEvalAvx2, uint8_t *, con
           vextracti128(r1x, t1[i], 0); // not perfect, lower 128 bits of t1 could be used as xmm in packus. Cannot tell jitasm that xxmN is lower ymmN
           vextracti128(r2x, t1[i], 1);
           vpackusdw(r1x, r1x, r2x); //  _mm_packus_epi32: w7 w6 w5 w4 w3 w2 w1 w0
-          vmovdqa(xmmword_ptr[a + 16 * i], r1x);
+          vmovdqu(xmmword_ptr[a + 16 * i], r1x);
         }
       }
       else if (iter.op == opStoreF32) {
         auto t1 = pop();
         Reg a;
         mov(a, ptr[regptrs]);
-        for (int i = 0; i < LN; i++) vmovaps(ymmword_ptr[a + 32 * i], t1[i]); // dual: this needs 64 byte aligned data to prevent overwrite!
+        for (int i = 0; i < LN; i++) vmovups(ymmword_ptr[a + 32 * i], t1[i]);
       }
       else if (iter.op == opStoreF16) { // not supported in avs+
         auto t1 = pop();
@@ -2981,9 +3042,9 @@ generated epilog example (new):
 
     // process two sets, no partial input masking
     if(singleMode)
-      processingLoop<1, false>(regptrs, zero, constptr, SpatialY);
+      processingLoop<1, LoopMain>(regptrs, zero, constptr, SpatialY);
     else
-      processingLoop<2, false>(regptrs, zero, constptr, SpatialY);
+      processingLoop<2, LoopMain>(regptrs, zero, constptr, SpatialY);
 
     // increase read and write pointers by 16 pixels
     const int EXTRA = 2; // output pointer, xcounter
@@ -3014,17 +3075,66 @@ generated epilog example (new):
     jmp("wloop");
     L("wend");
 
-    int nrestpixels = planewidth & (singleMode ? 7 : 15);
-    if(nrestpixels > 8) // dual process with masking
-      processingLoop<2, true>(regptrs, zero, constptr, SpatialY);
-    else if (nrestpixels == 8) // single process, no masking
-      processingLoop<1, false>(regptrs, zero, constptr, SpatialY);
-    else if (nrestpixels > 0) // single process, masking
-      processingLoop<1, true>(regptrs, zero, constptr, SpatialY);
+    emitRowRest(regptrs, regoffs, 8, [&](int ln, int mode) {
+      if (ln == 2) {
+        if (mode == LoopTail) processingLoop<2, LoopTail>(regptrs, zero, constptr, SpatialY);
+        else processingLoop<2, LoopMasked>(regptrs, zero, constptr, SpatialY);
+      }
+      else {
+        if (mode == LoopTail) processingLoop<1, LoopTail>(regptrs, zero, constptr, SpatialY);
+        else processingLoop<1, LoopMasked>(regptrs, zero, constptr, SpatialY);
+      }
+    });
     // bug in jitasm?
     // on x64, when this is here, debug throws an assert, that a register save/load has an
     // operand size 8 bit, instead of 128 (XMM) or 256 (YMM)
     // vzeroupper(); // don't use it directly. Generate code with avx_epilog_=true
+  }
+
+  // Moves the output, xcounter and input pointers by 'pixels' (may be negative). regoffs: the stepping of
+  // pointer i for one iteration of 'step' pixels (pixel size * step, 0 for unused inputs); step is a power of 2.
+  void shiftPointers(Reg& regptrs, Reg& regoffs, int pixels, int step)
+  {
+    if (pixels == 0)
+      return;
+    int log2step = 0;
+    while ((1 << log2step) < step) log2step++;
+    const int EXTRA = 2; // output pointer, xcounter
+    for (int i = 0; i < numInputs + EXTRA; i++) {
+      Reg t;
+      mov(t, ptr[regoffs + sizeof(void*) * i]);
+      sar(t, log2step); // pixel size (xcounter: 1)
+      imul(t, t, pixels);
+      add(ptr[regptrs + sizeof(void*) * i], t);
+    }
+  }
+
+  // The rest of a row after the main loop (rest = planewidth % group width W*LN pixels, W = 4 SSE, 8 AVX2):
+  // - planewidth >= W*LN: one more group of ceil(rest / W) lanes, right-aligned: from planewidth - lanes*W, rounded
+  //   up to a multiple of 4 (xcounter % 4 == 0 for the relative loads), so it ends 0..3 pixels past the row end
+  //   (masked, reads and writes there are within the frame padding). It overlaps the previous group: the overlapped
+  //   pixels are calculated and stored again with the same values (each pixel depends only on its position and the
+  //   inputs).
+  // - planewidth < W*LN: one group at 0 of ceil(planewidth / W) lanes, its last lane masked.
+  template<class F> void emitRowRest(Reg& regptrs, Reg& regoffs, int W, F loop)
+  {
+    const int LNm = singleMode ? 1 : 2;
+    const int P = W * LNm;
+    const int rest = planewidth % P;
+    if (rest == 0)
+      return;
+    const int LNt = (rest + W - 1) / W; // rest <= W: a single lane is enough
+    if (planewidth < P) {
+      // narrower than one group: a single group at 0, the last lane masked (no mask when planewidth == W)
+      maskValid = planewidth - (LNt - 1) * W;
+      loop(LNt, LoopMasked);
+      return;
+    }
+    const int pos = planewidth - rest; // pointers are here after the main loop, a multiple of 4
+    const int tailX = (planewidth - LNt * W + 3) & ~3; // <= pos
+    shiftPointers(regptrs, regoffs, tailX - pos, P);
+    maskValid = planewidth - (tailX + (LNt - 1) * W); // the last lane: W - (0..3)
+    loop(LNt, LoopTail);
   }
 };
 
