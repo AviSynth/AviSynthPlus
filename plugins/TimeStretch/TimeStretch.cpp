@@ -37,6 +37,7 @@
 
 
 #include <vector>
+#include <mutex>
 #include <avisynth.h>
 #include <avs/minmax.h>
 #include <SoundTouch.h>
@@ -51,6 +52,7 @@ using namespace soundtouch;
 class AVSsoundtouch : public GenericVideoFilter
 {
 private:
+  std::mutex audio_mutex;
   SoundTouch* sampler;
 
   int dst_samples_filled;
@@ -118,15 +120,17 @@ static void setSettings(SoundTouch* sampler, const AVSValue* args, IScriptEnviro
 
 }
 
-// SoundTouch keeps its state between calls: one instance, one call at a time. GetAudio is called
-// from Prefetch threads too when a filter requests audio in GetFrame.
+// SoundTouch keeps its state between calls: one instance, one GetAudio at a time (audio_mutex).
+// GetAudio is called from Prefetch threads too when a filter requests audio in GetFrame. Not
+// MT_SERIALIZED: that locks GetFrame too, the video before TimeStretch would run on one thread at a time.
 int __stdcall SetCacheHints(int cachehints, int frame_range) override
 {
-  return cachehints == CACHE_GET_MTMODE ? MT_SERIALIZED : 0;
+  return cachehints == CACHE_GET_MTMODE ? MT_NICE_FILTER : 0;
 }
 
 void __stdcall GetAudio(void* buf, int64_t start, int64_t count, IScriptEnvironment* env) override
 {
+  std::lock_guard<std::mutex> lock(audio_mutex); // the state below: one call at a time; video is not locked
   // pieces of at most BUFFERSIZE: the sample counts below are int
   const int nch = vi.AudioChannels();
   SFLOAT* out = (SFLOAT*)buf;

@@ -190,7 +190,8 @@ the previous request ended. How it serves a request (since 3.7.7):
 
 In every case the samples are the same as from a sequential read (bit-identical).
 
-SuperEQ is ``MT_SERIALIZED``. This matters when a filter requests the audio in its ``GetFrame`` under
+SuperEQ keeps one instance and runs one ``GetAudio`` at a time (a lock of its own, reported as
+``MT_NICE_FILTER``: video frames pass without waiting for it). This matters when a filter requests the audio in its ``GetFrame`` under
 Prefetch (e.g. an audio visualizer) while the host reads the audio too. See
 :doc:`MT modes and audio <../syntax/syntax_internal_functions_multithreading_new>`.
 
@@ -226,7 +227,7 @@ Changelog
 | AviSynth+ 3.7.7  || Fix: after the first seek every request restarted the filter; a       |
 |                  |  restart had no preroll. Seeks give the sequential samples now.        |
 |                  || Fix: bands missing from a preset file had uninitialized gains (0 dB). |
-|                  || 4 second output history, MT_SERIALIZED.                               |
+|                  || 4 second output history, one GetAudio at a time.                      |
 +------------------+------------------------------------------------------------------------+
 | AviSynth+ <r1555 || Convert SuperEQ into a proper plugin (Shibatch.dll).                  |
 |                  || SuperEQ no longer automatically converts input clip to Float.         |

@@ -45,12 +45,13 @@ Additions, changes
   See :doc:`plugins <syntax/syntax_plugins>`.
 - New :doc:`AudioStats <corefilters/audiostats>`: audio levels (peak, RMS, clipped samples, loose peak), also per
   channel, as an array of named values at script load time.
-- SSRC: keeps the last 4 seconds of its output and is ``MT_SERIALIZED``. A reader that is behind (the host reading
+- SSRC: keeps the last 4 seconds of its output and runs one ``GetAudio`` at a time (own lock, ``MT_NICE_FILTER``:
+  the video before it is not serialized). A reader that is behind (the host reading
   the audio while a filter requests it in ``GetFrame``, e.g. an audio visualizer under Prefetch) gets the same
   samples without a restart: bit-identical to a sequential read, and about 25% faster in that case.
-- SuperEQ: the same 4 second output history and ``MT_SERIALIZED``; in the same test 80.5 s -> 12.7 s, and the
+- SuperEQ: the same 4 second output history and ``GetAudio`` lock; in the same test 80.5 s -> 12.7 s, and the
   host audio is bit-identical to a sequential read.
-- TimeStretch: the same 4 second output history and ``MT_SERIALIZED``; in the same test the host audio is
+- TimeStretch: the same 4 second output history and ``GetAudio`` lock; in the same test the host audio is
   bit-identical to a sequential read (it differed in 94% of the bytes).
 - Frame cache sizing: a cache grows when an evicted frame is requested again, but at most 32 slots in a row
   unless frames come back steadily (evicted at least twice) or the added slots are hit; it gives slots back when only

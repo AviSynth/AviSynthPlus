@@ -97,6 +97,7 @@ SSRC::SSRC(PClip _child, int _target_rate, bool _fast, IScriptEnvironment* env)
 
 void __stdcall SSRC::GetAudio(void* buf, int64_t start, int64_t count, IScriptEnvironment* env)
 {
+  std::lock_guard<std::mutex> lock(audio_mutex); // the state below: one call at a time; video is not locked
   if (skip_conversion) {
 		child->GetAudio(buf, start, count, env);
 		return;

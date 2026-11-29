@@ -40,6 +40,7 @@ typedef float REAL;
 #include <avisynth.h>
 #include "ssrc.h"
 #include "../common/audio_history.h"
+#include <mutex>
 
 
 AVSValue __cdecl Create_SSRC(AVSValue args, void*, IScriptEnvironment* env);
@@ -57,15 +58,17 @@ public:
      delete[] srcbuffer;
     }
   void __stdcall GetAudio(void* buf, int64_t start, int64_t count, IScriptEnvironment* env);
-  // The resampler keeps the stream position between calls: one instance, one call at a time.
-  // GetAudio is called from Prefetch threads too when a filter requests audio in GetFrame;
-  // the output history serves the readers that are behind, without a restart.
+  // The resampler keeps the stream position between calls: one instance, one GetAudio at a time
+  // (audio_mutex). GetAudio is called from Prefetch threads too when a filter requests audio in GetFrame;
+  // the output history serves the readers that are behind, without a restart. Not MT_SERIALIZED: that
+  // locks GetFrame too, the video before SSRC would run on one thread at a time under Prefetch.
   int __stdcall SetCacheHints(int cachehints, int frame_range) override {
-    return cachehints == CACHE_GET_MTMODE ? MT_SERIALIZED : 0;
+    return cachehints == CACHE_GET_MTMODE ? MT_NICE_FILTER : 0;
   }
   static AVSValue __cdecl Create(AVSValue args, void*, IScriptEnvironment* env);
 
 private:
+  std::mutex audio_mutex;
   // Output history: the last 4 seconds before next_sample. The first second of a new resampler
   // (warm-up) is not stored.
   AudioHistory hist;

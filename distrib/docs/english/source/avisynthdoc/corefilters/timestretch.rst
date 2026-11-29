@@ -253,7 +253,8 @@ a seek is not sample-exact. Since 3.7.7 TimeStretch keeps the last 4 seconds of 
 the current position, inside that history, is copied from it and gives exactly the samples of a sequential
 read, without a restart.
 
-TimeStretch is ``MT_SERIALIZED``. This matters when a filter requests the audio in its ``GetFrame`` under
+TimeStretch keeps one instance and runs one ``GetAudio`` at a time (a lock of its own, reported as
+``MT_NICE_FILTER``: video frames pass without waiting for it). This matters when a filter requests the audio in its ``GetFrame`` under
 Prefetch (e.g. an audio visualizer) while the host reads the audio too: before 3.7.7 nearly every request
 restarted SoundTouch, and the host audio differed from a sequential read in 94% of the bytes (test as in
 :doc:`SSRC <ssrc>`, ``TimeStretch(tempo=110)``); now it is bit-identical. See
@@ -277,7 +278,7 @@ Changelog
 +------------------+-------------------------------------------------------------------+
 | Version          | Changes                                                           |
 +==================+===================================================================+
-| AviSynth+ 3.7.7  || 4 second output history, MT_SERIALIZED: a reader that is behind  |
+| AviSynth+ 3.7.7  || 4 second output history, one GetAudio at a time: a reader behind |
 |                  |  gets the sequential samples without a restart.                   |
 |                  || Requests split into pieces (int sample counts); restart after an |
 |                  |  error in the source audio.                                       |

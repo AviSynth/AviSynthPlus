@@ -28,6 +28,7 @@ Copyright (c) 2003, Klaus Post
 #include <algorithm>
 #include <cstring>
 #include <vector>
+#include <mutex>
 #include <avisynth.h>
 
 
@@ -60,6 +61,7 @@ static void setup_bands(const eq_config & src,double dst[N_BANDS])
 class AVSsupereq : public GenericVideoFilter
 {
 private:
+  std::mutex audio_mutex;
   std::vector<supereq_base*> eqs;
   paramlist paramroot;
   eq_config my_eq;
@@ -208,16 +210,18 @@ AVSsupereq(PClip _child, int* values, IScriptEnvironment* env)
   Init();
 }
 
-// The filters keep their state between calls: one instance, one call at a time. GetAudio is
-// called from Prefetch threads too when a filter requests audio in GetFrame; the output history
-// serves the readers that are behind, without a restart.
+// The filters keep their state between calls: one instance, one GetAudio at a time (audio_mutex).
+// GetAudio is called from Prefetch threads too when a filter requests audio in GetFrame; the output
+// history serves the readers that are behind, without a restart. Not MT_SERIALIZED: that locks
+// GetFrame too, the video before SuperEQ would run on one thread at a time under Prefetch.
 int __stdcall SetCacheHints(int cachehints, int frame_range) override
 {
-  return cachehints == CACHE_GET_MTMODE ? MT_SERIALIZED : 0;
+  return cachehints == CACHE_GET_MTMODE ? MT_NICE_FILTER : 0;
 }
 
 void __stdcall GetAudio(void* buf, int64_t start, int64_t count, IScriptEnvironment* env) override
 {
+  std::lock_guard<std::mutex> lock(audio_mutex); // the state below: one call at a time; video is not locked
   // pieces of at most one second: the filter counts samples in int
   SFLOAT* out = (SFLOAT*)buf;
   try {

@@ -76,7 +76,8 @@ request (since 3.7.7):
 The output after a restart matches a sequential read up to float rounding (about -132 dB); the
 history and the gap-skipping give exactly the sequential samples.
 
-SSRC is ``MT_SERIALIZED``. This matters when a filter requests the audio in its ``GetFrame`` under
+SSRC keeps one instance and runs one ``GetAudio`` at a time (a lock of its own, reported as
+``MT_NICE_FILTER``: video frames pass without waiting for it). This matters when a filter requests the audio in its ``GetFrame`` under
 Prefetch (e.g. an audio visualizer) while the host reads the audio too: the requests come from
 different threads and positions. See :doc:`MT modes and audio <../syntax/syntax_internal_functions_multithreading_new>`.
 
@@ -111,7 +112,7 @@ Changelog
 |                  || Fix: output after a restart was shifted by up to  |
 |                  |  one input sample; restarts are aligned now.       |
 |                  || Fix: uninitialized filter history read.           |
-|                  || 4 second output history, MT_SERIALIZED.           |
+|                  || 4 second output history, one GetAudio at a time.  |
 +------------------+----------------------------------------------------+
 | AviSynth+ <r1555 || Convert SSRC into a proper plugin (Shibatch.dll). |
 |                  || SSRC no longer automatically converts input clip  |
