@@ -203,6 +203,9 @@ enum PhysicalRegID
 	MM0=0, MM1, MM2, MM3, MM4, MM5, MM6, MM7,
 	XMM0=0, XMM1, XMM2, XMM3, XMM4, XMM5, XMM6, XMM7, XMM8, XMM9, XMM10, XMM11, XMM12, XMM13, XMM14, XMM15,
 	YMM0=0, YMM1, YMM2, YMM3, YMM4, YMM5, YMM6, YMM7, YMM8, YMM9, YMM10, YMM11, YMM12, YMM13, YMM14, YMM15,
+	// AVS+: xmm16..31 / ymm16..31 (AVX-512VL): EVEX encoded, x64 only
+	XMM16=16, XMM17, XMM18, XMM19, XMM20, XMM21, XMM22, XMM23, XMM24, XMM25, XMM26, XMM27, XMM28, XMM29, XMM30, XMM31,
+	YMM16=16, YMM17, YMM18, YMM19, YMM20, YMM21, YMM22, YMM23, YMM24, YMM25, YMM26, YMM27, YMM28, YMM29, YMM30, YMM31,
 };
 
 enum
@@ -1104,6 +1107,54 @@ struct Backend
 		return wrxb;
 	}
 
+	// AVS+: xmm/ymm16..31 need EVEX encoding
+	static bool IsHighVecReg(const detail::Opd& o)
+	{
+		return o.IsReg() && !o.GetReg().IsInvalid() && (o.GetReg().type == R_TYPE_XMM || o.GetReg().type == R_TYPE_YMM) && o.GetReg().id >= 16;
+	}
+
+	// AVS+: an instruction is EVEX encoded when it is a VEX instruction and one of its vector registers is xmm/ymm16..31
+	// (AVX-512F + VL). Otherwise VEX as before: the same bytes for code using 16 registers.
+	static bool NeedsEVEX(uint32 flag, const detail::Opd& reg, const detail::Opd& r_m, const detail::Opd& vex)
+	{
+		return (flag & E_VEX) && (IsHighVecReg(reg) || IsHighVecReg(r_m) || IsHighVecReg(vex));
+	}
+
+	// AVS+: EVEX prefix (62 P0 P1 P2) of a VEX instruction with the same opcode (no masking, no broadcast, no
+	// embedded rounding). The opcode map, pp and L come from the VEX flags. W: the VEX W, or 1 for the instructions
+	// which are WIG in VEX but W1 in EVEX (64 bit elements: vpaddq, vmovq).
+	void EncodeEVEX(InstrID id, uint32 flag, const detail::Opd& reg, const detail::Opd& r_m, const detail::Opd& vex)
+	{
+		// no EVEX form with a vector destination / VEX-only instructions: their operands must stay in 0..15
+		JITASM_ASSERT(id != I_BLENDVPS && id != I_BLENDPS && id != I_BLENDVPD && id != I_BLENDPD && id != I_MOVMSKPS && id != I_MOVMSKPD && id != I_CMPPS && id != I_CMPPD && id != I_PTEST);
+#ifdef JITASM64
+		if (r_m.IsMem() && r_m.GetAddressBaseSize() != O_SIZE_64) db(0x67);
+#else
+		JITASM_ASSERT(0); // xmm16..31: x64 only
+#endif
+		const uint8 mm = static_cast<uint8>((flag & E_VEX_MMMMM_MASK) >> E_VEX_MMMMM_SHIFT);
+		JITASM_ASSERT(mm >= 1 && mm <= 3); // 0F, 0F38, 0F3A
+		const uint8 pp = static_cast<uint8>((flag & E_VEX_PP_MASK) >> E_VEX_PP_SHIFT);
+		const int r = reg.IsReg() && !reg.GetReg().IsInvalid() ? reg.GetReg().id : 0; // ModRM.reg (an opcode extension /digit: 0 here)
+		int x = 0, b = 0;
+		if (r_m.IsReg()) {
+			b = r_m.GetReg().id;
+			// EVEX.X is bit 4 of a vector register in ModRM.rm; a general purpose register has no bit 4
+			if (r_m.GetReg().type == R_TYPE_XMM || r_m.GetReg().type == R_TYPE_YMM) x = b & 16 ? 8 : 0;
+		}
+		else if (r_m.IsMem()) {
+			if (!r_m.GetBase().IsInvalid()) b = r_m.GetBase().id;
+			if (!r_m.GetIndex().IsInvalid()) x = r_m.GetIndex().id;
+			JITASM_ASSERT(r_m.GetIndex().IsInvalid() || r_m.GetIndex().type == R_TYPE_GP); // no VSIB
+		}
+		const int v = vex.IsReg() ? vex.GetReg().id : 0;
+		const bool w = (flag & E_VEX_W) != 0 || id == I_PADDQ || id == I_MOVQ;
+		db(0x62);
+		db((r & 8 ? 0 : 0x80) | (x & 8 ? 0 : 0x40) | (b & 8 ? 0 : 0x20) | (r & 16 ? 0 : 0x10) | mm); // R X B R' 0 0 m m (inverted)
+		db((w ? 0x80 : 0) | ((~v & 0xF) << 3) | 0x04 | pp);                                         // W vvvv 1 pp
+		db((flag & E_VEX_L ? 0x20 : 0) | (v & 16 ? 0 : 0x08));                                      // z L'L b V' aaa
+	}
+
 	void EncodePrefixes(uint32 flag, const detail::Opd& reg, const detail::Opd& r_m, const detail::Opd& vex)
 	{
 		if (flag & (E_VEX | E_XOP)) {
@@ -1159,7 +1210,7 @@ struct Backend
 		}
 	}
 
-	void EncodeModRM(uint8 reg, const detail::Opd& r_m)
+	void EncodeModRM(uint8 reg, const detail::Opd& r_m, bool evex = false)
 	{
 		reg &= 0x7;
 
@@ -1190,8 +1241,8 @@ struct Backend
 
 				// ModR/M
 				uint8 mod = 0;
-				if (r_m.GetDisp() == 0 || (sib && base == INVALID)) mod = base != EBP ? 0 : 1;
-				else if (detail::IsInt8(r_m.GetDisp())) mod = 1;
+				if (r_m.GetDisp() == 0 || (sib && base == INVALID)) mod = base != EBP ? 0 : 1; // EVEX: disp8 0 is 0 at any scale
+				else if (detail::IsInt8(r_m.GetDisp()) && !evex) mod = 1; // AVS+: EVEX disp8 is scaled by the operand size, disp32 instead
 				else if (detail::IsInt32(r_m.GetDisp())) mod = 2;
 				else JITASM_ASSERT(0);
 				db(mod << 6 | reg << 3 | (sib ? 4 : base));
@@ -1261,11 +1312,16 @@ struct Backend
 			const detail::Opd& reg = opd1;
 			const detail::Opd& r_m = opd2;
 			const detail::Opd& vex = opd3;
-			EncodePrefixes(instr.encoding_flag_, reg, r_m, vex);
+			const bool evex = NeedsEVEX(instr.encoding_flag_, reg, r_m, vex);
+			if (evex)
+				EncodeEVEX(instr.GetID(), instr.encoding_flag_, reg, r_m, vex);
+			else
+				EncodePrefixes(instr.encoding_flag_, reg, r_m, vex);
 			EncodeOpcode(opcode);
-			EncodeModRM((uint8) (reg.IsImm() ? reg.GetImm() : reg.GetReg().id), r_m);
+			EncodeModRM((uint8) (reg.IsImm() ? reg.GetImm() : reg.GetReg().id), r_m, evex);
 
 			// /is4
+			JITASM_ASSERT(!(evex && opd4.IsReg())); // no is4 operand in EVEX
 			if (opd4.IsReg()) {
 				EncodeImm(Imm8(static_cast<uint8>(opd4.GetReg().id << 4)));
 			}
