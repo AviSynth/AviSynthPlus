@@ -206,6 +206,10 @@ enum PhysicalRegID
 	// AVS+: xmm16..31 / ymm16..31 (AVX-512VL): EVEX encoded, x64 only
 	XMM16=16, XMM17, XMM18, XMM19, XMM20, XMM21, XMM22, XMM23, XMM24, XMM25, XMM26, XMM27, XMM28, XMM29, XMM30, XMM31,
 	YMM16=16, YMM17, YMM18, YMM19, YMM20, YMM21, YMM22, YMM23, YMM24, YMM25, YMM26, YMM27, YMM28, YMM29, YMM30, YMM31,
+	// AVS+: zmm0..31 and the opmask registers k0..k7 (AVX-512F), EVEX encoded, x64 only
+	ZMM0=0, ZMM1, ZMM2, ZMM3, ZMM4, ZMM5, ZMM6, ZMM7, ZMM8, ZMM9, ZMM10, ZMM11, ZMM12, ZMM13, ZMM14, ZMM15,
+	ZMM16, ZMM17, ZMM18, ZMM19, ZMM20, ZMM21, ZMM22, ZMM23, ZMM24, ZMM25, ZMM26, ZMM27, ZMM28, ZMM29, ZMM30, ZMM31,
+	K0=0, K1, K2, K3, K4, K5, K6, K7,
 };
 
 enum
@@ -238,7 +242,12 @@ enum RegType
 	R_TYPE_SYMBOLIC_GP,		///< Symbolic general purpose register
 	R_TYPE_SYMBOLIC_MMX,	///< Symbolic MMX register
 	R_TYPE_SYMBOLIC_XMM,	///< Symbolic XMM register
-	R_TYPE_SYMBOLIC_YMM		///< Symbolic YMM register
+	R_TYPE_SYMBOLIC_YMM,	///< Symbolic YMM register
+	// AVS+ (AVX-512): zmm in the xmm/ymm register family; k opmask registers are used as physical registers only
+	// (not allocated). R_TYPE_SYMBOLIC_ZMM = R_TYPE_ZMM + 5, like the others.
+	R_TYPE_ZMM = 9,			///< ZMM register
+	R_TYPE_K = 10,			///< AVX-512 opmask register (physical only)
+	R_TYPE_SYMBOLIC_ZMM = 14	///< Symbolic ZMM register
 };
 
 /// Register identifier
@@ -251,7 +260,7 @@ struct RegID
 	bool operator!=(const RegID& rhs) const {return !(*this == rhs);}
 	bool operator<(const RegID& rhs) const {return type != rhs.type ? type < rhs.type : id < rhs.id;}
 	bool IsInvalid() const	{return type == R_TYPE_GP && id == INVALID;}
-	bool IsSymbolic() const {return type == R_TYPE_SYMBOLIC_GP || type == R_TYPE_SYMBOLIC_MMX || type == R_TYPE_SYMBOLIC_XMM || type == R_TYPE_SYMBOLIC_YMM;}
+	bool IsSymbolic() const {return type == R_TYPE_SYMBOLIC_GP || type == R_TYPE_SYMBOLIC_MMX || type == R_TYPE_SYMBOLIC_XMM || type == R_TYPE_SYMBOLIC_YMM || type == R_TYPE_SYMBOLIC_ZMM;}
 	RegType GetType() const {return static_cast<RegType>(type);}
 
 	static RegID Invalid() {
@@ -301,7 +310,8 @@ enum OpdSize
 	O_SIZE_224,
 	O_SIZE_256,
 	O_SIZE_864,
-	O_SIZE_4096
+	O_SIZE_4096,
+	O_SIZE_512	// AVS+: zmm
 };
 
 namespace detail
@@ -352,6 +362,8 @@ namespace detail
 		bool	IsMmxReg() const	{return IsReg() && (reg_.type == R_TYPE_MMX || reg_.type == R_TYPE_SYMBOLIC_MMX);}
 		bool	IsXmmReg() const	{return IsReg() && (reg_.type == R_TYPE_XMM || reg_.type == R_TYPE_SYMBOLIC_XMM);}
 		bool	IsYmmReg() const	{return IsReg() && (reg_.type == R_TYPE_YMM || reg_.type == R_TYPE_SYMBOLIC_YMM);}
+		bool	IsZmmReg() const	{return IsReg() && (reg_.type == R_TYPE_ZMM || reg_.type == R_TYPE_SYMBOLIC_ZMM);} // AVS+
+		bool	IsKReg() const		{return IsReg() && reg_.type == R_TYPE_K;} // AVS+
 		bool	IsMem() const		{return (opdtype_ & O_TYPE_TYPE_MASK) == O_TYPE_MEM;}
 		bool	IsImm() const		{return (opdtype_ & O_TYPE_TYPE_MASK) == O_TYPE_IMM;}
 		bool	IsDummy() const		{return (opdtype_ & O_TYPE_DUMMY) != 0;}
@@ -433,6 +445,7 @@ namespace detail
 	template<> inline OpdSize ToOpdSize<128>() {return O_SIZE_128;}
 	template<> inline OpdSize ToOpdSize<224>() {return O_SIZE_224;}
 	template<> inline OpdSize ToOpdSize<256>() {return O_SIZE_256;}
+	template<> inline OpdSize ToOpdSize<512>() {return O_SIZE_512;}
 	template<> inline OpdSize ToOpdSize<864>() {return O_SIZE_864;}
 	template<> inline OpdSize ToOpdSize<4096>() {return O_SIZE_4096;}
 
@@ -461,6 +474,7 @@ typedef detail::OpdT<80>	Opd80;
 typedef detail::OpdT<128>	Opd128;
 typedef detail::OpdT<224>	Opd224;		// FPU environment
 typedef detail::OpdT<256>	Opd256;
+typedef detail::OpdT<512>	Opd512; // AVS+
 typedef detail::OpdT<864>	Opd864;		// FPU state
 typedef detail::OpdT<4096>	Opd4096;	// FPU, MMX, XMM, MXCSR state
 
@@ -515,6 +529,19 @@ struct YmmReg : Opd256 {
 		return XmmReg(id);
 	}
 };
+/// AVS+: ZMM register (AVX-512F, EVEX encoded)
+struct ZmmReg : Opd512 {
+	ZmmReg() : Opd512(RegID::CreateSymbolicRegID(R_TYPE_SYMBOLIC_ZMM)) {}
+	explicit ZmmReg(PhysicalRegID id) : Opd512(RegID::CreatePhysicalRegID(R_TYPE_ZMM, id)) {}
+	explicit ZmmReg(RegID reg_id) : Opd512(reg_id) {}
+	// the low 256 / 128 bits (the same register)
+	YmmReg as256() const { YmmReg r(YMM0); r.reg_ = reg_; r.reg_.type = reg_.type == R_TYPE_ZMM ? R_TYPE_YMM : R_TYPE_SYMBOLIC_YMM; return r; }
+	XmmReg as128() const { RegID id = reg_; id.type = reg_.type == R_TYPE_ZMM ? R_TYPE_XMM : R_TYPE_SYMBOLIC_XMM; return XmmReg(id); }
+};
+/// AVS+: AVX-512 opmask register k0..k7, physical only (not allocated: the code using it chooses the registers)
+struct KReg : Opd16 {
+	explicit KReg(PhysicalRegID id) : Opd16(RegID::CreatePhysicalRegID(R_TYPE_K, id)) {}
+};
 
 struct FpuReg_st0 : FpuReg {FpuReg_st0() : FpuReg(ST0) {}};
 
@@ -531,6 +558,7 @@ typedef MemT<Opd80>		Mem80;
 typedef MemT<Opd128>	Mem128;
 typedef MemT<Opd224>	Mem224;		// FPU environment
 typedef MemT<Opd256>	Mem256;
+typedef MemT<Opd512>	Mem512; // AVS+
 typedef MemT<Opd864>	Mem864;		// FPU state
 typedef MemT<Opd4096>	Mem4096;	// FPU, MMX, XMM, MXCSR state
 
@@ -917,6 +945,10 @@ enum InstrID
 	I_VPERMILPD, I_VPERMILPS, I_VPERM2F128,
 	I_VTESTPS, I_VTESTPD,
 	I_VZEROALL, I_VZEROUPPER,
+	// AVS+: AVX-512 (EVEX only) and opmask instructions
+	I_VBLENDMPS, I_VPMOVUSDW, I_VPMOVUSDB, I_VRNDSCALEPS, I_VINSERTF32X4, I_VEXTRACTF32X4, I_VINSERTI32X4, I_VEXTRACTI32X4,
+	I_VINSERTF64X4, I_VEXTRACTF64X4, I_VINSERTI64X4, I_VEXTRACTI64X4, I_VPMOVM2D, I_VPMOVD2M, I_VPANDD, I_VPANDND, I_VPORD,
+	I_VPXORD, I_VMOVDQA32, I_VMOVDQU32, I_KMOVW, I_KANDW, I_KANDNW, I_KORW, I_KXORW, I_KNOTW, I_KORTESTW,
 
 	I_AESENC, I_AESENCLAST, I_AESDEC, I_AESDECLAST, I_AESIMC, I_AESKEYGENASSIST,
 	I_PCLMULQDQ,
@@ -1003,6 +1035,12 @@ enum EncodingFlags
 	E_VEX_F3				= 2 << E_VEX_PP_SHIFT,
 	E_VEX_F2				= 3 << E_VEX_PP_SHIFT,
 	E_XOP_P00				= 0 << E_VEX_PP_SHIFT,
+	// AVS+ (AVX-512): EVEX only instruction (no VEX form); vector length 512 (EVEX.L'L = 10);
+	// zeroing masking {z}; EVEX.W1 where the VEX form is WIG or W0.
+	E_EVEX					= 1 << 18,
+	E_EVEX_512				= 1 << 19,
+	E_EVEX_Z				= 1 << 20,
+	E_EVEX_W1				= 1 << 21,
 	E_XOP_P01				= 1 << E_VEX_PP_SHIFT,
 
 	E_VEX_128		= E_VEX,
@@ -1112,23 +1150,25 @@ struct Backend
 	// AVS+: xmm/ymm16..31 need EVEX encoding
 	static bool IsHighVecReg(const detail::Opd& o)
 	{
-		return o.IsReg() && !o.GetReg().IsInvalid() && (o.GetReg().type == R_TYPE_XMM || o.GetReg().type == R_TYPE_YMM) && o.GetReg().id >= 16;
+		return o.IsReg() && !o.GetReg().IsInvalid() && (o.GetReg().type == R_TYPE_XMM || o.GetReg().type == R_TYPE_YMM || o.GetReg().type == R_TYPE_ZMM) && o.GetReg().id >= 16;
 	}
 
 	// AVS+: an instruction is EVEX encoded when it is a VEX instruction and one of its vector registers is xmm/ymm16..31
 	// (AVX-512F + VL). Otherwise VEX as before: the same bytes for code using 16 registers.
 	static bool NeedsEVEX(uint32 flag, const detail::Opd& reg, const detail::Opd& r_m, const detail::Opd& vex)
 	{
-		return (flag & E_VEX) && (IsHighVecReg(reg) || IsHighVecReg(r_m) || IsHighVecReg(vex));
+		return (flag & E_EVEX) || ((flag & E_VEX) && (IsHighVecReg(reg) || IsHighVecReg(r_m) || IsHighVecReg(vex)));
 	}
 
 	// AVS+: EVEX prefix (62 P0 P1 P2) of a VEX instruction with the same opcode (no masking, no broadcast, no
 	// embedded rounding). The opcode map, pp and L come from the VEX flags. W: the VEX W, or 1 for the instructions
 	// which are WIG in VEX but W1 in EVEX (64 bit elements: vpaddq, vmovq).
-	void EncodeEVEX(InstrID id, uint32 flag, const detail::Opd& reg, const detail::Opd& r_m, const detail::Opd& vex)
+	void EncodeEVEX(InstrID id, uint32 flag, const detail::Opd& reg, const detail::Opd& r_m, const detail::Opd& vex, const detail::Opd& mask)
 	{
 		// no EVEX form with a vector destination / VEX-only instructions: their operands must stay in 0..15
-		JITASM_ASSERT(id != I_BLENDVPS && id != I_BLENDPS && id != I_BLENDVPD && id != I_BLENDPD && id != I_MOVMSKPS && id != I_MOVMSKPD && id != I_CMPPS && id != I_CMPPD && id != I_PTEST);
+		// (vcmpps with a k destination is the EVEX form)
+		JITASM_ASSERT(id != I_BLENDVPS && id != I_BLENDPS && id != I_BLENDVPD && id != I_BLENDPD && id != I_MOVMSKPS && id != I_MOVMSKPD && id != I_PTEST);
+		JITASM_ASSERT((id != I_CMPPS && id != I_CMPPD) || reg.IsKReg());
 #ifdef JITASM64
 		if (r_m.IsMem() && r_m.GetAddressBaseSize() != O_SIZE_64) db(0x67);
 #else
@@ -1142,7 +1182,7 @@ struct Backend
 		if (r_m.IsReg()) {
 			b = r_m.GetReg().id;
 			// EVEX.X is bit 4 of a vector register in ModRM.rm; a general purpose register has no bit 4
-			if (r_m.GetReg().type == R_TYPE_XMM || r_m.GetReg().type == R_TYPE_YMM) x = b & 16 ? 8 : 0;
+			if (r_m.GetReg().type == R_TYPE_XMM || r_m.GetReg().type == R_TYPE_YMM || r_m.GetReg().type == R_TYPE_ZMM) x = b & 16 ? 8 : 0;
 		}
 		else if (r_m.IsMem()) {
 			if (!r_m.GetBase().IsInvalid()) b = r_m.GetBase().id;
@@ -1150,11 +1190,14 @@ struct Backend
 			JITASM_ASSERT(r_m.GetIndex().IsInvalid() || r_m.GetIndex().type == R_TYPE_GP); // no VSIB
 		}
 		const int v = vex.IsReg() ? vex.GetReg().id : 0;
-		const bool w = (flag & E_VEX_W) != 0 || id == I_PADDQ || id == I_MOVQ;
+		const bool w = (flag & (E_VEX_W | E_EVEX_W1)) != 0 || id == I_PADDQ || id == I_MOVQ;
+		const int ll = flag & E_EVEX_512 ? 2 : flag & E_VEX_L ? 1 : 0; // vector length 512 / 256 / 128
+		const int aaa = mask.IsKReg() ? mask.GetReg().id : 0; // opmask (k0: none)
+		JITASM_ASSERT(!(flag & E_EVEX_Z) || aaa != 0); // zeroing needs a mask
 		db(0x62);
 		db((r & 8 ? 0 : 0x80) | (x & 8 ? 0 : 0x40) | (b & 8 ? 0 : 0x20) | (r & 16 ? 0 : 0x10) | mm); // R X B R' 0 0 m m (inverted)
 		db((w ? 0x80 : 0) | ((~v & 0xF) << 3) | 0x04 | pp);                                         // W vvvv 1 pp
-		db((flag & E_VEX_L ? 0x20 : 0) | (v & 16 ? 0 : 0x08));                                      // z L'L b V' aaa
+		db((flag & E_EVEX_Z ? 0x80 : 0) | (ll << 5) | (v & 16 ? 0 : 0x08) | aaa);                   // z L'L b V' aaa
 	}
 
 	void EncodePrefixes(uint32 flag, const detail::Opd& reg, const detail::Opd& r_m, const detail::Opd& vex)
@@ -1316,8 +1359,9 @@ struct Backend
 			const detail::Opd& r_m = opd2;
 			const detail::Opd& vex = opd3;
 			const bool evex = NeedsEVEX(instr.encoding_flag_, reg, r_m, vex);
+			const detail::Opd& mask = instr.GetOpd(4); // AVS+: EVEX opmask operand (k1..k7), the 5th operand
 			if (evex)
-				EncodeEVEX(instr.GetID(), instr.encoding_flag_, reg, r_m, vex);
+				EncodeEVEX(instr.GetID(), instr.encoding_flag_, reg, r_m, vex, mask);
 			else
 				EncodePrefixes(instr.encoding_flag_, reg, r_m, vex);
 			EncodeOpcode(opcode);
@@ -1718,6 +1762,7 @@ struct Frontend
 	AddressingPtr<Opd64>	mmword_ptr;
 	AddressingPtr<Opd128>	xmmword_ptr;
 	AddressingPtr<Opd256>	ymmword_ptr;
+	AddressingPtr<Opd512>	zmmword_ptr; // AVS+
 	AddressingPtr<Opd32>	real4_ptr;
 	AddressingPtr<Opd64>	real8_ptr;
 	AddressingPtr<Opd80>	real10_ptr;
@@ -4887,6 +4932,179 @@ struct Frontend
 	void vxorps(const YmmReg& dst, const YmmReg& src1, const YmmReg& src2)	{AppendInstr(I_XORPS, 0x57, E_VEX_256_0F_WIG, W(dst), R(src2), R(src1));}
 	void vxorps(const YmmReg& dst, const YmmReg& src1, const Mem256& src2)	{AppendInstr(I_XORPS, 0x57, E_VEX_256_0F_WIG, W(dst), R(src2), R(src1));}
 	void vzeroall()		{AppendInstr(I_VZEROUPPER, 0x77, E_VEX_256_0F_WIG);}
+	// ---- AVS+: AVX-512F zmm instructions (EVEX.512) and opmask (k) instructions ----
+	// Masked forms: 'k' is the opmask (k1..k7) as the 5th operand; zeroing (z = true): the masked-off elements are 0,
+	// merging: they keep the destination's value (the destination is read too).
+#define AVSP_ZMASK(z) ((z) ? E_EVEX_Z : 0)
+#define AVSP_ZDST(dst, z) ((z) ? W(dst) : RW(dst))
+	void vaddps(const ZmmReg& dst, const ZmmReg& src1, const ZmmReg& src2)	{AppendInstr(I_ADDPS, 0x58, E_EVEX | E_EVEX_512 | E_VEX_0F, W(dst), R(src2), R(src1));}
+	void vaddps(const ZmmReg& dst, const KReg& k, bool z, const ZmmReg& src1, const ZmmReg& src2)	{AppendInstr(I_ADDPS, 0x58, E_EVEX | E_EVEX_512 | E_VEX_0F | AVSP_ZMASK(z), AVSP_ZDST(dst, z), R(src2), R(src1), detail::Opd(), R(k));}
+	void vaddps(const ZmmReg& dst, const ZmmReg& src1, const Mem512& src2)	{AppendInstr(I_ADDPS, 0x58, E_EVEX | E_EVEX_512 | E_VEX_0F, W(dst), R(src2), R(src1));}
+	void vaddps(const ZmmReg& dst, const KReg& k, bool z, const ZmmReg& src1, const Mem512& src2)	{AppendInstr(I_ADDPS, 0x58, E_EVEX | E_EVEX_512 | E_VEX_0F | AVSP_ZMASK(z), AVSP_ZDST(dst, z), R(src2), R(src1), detail::Opd(), R(k));}
+	void vsubps(const ZmmReg& dst, const ZmmReg& src1, const ZmmReg& src2)	{AppendInstr(I_SUBPS, 0x5C, E_EVEX | E_EVEX_512 | E_VEX_0F, W(dst), R(src2), R(src1));}
+	void vsubps(const ZmmReg& dst, const KReg& k, bool z, const ZmmReg& src1, const ZmmReg& src2)	{AppendInstr(I_SUBPS, 0x5C, E_EVEX | E_EVEX_512 | E_VEX_0F | AVSP_ZMASK(z), AVSP_ZDST(dst, z), R(src2), R(src1), detail::Opd(), R(k));}
+	void vsubps(const ZmmReg& dst, const ZmmReg& src1, const Mem512& src2)	{AppendInstr(I_SUBPS, 0x5C, E_EVEX | E_EVEX_512 | E_VEX_0F, W(dst), R(src2), R(src1));}
+	void vsubps(const ZmmReg& dst, const KReg& k, bool z, const ZmmReg& src1, const Mem512& src2)	{AppendInstr(I_SUBPS, 0x5C, E_EVEX | E_EVEX_512 | E_VEX_0F | AVSP_ZMASK(z), AVSP_ZDST(dst, z), R(src2), R(src1), detail::Opd(), R(k));}
+	void vmulps(const ZmmReg& dst, const ZmmReg& src1, const ZmmReg& src2)	{AppendInstr(I_MULPS, 0x59, E_EVEX | E_EVEX_512 | E_VEX_0F, W(dst), R(src2), R(src1));}
+	void vmulps(const ZmmReg& dst, const KReg& k, bool z, const ZmmReg& src1, const ZmmReg& src2)	{AppendInstr(I_MULPS, 0x59, E_EVEX | E_EVEX_512 | E_VEX_0F | AVSP_ZMASK(z), AVSP_ZDST(dst, z), R(src2), R(src1), detail::Opd(), R(k));}
+	void vmulps(const ZmmReg& dst, const ZmmReg& src1, const Mem512& src2)	{AppendInstr(I_MULPS, 0x59, E_EVEX | E_EVEX_512 | E_VEX_0F, W(dst), R(src2), R(src1));}
+	void vmulps(const ZmmReg& dst, const KReg& k, bool z, const ZmmReg& src1, const Mem512& src2)	{AppendInstr(I_MULPS, 0x59, E_EVEX | E_EVEX_512 | E_VEX_0F | AVSP_ZMASK(z), AVSP_ZDST(dst, z), R(src2), R(src1), detail::Opd(), R(k));}
+	void vdivps(const ZmmReg& dst, const ZmmReg& src1, const ZmmReg& src2)	{AppendInstr(I_DIVPS, 0x5E, E_EVEX | E_EVEX_512 | E_VEX_0F, W(dst), R(src2), R(src1));}
+	void vdivps(const ZmmReg& dst, const KReg& k, bool z, const ZmmReg& src1, const ZmmReg& src2)	{AppendInstr(I_DIVPS, 0x5E, E_EVEX | E_EVEX_512 | E_VEX_0F | AVSP_ZMASK(z), AVSP_ZDST(dst, z), R(src2), R(src1), detail::Opd(), R(k));}
+	void vdivps(const ZmmReg& dst, const ZmmReg& src1, const Mem512& src2)	{AppendInstr(I_DIVPS, 0x5E, E_EVEX | E_EVEX_512 | E_VEX_0F, W(dst), R(src2), R(src1));}
+	void vdivps(const ZmmReg& dst, const KReg& k, bool z, const ZmmReg& src1, const Mem512& src2)	{AppendInstr(I_DIVPS, 0x5E, E_EVEX | E_EVEX_512 | E_VEX_0F | AVSP_ZMASK(z), AVSP_ZDST(dst, z), R(src2), R(src1), detail::Opd(), R(k));}
+	void vminps(const ZmmReg& dst, const ZmmReg& src1, const ZmmReg& src2)	{AppendInstr(I_MINPS, 0x5D, E_EVEX | E_EVEX_512 | E_VEX_0F, W(dst), R(src2), R(src1));}
+	void vminps(const ZmmReg& dst, const KReg& k, bool z, const ZmmReg& src1, const ZmmReg& src2)	{AppendInstr(I_MINPS, 0x5D, E_EVEX | E_EVEX_512 | E_VEX_0F | AVSP_ZMASK(z), AVSP_ZDST(dst, z), R(src2), R(src1), detail::Opd(), R(k));}
+	void vminps(const ZmmReg& dst, const ZmmReg& src1, const Mem512& src2)	{AppendInstr(I_MINPS, 0x5D, E_EVEX | E_EVEX_512 | E_VEX_0F, W(dst), R(src2), R(src1));}
+	void vminps(const ZmmReg& dst, const KReg& k, bool z, const ZmmReg& src1, const Mem512& src2)	{AppendInstr(I_MINPS, 0x5D, E_EVEX | E_EVEX_512 | E_VEX_0F | AVSP_ZMASK(z), AVSP_ZDST(dst, z), R(src2), R(src1), detail::Opd(), R(k));}
+	void vmaxps(const ZmmReg& dst, const ZmmReg& src1, const ZmmReg& src2)	{AppendInstr(I_MAXPS, 0x5F, E_EVEX | E_EVEX_512 | E_VEX_0F, W(dst), R(src2), R(src1));}
+	void vmaxps(const ZmmReg& dst, const KReg& k, bool z, const ZmmReg& src1, const ZmmReg& src2)	{AppendInstr(I_MAXPS, 0x5F, E_EVEX | E_EVEX_512 | E_VEX_0F | AVSP_ZMASK(z), AVSP_ZDST(dst, z), R(src2), R(src1), detail::Opd(), R(k));}
+	void vmaxps(const ZmmReg& dst, const ZmmReg& src1, const Mem512& src2)	{AppendInstr(I_MAXPS, 0x5F, E_EVEX | E_EVEX_512 | E_VEX_0F, W(dst), R(src2), R(src1));}
+	void vmaxps(const ZmmReg& dst, const KReg& k, bool z, const ZmmReg& src1, const Mem512& src2)	{AppendInstr(I_MAXPS, 0x5F, E_EVEX | E_EVEX_512 | E_VEX_0F | AVSP_ZMASK(z), AVSP_ZDST(dst, z), R(src2), R(src1), detail::Opd(), R(k));}
+	void vandps(const ZmmReg& dst, const ZmmReg& src1, const ZmmReg& src2)	{AppendInstr(I_ANDPS, 0x54, E_EVEX | E_EVEX_512 | E_VEX_0F, W(dst), R(src2), R(src1));}
+	void vandps(const ZmmReg& dst, const KReg& k, bool z, const ZmmReg& src1, const ZmmReg& src2)	{AppendInstr(I_ANDPS, 0x54, E_EVEX | E_EVEX_512 | E_VEX_0F | AVSP_ZMASK(z), AVSP_ZDST(dst, z), R(src2), R(src1), detail::Opd(), R(k));}
+	void vandps(const ZmmReg& dst, const ZmmReg& src1, const Mem512& src2)	{AppendInstr(I_ANDPS, 0x54, E_EVEX | E_EVEX_512 | E_VEX_0F, W(dst), R(src2), R(src1));}
+	void vandps(const ZmmReg& dst, const KReg& k, bool z, const ZmmReg& src1, const Mem512& src2)	{AppendInstr(I_ANDPS, 0x54, E_EVEX | E_EVEX_512 | E_VEX_0F | AVSP_ZMASK(z), AVSP_ZDST(dst, z), R(src2), R(src1), detail::Opd(), R(k));}
+	void vandnps(const ZmmReg& dst, const ZmmReg& src1, const ZmmReg& src2)	{AppendInstr(I_ANDNPS, 0x55, E_EVEX | E_EVEX_512 | E_VEX_0F, W(dst), R(src2), R(src1));}
+	void vandnps(const ZmmReg& dst, const KReg& k, bool z, const ZmmReg& src1, const ZmmReg& src2)	{AppendInstr(I_ANDNPS, 0x55, E_EVEX | E_EVEX_512 | E_VEX_0F | AVSP_ZMASK(z), AVSP_ZDST(dst, z), R(src2), R(src1), detail::Opd(), R(k));}
+	void vandnps(const ZmmReg& dst, const ZmmReg& src1, const Mem512& src2)	{AppendInstr(I_ANDNPS, 0x55, E_EVEX | E_EVEX_512 | E_VEX_0F, W(dst), R(src2), R(src1));}
+	void vandnps(const ZmmReg& dst, const KReg& k, bool z, const ZmmReg& src1, const Mem512& src2)	{AppendInstr(I_ANDNPS, 0x55, E_EVEX | E_EVEX_512 | E_VEX_0F | AVSP_ZMASK(z), AVSP_ZDST(dst, z), R(src2), R(src1), detail::Opd(), R(k));}
+	void vorps(const ZmmReg& dst, const ZmmReg& src1, const ZmmReg& src2)	{AppendInstr(I_ORPS, 0x56, E_EVEX | E_EVEX_512 | E_VEX_0F, W(dst), R(src2), R(src1));}
+	void vorps(const ZmmReg& dst, const KReg& k, bool z, const ZmmReg& src1, const ZmmReg& src2)	{AppendInstr(I_ORPS, 0x56, E_EVEX | E_EVEX_512 | E_VEX_0F | AVSP_ZMASK(z), AVSP_ZDST(dst, z), R(src2), R(src1), detail::Opd(), R(k));}
+	void vorps(const ZmmReg& dst, const ZmmReg& src1, const Mem512& src2)	{AppendInstr(I_ORPS, 0x56, E_EVEX | E_EVEX_512 | E_VEX_0F, W(dst), R(src2), R(src1));}
+	void vorps(const ZmmReg& dst, const KReg& k, bool z, const ZmmReg& src1, const Mem512& src2)	{AppendInstr(I_ORPS, 0x56, E_EVEX | E_EVEX_512 | E_VEX_0F | AVSP_ZMASK(z), AVSP_ZDST(dst, z), R(src2), R(src1), detail::Opd(), R(k));}
+	void vxorps(const ZmmReg& dst, const ZmmReg& src1, const ZmmReg& src2)	{AppendInstr(I_XORPS, 0x57, E_EVEX | E_EVEX_512 | E_VEX_0F, W(dst), R(src2), R(src1));}
+	void vxorps(const ZmmReg& dst, const KReg& k, bool z, const ZmmReg& src1, const ZmmReg& src2)	{AppendInstr(I_XORPS, 0x57, E_EVEX | E_EVEX_512 | E_VEX_0F | AVSP_ZMASK(z), AVSP_ZDST(dst, z), R(src2), R(src1), detail::Opd(), R(k));}
+	void vxorps(const ZmmReg& dst, const ZmmReg& src1, const Mem512& src2)	{AppendInstr(I_XORPS, 0x57, E_EVEX | E_EVEX_512 | E_VEX_0F, W(dst), R(src2), R(src1));}
+	void vxorps(const ZmmReg& dst, const KReg& k, bool z, const ZmmReg& src1, const Mem512& src2)	{AppendInstr(I_XORPS, 0x57, E_EVEX | E_EVEX_512 | E_VEX_0F | AVSP_ZMASK(z), AVSP_ZDST(dst, z), R(src2), R(src1), detail::Opd(), R(k));}
+	void vpaddd(const ZmmReg& dst, const ZmmReg& src1, const ZmmReg& src2)	{AppendInstr(I_PADDD, 0xFE, E_EVEX | E_EVEX_512 | E_VEX_66_0F, W(dst), R(src2), R(src1));}
+	void vpaddd(const ZmmReg& dst, const KReg& k, bool z, const ZmmReg& src1, const ZmmReg& src2)	{AppendInstr(I_PADDD, 0xFE, E_EVEX | E_EVEX_512 | E_VEX_66_0F | AVSP_ZMASK(z), AVSP_ZDST(dst, z), R(src2), R(src1), detail::Opd(), R(k));}
+	void vpaddd(const ZmmReg& dst, const ZmmReg& src1, const Mem512& src2)	{AppendInstr(I_PADDD, 0xFE, E_EVEX | E_EVEX_512 | E_VEX_66_0F, W(dst), R(src2), R(src1));}
+	void vpaddd(const ZmmReg& dst, const KReg& k, bool z, const ZmmReg& src1, const Mem512& src2)	{AppendInstr(I_PADDD, 0xFE, E_EVEX | E_EVEX_512 | E_VEX_66_0F | AVSP_ZMASK(z), AVSP_ZDST(dst, z), R(src2), R(src1), detail::Opd(), R(k));}
+	void vpsubd(const ZmmReg& dst, const ZmmReg& src1, const ZmmReg& src2)	{AppendInstr(I_PSUBD, 0xFA, E_EVEX | E_EVEX_512 | E_VEX_66_0F, W(dst), R(src2), R(src1));}
+	void vpsubd(const ZmmReg& dst, const KReg& k, bool z, const ZmmReg& src1, const ZmmReg& src2)	{AppendInstr(I_PSUBD, 0xFA, E_EVEX | E_EVEX_512 | E_VEX_66_0F | AVSP_ZMASK(z), AVSP_ZDST(dst, z), R(src2), R(src1), detail::Opd(), R(k));}
+	void vpsubd(const ZmmReg& dst, const ZmmReg& src1, const Mem512& src2)	{AppendInstr(I_PSUBD, 0xFA, E_EVEX | E_EVEX_512 | E_VEX_66_0F, W(dst), R(src2), R(src1));}
+	void vpsubd(const ZmmReg& dst, const KReg& k, bool z, const ZmmReg& src1, const Mem512& src2)	{AppendInstr(I_PSUBD, 0xFA, E_EVEX | E_EVEX_512 | E_VEX_66_0F | AVSP_ZMASK(z), AVSP_ZDST(dst, z), R(src2), R(src1), detail::Opd(), R(k));}
+	void vpandd(const ZmmReg& dst, const ZmmReg& src1, const ZmmReg& src2)	{AppendInstr(I_VPANDD, 0xDB, E_EVEX | E_EVEX_512 | E_VEX_66_0F, W(dst), R(src2), R(src1));}
+	void vpandd(const ZmmReg& dst, const KReg& k, bool z, const ZmmReg& src1, const ZmmReg& src2)	{AppendInstr(I_VPANDD, 0xDB, E_EVEX | E_EVEX_512 | E_VEX_66_0F | AVSP_ZMASK(z), AVSP_ZDST(dst, z), R(src2), R(src1), detail::Opd(), R(k));}
+	void vpandd(const ZmmReg& dst, const ZmmReg& src1, const Mem512& src2)	{AppendInstr(I_VPANDD, 0xDB, E_EVEX | E_EVEX_512 | E_VEX_66_0F, W(dst), R(src2), R(src1));}
+	void vpandd(const ZmmReg& dst, const KReg& k, bool z, const ZmmReg& src1, const Mem512& src2)	{AppendInstr(I_VPANDD, 0xDB, E_EVEX | E_EVEX_512 | E_VEX_66_0F | AVSP_ZMASK(z), AVSP_ZDST(dst, z), R(src2), R(src1), detail::Opd(), R(k));}
+	void vpandnd(const ZmmReg& dst, const ZmmReg& src1, const ZmmReg& src2)	{AppendInstr(I_VPANDND, 0xDF, E_EVEX | E_EVEX_512 | E_VEX_66_0F, W(dst), R(src2), R(src1));}
+	void vpandnd(const ZmmReg& dst, const KReg& k, bool z, const ZmmReg& src1, const ZmmReg& src2)	{AppendInstr(I_VPANDND, 0xDF, E_EVEX | E_EVEX_512 | E_VEX_66_0F | AVSP_ZMASK(z), AVSP_ZDST(dst, z), R(src2), R(src1), detail::Opd(), R(k));}
+	void vpandnd(const ZmmReg& dst, const ZmmReg& src1, const Mem512& src2)	{AppendInstr(I_VPANDND, 0xDF, E_EVEX | E_EVEX_512 | E_VEX_66_0F, W(dst), R(src2), R(src1));}
+	void vpandnd(const ZmmReg& dst, const KReg& k, bool z, const ZmmReg& src1, const Mem512& src2)	{AppendInstr(I_VPANDND, 0xDF, E_EVEX | E_EVEX_512 | E_VEX_66_0F | AVSP_ZMASK(z), AVSP_ZDST(dst, z), R(src2), R(src1), detail::Opd(), R(k));}
+	void vpord(const ZmmReg& dst, const ZmmReg& src1, const ZmmReg& src2)	{AppendInstr(I_VPORD, 0xEB, E_EVEX | E_EVEX_512 | E_VEX_66_0F, W(dst), R(src2), R(src1));}
+	void vpord(const ZmmReg& dst, const KReg& k, bool z, const ZmmReg& src1, const ZmmReg& src2)	{AppendInstr(I_VPORD, 0xEB, E_EVEX | E_EVEX_512 | E_VEX_66_0F | AVSP_ZMASK(z), AVSP_ZDST(dst, z), R(src2), R(src1), detail::Opd(), R(k));}
+	void vpord(const ZmmReg& dst, const ZmmReg& src1, const Mem512& src2)	{AppendInstr(I_VPORD, 0xEB, E_EVEX | E_EVEX_512 | E_VEX_66_0F, W(dst), R(src2), R(src1));}
+	void vpord(const ZmmReg& dst, const KReg& k, bool z, const ZmmReg& src1, const Mem512& src2)	{AppendInstr(I_VPORD, 0xEB, E_EVEX | E_EVEX_512 | E_VEX_66_0F | AVSP_ZMASK(z), AVSP_ZDST(dst, z), R(src2), R(src1), detail::Opd(), R(k));}
+	void vpxord(const ZmmReg& dst, const ZmmReg& src1, const ZmmReg& src2)	{AppendInstr(I_VPXORD, 0xEF, E_EVEX | E_EVEX_512 | E_VEX_66_0F, W(dst), R(src2), R(src1));}
+	void vpxord(const ZmmReg& dst, const KReg& k, bool z, const ZmmReg& src1, const ZmmReg& src2)	{AppendInstr(I_VPXORD, 0xEF, E_EVEX | E_EVEX_512 | E_VEX_66_0F | AVSP_ZMASK(z), AVSP_ZDST(dst, z), R(src2), R(src1), detail::Opd(), R(k));}
+	void vpxord(const ZmmReg& dst, const ZmmReg& src1, const Mem512& src2)	{AppendInstr(I_VPXORD, 0xEF, E_EVEX | E_EVEX_512 | E_VEX_66_0F, W(dst), R(src2), R(src1));}
+	void vpxord(const ZmmReg& dst, const KReg& k, bool z, const ZmmReg& src1, const Mem512& src2)	{AppendInstr(I_VPXORD, 0xEF, E_EVEX | E_EVEX_512 | E_VEX_66_0F | AVSP_ZMASK(z), AVSP_ZDST(dst, z), R(src2), R(src1), detail::Opd(), R(k));}
+	void vfmadd132ps(const ZmmReg& dst, const ZmmReg& src1, const ZmmReg& src2)	{AppendInstr(I_VFMADD132PS, 0x98, E_EVEX | E_EVEX_512 | E_VEX_66_0F38, RW(dst), R(src2), R(src1));}
+	void vfmadd132ps(const ZmmReg& dst, const KReg& k, bool z, const ZmmReg& src1, const ZmmReg& src2)	{AppendInstr(I_VFMADD132PS, 0x98, E_EVEX | E_EVEX_512 | E_VEX_66_0F38 | AVSP_ZMASK(z), RW(dst), R(src2), R(src1), detail::Opd(), R(k));}
+	void vfmadd132ps(const ZmmReg& dst, const ZmmReg& src1, const Mem512& src2)	{AppendInstr(I_VFMADD132PS, 0x98, E_EVEX | E_EVEX_512 | E_VEX_66_0F38, RW(dst), R(src2), R(src1));}
+	void vfmadd132ps(const ZmmReg& dst, const KReg& k, bool z, const ZmmReg& src1, const Mem512& src2)	{AppendInstr(I_VFMADD132PS, 0x98, E_EVEX | E_EVEX_512 | E_VEX_66_0F38 | AVSP_ZMASK(z), RW(dst), R(src2), R(src1), detail::Opd(), R(k));}
+	void vfmadd213ps(const ZmmReg& dst, const ZmmReg& src1, const ZmmReg& src2)	{AppendInstr(I_VFMADD213PS, 0xA8, E_EVEX | E_EVEX_512 | E_VEX_66_0F38, RW(dst), R(src2), R(src1));}
+	void vfmadd213ps(const ZmmReg& dst, const KReg& k, bool z, const ZmmReg& src1, const ZmmReg& src2)	{AppendInstr(I_VFMADD213PS, 0xA8, E_EVEX | E_EVEX_512 | E_VEX_66_0F38 | AVSP_ZMASK(z), RW(dst), R(src2), R(src1), detail::Opd(), R(k));}
+	void vfmadd213ps(const ZmmReg& dst, const ZmmReg& src1, const Mem512& src2)	{AppendInstr(I_VFMADD213PS, 0xA8, E_EVEX | E_EVEX_512 | E_VEX_66_0F38, RW(dst), R(src2), R(src1));}
+	void vfmadd213ps(const ZmmReg& dst, const KReg& k, bool z, const ZmmReg& src1, const Mem512& src2)	{AppendInstr(I_VFMADD213PS, 0xA8, E_EVEX | E_EVEX_512 | E_VEX_66_0F38 | AVSP_ZMASK(z), RW(dst), R(src2), R(src1), detail::Opd(), R(k));}
+	void vfmadd231ps(const ZmmReg& dst, const ZmmReg& src1, const ZmmReg& src2)	{AppendInstr(I_VFMADD231PS, 0xB8, E_EVEX | E_EVEX_512 | E_VEX_66_0F38, RW(dst), R(src2), R(src1));}
+	void vfmadd231ps(const ZmmReg& dst, const KReg& k, bool z, const ZmmReg& src1, const ZmmReg& src2)	{AppendInstr(I_VFMADD231PS, 0xB8, E_EVEX | E_EVEX_512 | E_VEX_66_0F38 | AVSP_ZMASK(z), RW(dst), R(src2), R(src1), detail::Opd(), R(k));}
+	void vfmadd231ps(const ZmmReg& dst, const ZmmReg& src1, const Mem512& src2)	{AppendInstr(I_VFMADD231PS, 0xB8, E_EVEX | E_EVEX_512 | E_VEX_66_0F38, RW(dst), R(src2), R(src1));}
+	void vfmadd231ps(const ZmmReg& dst, const KReg& k, bool z, const ZmmReg& src1, const Mem512& src2)	{AppendInstr(I_VFMADD231PS, 0xB8, E_EVEX | E_EVEX_512 | E_VEX_66_0F38 | AVSP_ZMASK(z), RW(dst), R(src2), R(src1), detail::Opd(), R(k));}
+	void vfnmadd231ps(const ZmmReg& dst, const ZmmReg& src1, const ZmmReg& src2)	{AppendInstr(I_VFNMADD231PS, 0xBC, E_EVEX | E_EVEX_512 | E_VEX_66_0F38, RW(dst), R(src2), R(src1));}
+	void vfnmadd231ps(const ZmmReg& dst, const KReg& k, bool z, const ZmmReg& src1, const ZmmReg& src2)	{AppendInstr(I_VFNMADD231PS, 0xBC, E_EVEX | E_EVEX_512 | E_VEX_66_0F38 | AVSP_ZMASK(z), RW(dst), R(src2), R(src1), detail::Opd(), R(k));}
+	void vfnmadd231ps(const ZmmReg& dst, const ZmmReg& src1, const Mem512& src2)	{AppendInstr(I_VFNMADD231PS, 0xBC, E_EVEX | E_EVEX_512 | E_VEX_66_0F38, RW(dst), R(src2), R(src1));}
+	void vfnmadd231ps(const ZmmReg& dst, const KReg& k, bool z, const ZmmReg& src1, const Mem512& src2)	{AppendInstr(I_VFNMADD231PS, 0xBC, E_EVEX | E_EVEX_512 | E_VEX_66_0F38 | AVSP_ZMASK(z), RW(dst), R(src2), R(src1), detail::Opd(), R(k));}
+	void vblendmps(const ZmmReg& dst, const KReg& k, bool z, const ZmmReg& src1, const ZmmReg& src2)	{AppendInstr(I_VBLENDMPS, 0x65, E_EVEX | E_EVEX_512 | E_VEX_66_0F38 | AVSP_ZMASK(z), AVSP_ZDST(dst, z), R(src2), R(src1), detail::Opd(), R(k));}
+	void vblendmps(const ZmmReg& dst, const KReg& k, bool z, const ZmmReg& src1, const Mem512& src2)	{AppendInstr(I_VBLENDMPS, 0x65, E_EVEX | E_EVEX_512 | E_VEX_66_0F38 | AVSP_ZMASK(z), AVSP_ZDST(dst, z), R(src2), R(src1), detail::Opd(), R(k));}
+	void vsqrtps(const ZmmReg& dst, const ZmmReg& src)	{AppendInstr(I_SQRTPS, 0x51, E_EVEX | E_EVEX_512 | E_VEX_0F, W(dst), R(src));}
+	void vsqrtps(const ZmmReg& dst, const KReg& k, bool z, const ZmmReg& src)	{AppendInstr(I_SQRTPS, 0x51, E_EVEX | E_EVEX_512 | E_VEX_0F | AVSP_ZMASK(z), AVSP_ZDST(dst, z), R(src), detail::Opd(), detail::Opd(), R(k));}
+	void vsqrtps(const ZmmReg& dst, const Mem512& src)	{AppendInstr(I_SQRTPS, 0x51, E_EVEX | E_EVEX_512 | E_VEX_0F, W(dst), R(src));}
+	void vsqrtps(const ZmmReg& dst, const KReg& k, bool z, const Mem512& src)	{AppendInstr(I_SQRTPS, 0x51, E_EVEX | E_EVEX_512 | E_VEX_0F | AVSP_ZMASK(z), AVSP_ZDST(dst, z), R(src), detail::Opd(), detail::Opd(), R(k));}
+	void vcvtdq2ps(const ZmmReg& dst, const ZmmReg& src)	{AppendInstr(I_CVTDQ2PS, 0x5B, E_EVEX | E_EVEX_512 | E_VEX_0F, W(dst), R(src));}
+	void vcvtdq2ps(const ZmmReg& dst, const KReg& k, bool z, const ZmmReg& src)	{AppendInstr(I_CVTDQ2PS, 0x5B, E_EVEX | E_EVEX_512 | E_VEX_0F | AVSP_ZMASK(z), AVSP_ZDST(dst, z), R(src), detail::Opd(), detail::Opd(), R(k));}
+	void vcvtdq2ps(const ZmmReg& dst, const Mem512& src)	{AppendInstr(I_CVTDQ2PS, 0x5B, E_EVEX | E_EVEX_512 | E_VEX_0F, W(dst), R(src));}
+	void vcvtdq2ps(const ZmmReg& dst, const KReg& k, bool z, const Mem512& src)	{AppendInstr(I_CVTDQ2PS, 0x5B, E_EVEX | E_EVEX_512 | E_VEX_0F | AVSP_ZMASK(z), AVSP_ZDST(dst, z), R(src), detail::Opd(), detail::Opd(), R(k));}
+	void vcvttps2dq(const ZmmReg& dst, const ZmmReg& src)	{AppendInstr(I_CVTTPS2DQ, 0x5B, E_EVEX | E_EVEX_512 | E_VEX_F3_0F, W(dst), R(src));}
+	void vcvttps2dq(const ZmmReg& dst, const KReg& k, bool z, const ZmmReg& src)	{AppendInstr(I_CVTTPS2DQ, 0x5B, E_EVEX | E_EVEX_512 | E_VEX_F3_0F | AVSP_ZMASK(z), AVSP_ZDST(dst, z), R(src), detail::Opd(), detail::Opd(), R(k));}
+	void vcvttps2dq(const ZmmReg& dst, const Mem512& src)	{AppendInstr(I_CVTTPS2DQ, 0x5B, E_EVEX | E_EVEX_512 | E_VEX_F3_0F, W(dst), R(src));}
+	void vcvttps2dq(const ZmmReg& dst, const KReg& k, bool z, const Mem512& src)	{AppendInstr(I_CVTTPS2DQ, 0x5B, E_EVEX | E_EVEX_512 | E_VEX_F3_0F | AVSP_ZMASK(z), AVSP_ZDST(dst, z), R(src), detail::Opd(), detail::Opd(), R(k));}
+	void vmovaps(const ZmmReg& dst, const ZmmReg& src)	{AppendInstr(I_MOVAPS, 0x28, E_EVEX | E_EVEX_512 | E_VEX_0F, W(dst), R(src));}
+	void vmovaps(const ZmmReg& dst, const KReg& k, bool z, const ZmmReg& src)	{AppendInstr(I_MOVAPS, 0x28, E_EVEX | E_EVEX_512 | E_VEX_0F | AVSP_ZMASK(z), AVSP_ZDST(dst, z), R(src), detail::Opd(), detail::Opd(), R(k));}
+	void vmovaps(const ZmmReg& dst, const Mem512& src)	{AppendInstr(I_MOVAPS, 0x28, E_EVEX | E_EVEX_512 | E_VEX_0F, W(dst), R(src));}
+	void vmovaps(const ZmmReg& dst, const KReg& k, bool z, const Mem512& src)	{AppendInstr(I_MOVAPS, 0x28, E_EVEX | E_EVEX_512 | E_VEX_0F | AVSP_ZMASK(z), AVSP_ZDST(dst, z), R(src), detail::Opd(), detail::Opd(), R(k));}
+	void vmovups(const ZmmReg& dst, const ZmmReg& src)	{AppendInstr(I_MOVUPS, 0x10, E_EVEX | E_EVEX_512 | E_VEX_0F, W(dst), R(src));}
+	void vmovups(const ZmmReg& dst, const KReg& k, bool z, const ZmmReg& src)	{AppendInstr(I_MOVUPS, 0x10, E_EVEX | E_EVEX_512 | E_VEX_0F | AVSP_ZMASK(z), AVSP_ZDST(dst, z), R(src), detail::Opd(), detail::Opd(), R(k));}
+	void vmovups(const ZmmReg& dst, const Mem512& src)	{AppendInstr(I_MOVUPS, 0x10, E_EVEX | E_EVEX_512 | E_VEX_0F, W(dst), R(src));}
+	void vmovups(const ZmmReg& dst, const KReg& k, bool z, const Mem512& src)	{AppendInstr(I_MOVUPS, 0x10, E_EVEX | E_EVEX_512 | E_VEX_0F | AVSP_ZMASK(z), AVSP_ZDST(dst, z), R(src), detail::Opd(), detail::Opd(), R(k));}
+	void vmovdqu32(const ZmmReg& dst, const ZmmReg& src)	{AppendInstr(I_VMOVDQU32, 0x6F, E_EVEX | E_EVEX_512 | E_VEX_F3_0F, W(dst), R(src));}
+	void vmovdqu32(const ZmmReg& dst, const KReg& k, bool z, const ZmmReg& src)	{AppendInstr(I_VMOVDQU32, 0x6F, E_EVEX | E_EVEX_512 | E_VEX_F3_0F | AVSP_ZMASK(z), AVSP_ZDST(dst, z), R(src), detail::Opd(), detail::Opd(), R(k));}
+	void vmovdqu32(const ZmmReg& dst, const Mem512& src)	{AppendInstr(I_VMOVDQU32, 0x6F, E_EVEX | E_EVEX_512 | E_VEX_F3_0F, W(dst), R(src));}
+	void vmovdqu32(const ZmmReg& dst, const KReg& k, bool z, const Mem512& src)	{AppendInstr(I_VMOVDQU32, 0x6F, E_EVEX | E_EVEX_512 | E_VEX_F3_0F | AVSP_ZMASK(z), AVSP_ZDST(dst, z), R(src), detail::Opd(), detail::Opd(), R(k));}
+	void vmovdqa32(const ZmmReg& dst, const ZmmReg& src)	{AppendInstr(I_VMOVDQA32, 0x6F, E_EVEX | E_EVEX_512 | E_VEX_66_0F, W(dst), R(src));}
+	void vmovdqa32(const ZmmReg& dst, const KReg& k, bool z, const ZmmReg& src)	{AppendInstr(I_VMOVDQA32, 0x6F, E_EVEX | E_EVEX_512 | E_VEX_66_0F | AVSP_ZMASK(z), AVSP_ZDST(dst, z), R(src), detail::Opd(), detail::Opd(), R(k));}
+	void vmovdqa32(const ZmmReg& dst, const Mem512& src)	{AppendInstr(I_VMOVDQA32, 0x6F, E_EVEX | E_EVEX_512 | E_VEX_66_0F, W(dst), R(src));}
+	void vmovdqa32(const ZmmReg& dst, const KReg& k, bool z, const Mem512& src)	{AppendInstr(I_VMOVDQA32, 0x6F, E_EVEX | E_EVEX_512 | E_VEX_66_0F | AVSP_ZMASK(z), AVSP_ZDST(dst, z), R(src), detail::Opd(), detail::Opd(), R(k));}
+	void vmovaps(const Mem512& dst, const ZmmReg& src)	{AppendInstr(I_MOVAPS, 0x29, E_EVEX | E_EVEX_512 | E_VEX_0F, R(src), W(dst));}
+	void vmovups(const Mem512& dst, const ZmmReg& src)	{AppendInstr(I_MOVUPS, 0x11, E_EVEX | E_EVEX_512 | E_VEX_0F, R(src), W(dst));}
+	void vmovdqu32(const Mem512& dst, const ZmmReg& src)	{AppendInstr(I_VMOVDQU32, 0x7F, E_EVEX | E_EVEX_512 | E_VEX_F3_0F, R(src), W(dst));}
+	void vmovdqa32(const Mem512& dst, const ZmmReg& src)	{AppendInstr(I_VMOVDQA32, 0x7F, E_EVEX | E_EVEX_512 | E_VEX_66_0F, R(src), W(dst));}
+	void vpslld(const ZmmReg& dst, const ZmmReg& src, const Imm8& imm)	{AppendInstr(I_PSLLD, 0x72, E_EVEX | E_EVEX_512 | E_VEX_66_0F, Imm8(6), R(src), W(dst), imm);}
+	void vpsrld(const ZmmReg& dst, const ZmmReg& src, const Imm8& imm)	{AppendInstr(I_PSRLD, 0x72, E_EVEX | E_EVEX_512 | E_VEX_66_0F, Imm8(2), R(src), W(dst), imm);}
+	void vpsrad(const ZmmReg& dst, const ZmmReg& src, const Imm8& imm)	{AppendInstr(I_PSRAD, 0x72, E_EVEX | E_EVEX_512 | E_VEX_66_0F, Imm8(4), R(src), W(dst), imm);}
+	void vbroadcastss(const ZmmReg& dst, const XmmReg& src)	{AppendInstr(I_VBROADCASTSS, 0x18, E_EVEX | E_EVEX_512 | E_VEX_66_0F38, W(dst), R(src));}
+	void vbroadcastss(const ZmmReg& dst, const Mem32& src)	{AppendInstr(I_VBROADCASTSS, 0x18, E_EVEX | E_EVEX_512 | E_VEX_66_0F38, W(dst), R(src));}
+	void vpmovzxbd(const ZmmReg& dst, const XmmReg& src)	{AppendInstr(I_PMOVZXBD, 0x31, E_EVEX | E_EVEX_512 | E_VEX_66_0F38, W(dst), R(src));}
+	void vpmovzxbd(const ZmmReg& dst, const Mem128& src)	{AppendInstr(I_PMOVZXBD, 0x31, E_EVEX | E_EVEX_512 | E_VEX_66_0F38, W(dst), R(src));}
+	void vpmovzxwd(const ZmmReg& dst, const YmmReg& src)	{AppendInstr(I_PMOVZXWD, 0x33, E_EVEX | E_EVEX_512 | E_VEX_66_0F38, W(dst), R(src));}
+	void vpmovzxwd(const ZmmReg& dst, const Mem256& src)	{AppendInstr(I_PMOVZXWD, 0x33, E_EVEX | E_EVEX_512 | E_VEX_66_0F38, W(dst), R(src));}
+	void vpmovzxbw(const ZmmReg& dst, const YmmReg& src)	{AppendInstr(I_PMOVZXBW, 0x30, E_EVEX | E_EVEX_512 | E_VEX_66_0F38, W(dst), R(src));}
+	void vpmovzxbw(const ZmmReg& dst, const Mem256& src)	{AppendInstr(I_PMOVZXBW, 0x30, E_EVEX | E_EVEX_512 | E_VEX_66_0F38, W(dst), R(src));}
+	void vcvtph2ps(const ZmmReg& dst, const YmmReg& src)	{AppendInstr(I_VCVTPH2PS, 0x13, E_EVEX | E_EVEX_512 | E_VEX_66_0F38, W(dst), R(src));}
+	void vcvtph2ps(const ZmmReg& dst, const Mem256& src)	{AppendInstr(I_VCVTPH2PS, 0x13, E_EVEX | E_EVEX_512 | E_VEX_66_0F38, W(dst), R(src));}
+	void vpmovusdw(const YmmReg& dst, const ZmmReg& src)	{AppendInstr(I_VPMOVUSDW, 0x13, E_EVEX | E_EVEX_512 | E_VEX_F3_0F38, R(src), W(dst));}
+	void vpmovusdw(const Mem256& dst, const ZmmReg& src)	{AppendInstr(I_VPMOVUSDW, 0x13, E_EVEX | E_EVEX_512 | E_VEX_F3_0F38, R(src), W(dst));}
+	void vpmovusdb(const XmmReg& dst, const ZmmReg& src)	{AppendInstr(I_VPMOVUSDB, 0x11, E_EVEX | E_EVEX_512 | E_VEX_F3_0F38, R(src), W(dst));}
+	void vpmovusdb(const Mem128& dst, const ZmmReg& src)	{AppendInstr(I_VPMOVUSDB, 0x11, E_EVEX | E_EVEX_512 | E_VEX_F3_0F38, R(src), W(dst));}
+	void vcvtps2ph(const YmmReg& dst, const ZmmReg& src, const Imm8& imm)	{AppendInstr(I_VCVTPS2PH, 0x1D, E_EVEX | E_EVEX_512 | E_VEX_66_0F3A, R(src), W(dst), imm);}
+	void vcvtps2ph(const Mem256& dst, const ZmmReg& src, const Imm8& imm)	{AppendInstr(I_VCVTPS2PH, 0x1D, E_EVEX | E_EVEX_512 | E_VEX_66_0F3A, R(src), W(dst), imm);}
+	void vrndscaleps(const ZmmReg& dst, const ZmmReg& src, const Imm8& imm)	{AppendInstr(I_VRNDSCALEPS, 0x08, E_EVEX | E_EVEX_512 | E_VEX_66_0F3A, W(dst), R(src), detail::Opd(), imm);}
+	void vrndscaleps(const ZmmReg& dst, const Mem512& src, const Imm8& imm)	{AppendInstr(I_VRNDSCALEPS, 0x08, E_EVEX | E_EVEX_512 | E_VEX_66_0F3A, W(dst), R(src), detail::Opd(), imm);}
+	void vinsertf32x4(const ZmmReg& dst, const ZmmReg& src1, const XmmReg& src2, const Imm8& imm)	{AppendInstr(I_VINSERTF32X4, 0x18, E_EVEX | E_EVEX_512 | E_VEX_66_0F3A, W(dst), R(src2), R(src1), imm);}
+	void vinsertf32x4(const ZmmReg& dst, const ZmmReg& src1, const Mem128& src2, const Imm8& imm)	{AppendInstr(I_VINSERTF32X4, 0x18, E_EVEX | E_EVEX_512 | E_VEX_66_0F3A, W(dst), R(src2), R(src1), imm);}
+	void vinserti32x4(const ZmmReg& dst, const ZmmReg& src1, const XmmReg& src2, const Imm8& imm)	{AppendInstr(I_VINSERTI32X4, 0x38, E_EVEX | E_EVEX_512 | E_VEX_66_0F3A, W(dst), R(src2), R(src1), imm);}
+	void vinserti32x4(const ZmmReg& dst, const ZmmReg& src1, const Mem128& src2, const Imm8& imm)	{AppendInstr(I_VINSERTI32X4, 0x38, E_EVEX | E_EVEX_512 | E_VEX_66_0F3A, W(dst), R(src2), R(src1), imm);}
+	void vinsertf64x4(const ZmmReg& dst, const ZmmReg& src1, const YmmReg& src2, const Imm8& imm)	{AppendInstr(I_VINSERTF64X4, 0x1A, E_EVEX | E_EVEX_512 | E_VEX_66_0F3A | E_EVEX_W1, W(dst), R(src2), R(src1), imm);}
+	void vinsertf64x4(const ZmmReg& dst, const ZmmReg& src1, const Mem256& src2, const Imm8& imm)	{AppendInstr(I_VINSERTF64X4, 0x1A, E_EVEX | E_EVEX_512 | E_VEX_66_0F3A | E_EVEX_W1, W(dst), R(src2), R(src1), imm);}
+	void vinserti64x4(const ZmmReg& dst, const ZmmReg& src1, const YmmReg& src2, const Imm8& imm)	{AppendInstr(I_VINSERTI64X4, 0x3A, E_EVEX | E_EVEX_512 | E_VEX_66_0F3A | E_EVEX_W1, W(dst), R(src2), R(src1), imm);}
+	void vinserti64x4(const ZmmReg& dst, const ZmmReg& src1, const Mem256& src2, const Imm8& imm)	{AppendInstr(I_VINSERTI64X4, 0x3A, E_EVEX | E_EVEX_512 | E_VEX_66_0F3A | E_EVEX_W1, W(dst), R(src2), R(src1), imm);}
+	void vextractf32x4(const XmmReg& dst, const ZmmReg& src, const Imm8& imm)	{AppendInstr(I_VEXTRACTF32X4, 0x19, E_EVEX | E_EVEX_512 | E_VEX_66_0F3A, R(src), W(dst), imm);}
+	void vextractf32x4(const Mem128& dst, const ZmmReg& src, const Imm8& imm)	{AppendInstr(I_VEXTRACTF32X4, 0x19, E_EVEX | E_EVEX_512 | E_VEX_66_0F3A, R(src), W(dst), imm);}
+	void vextracti32x4(const XmmReg& dst, const ZmmReg& src, const Imm8& imm)	{AppendInstr(I_VEXTRACTI32X4, 0x39, E_EVEX | E_EVEX_512 | E_VEX_66_0F3A, R(src), W(dst), imm);}
+	void vextracti32x4(const Mem128& dst, const ZmmReg& src, const Imm8& imm)	{AppendInstr(I_VEXTRACTI32X4, 0x39, E_EVEX | E_EVEX_512 | E_VEX_66_0F3A, R(src), W(dst), imm);}
+	void vextractf64x4(const YmmReg& dst, const ZmmReg& src, const Imm8& imm)	{AppendInstr(I_VEXTRACTF64X4, 0x1B, E_EVEX | E_EVEX_512 | E_VEX_66_0F3A | E_EVEX_W1, R(src), W(dst), imm);}
+	void vextractf64x4(const Mem256& dst, const ZmmReg& src, const Imm8& imm)	{AppendInstr(I_VEXTRACTF64X4, 0x1B, E_EVEX | E_EVEX_512 | E_VEX_66_0F3A | E_EVEX_W1, R(src), W(dst), imm);}
+	void vextracti64x4(const YmmReg& dst, const ZmmReg& src, const Imm8& imm)	{AppendInstr(I_VEXTRACTI64X4, 0x3B, E_EVEX | E_EVEX_512 | E_VEX_66_0F3A | E_EVEX_W1, R(src), W(dst), imm);}
+	void vextracti64x4(const Mem256& dst, const ZmmReg& src, const Imm8& imm)	{AppendInstr(I_VEXTRACTI64X4, 0x3B, E_EVEX | E_EVEX_512 | E_VEX_66_0F3A | E_EVEX_W1, R(src), W(dst), imm);}
+	void vcmpps(const KReg& dst, const ZmmReg& src1, const ZmmReg& src2, const Imm8& imm)	{AppendInstr(I_CMPPS, 0xC2, E_EVEX | E_EVEX_512 | E_VEX_0F, W(dst), R(src2), R(src1), imm);}
+	void vcmpps(const KReg& dst, const KReg& k, const ZmmReg& src1, const ZmmReg& src2, const Imm8& imm)	{AppendInstr(I_CMPPS, 0xC2, E_EVEX | E_EVEX_512 | E_VEX_0F, W(dst), R(src2), R(src1), imm, R(k));}
+	void vcmpps(const KReg& dst, const ZmmReg& src1, const Mem512& src2, const Imm8& imm)	{AppendInstr(I_CMPPS, 0xC2, E_EVEX | E_EVEX_512 | E_VEX_0F, W(dst), R(src2), R(src1), imm);}
+	void vcmpps(const KReg& dst, const KReg& k, const ZmmReg& src1, const Mem512& src2, const Imm8& imm)	{AppendInstr(I_CMPPS, 0xC2, E_EVEX | E_EVEX_512 | E_VEX_0F, W(dst), R(src2), R(src1), imm, R(k));}
+	void vpmovm2d(const ZmmReg& dst, const KReg& src)	{AppendInstr(I_VPMOVM2D, 0x38, E_EVEX | E_EVEX_512 | E_VEX_F3_0F38, W(dst), R(src));}
+	void vpmovd2m(const KReg& dst, const ZmmReg& src)	{AppendInstr(I_VPMOVD2M, 0x39, E_EVEX | E_EVEX_512 | E_VEX_F3_0F38, W(dst), R(src));}
+	void kmovw(const KReg& dst, const Reg32& src)	{AppendInstr(I_KMOVW, 0x92, E_VEX_128 | E_VEX_0F | E_VEX_W0, W(dst), R(src));}
+	void kmovw(const Reg32& dst, const KReg& src)	{AppendInstr(I_KMOVW, 0x93, E_VEX_128 | E_VEX_0F | E_VEX_W0, W(dst), R(src));}
+	void kmovw(const KReg& dst, const KReg& src)	{AppendInstr(I_KMOVW, 0x90, E_VEX_128 | E_VEX_0F | E_VEX_W0, W(dst), R(src));}
+	void kandw(const KReg& dst, const KReg& src1, const KReg& src2)	{AppendInstr(I_KANDW, 0x41, E_VEX_256 | E_VEX_0F | E_VEX_W0, W(dst), R(src2), R(src1));}
+	void kandnw(const KReg& dst, const KReg& src1, const KReg& src2)	{AppendInstr(I_KANDNW, 0x42, E_VEX_256 | E_VEX_0F | E_VEX_W0, W(dst), R(src2), R(src1));}
+	void korw(const KReg& dst, const KReg& src1, const KReg& src2)	{AppendInstr(I_KORW, 0x45, E_VEX_256 | E_VEX_0F | E_VEX_W0, W(dst), R(src2), R(src1));}
+	void kxorw(const KReg& dst, const KReg& src1, const KReg& src2)	{AppendInstr(I_KXORW, 0x47, E_VEX_256 | E_VEX_0F | E_VEX_W0, W(dst), R(src2), R(src1));}
+	void knotw(const KReg& dst, const KReg& src)	{AppendInstr(I_KNOTW, 0x44, E_VEX_128 | E_VEX_0F | E_VEX_W0, W(dst), R(src));}
+	void kortestw(const KReg& src1, const KReg& src2)	{AppendInstr(I_KORTESTW, 0x98, E_VEX_128 | E_VEX_0F | E_VEX_W0, R(src1), R(src2));}
+#undef AVSP_ZMASK
+#undef AVSP_ZDST
 	void vzeroupper()	{AppendInstr(I_VZEROUPPER, 0x77, E_VEX_128_0F_WIG);}
 
 	// FMA
@@ -6109,6 +6327,8 @@ namespace compiler
 			case R_TYPE_SYMBOLIC_MMX:	return 1;
 			case R_TYPE_SYMBOLIC_XMM:	return 2;
 			case R_TYPE_SYMBOLIC_YMM:	return 2;
+			case R_TYPE_ZMM:			return 2; // AVS+
+			case R_TYPE_SYMBOLIC_ZMM:	return 2; // AVS+
 			case R_TYPE_FPU:
 			default:
 				JITASM_ASSERT(0);
@@ -7126,7 +7346,7 @@ namespace compiler
 
 			for (size_t i = 0; i < Instr::MAX_OPERAND_COUNT; ++i) {
 				detail::Opd& opd = it->GetOpd(i);
-				if (opd.IsReg() && !opd.IsFpuReg()) {
+				if (opd.IsReg() && !opd.IsFpuReg() && !opd.IsKReg()) { // AVS+: k registers are physical, not allocated
 					const RegID& reg = opd.GetReg();
 					const size_t reg_family = GetRegFamily(reg.GetType());
 					if (reg.IsSymbolic()) {
