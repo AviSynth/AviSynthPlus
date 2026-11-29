@@ -118,15 +118,22 @@ the order in which the Prefetch threads take frames. What follows from that:
     instance with worker N (N modulo N is 0). Every jump costs a restart if the filter cannot continue,
     and the output can depend on which thread served which request.
 
-    ``MT_SERIALIZED`` keeps one history. It is fast only if the filter can serve a request that is a bit
-    behind its position without restarting, e.g. from a buffer of its last output. SSRC, SuperEQ and
-    TimeStretch do this since 3.7.7 (see :doc:`SSRC <../corefilters/ssrc>`,
+    One instance with one call at a time keeps one history: ``MT_SERIALIZED``, or better ``MT_NICE_FILTER``
+    with a lock of the filter's own in ``GetAudio`` (see below why). It is fast only if the filter can serve
+    a request that is a bit behind its position without restarting, e.g. from a buffer of its last output.
+    SSRC, SuperEQ and TimeStretch do this since 3.7.7 (see :doc:`SSRC <../corefilters/ssrc>`,
     :doc:`SuperEQ <../corefilters/supereq>`, :doc:`TimeStretch <../corefilters/timestretch>`).
 
     Filters whose ``GetAudio`` keeps a temporary buffer in a member need a lock too, even if their output
-    does not depend on earlier requests. The built-in audio filters with such buffers (ConvertToMono,
-    GetChannel, MergeChannels, MixAudio, Normalize, ResampleAudio, EnsureVBRMP3Sync) are ``MT_SERIALIZED``;
-    the sample type conversions (ConvertAudioToFloat etc.) use a buffer per request since 3.7.7.
+    does not depend on earlier requests. The built-in audio filters with such buffers or state (ConvertToMono,
+    GetChannel, MergeChannels, MixAudio, Normalize, ResampleAudio, EnsureVBRMP3Sync) lock their own
+    ``GetAudio`` and report ``MT_NICE_FILTER`` since 3.7.7 (3.7.3-3.7.6: ``MT_SERIALIZED``); the sample type
+    conversions (ConvertAudioToFloat etc.) use a buffer per request since 3.7.7.
+
+    ``MT_SERIALIZED`` locks ``GetFrame`` as well as ``GetAudio``, and the lock is held while the filter asks
+    its child for the frame. An audio filter whose video is a pass-through, declared ``MT_SERIALIZED``, makes
+    every video filter before it run one thread at a time under ``Prefetch``. Plugin authors: lock the audio
+    state in ``GetAudio`` yourself and report ``MT_NICE_FILTER`` (or ``MT_MULTI_INSTANCE``) instead.
 
 ``SetFilterMTMode`` works for audio filters as for video filters, e.g. to test the difference::
 

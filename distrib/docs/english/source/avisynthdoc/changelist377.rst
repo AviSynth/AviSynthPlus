@@ -255,6 +255,10 @@ Bugs in normal use
   ``Prefetch(8)`` chain with ``ChangeFPS`` at the same rate: 10.0 -> 1.7 ms per frame. Existed since AviSynth+ MT (2014).
   Srestore (and other scripts keeping state in globals) need their frames in order: use
   ``QTGMC().Prefetch(8).Srestore()``; ``QTGMC().Srestore().Prefetch(8)`` gave wrong frames before this change too.
+- Fix: ResampleAudio, Normalize, GetChannel, ConvertToMono, MergeChannels, MixAudio, EnsureVBRMP3Sync made Prefetch
+  single threaded for the video before them (``MT_SERIALIZED`` locks ``GetFrame`` too). Now ``MT_NICE_FILTER``
+  with a lock around ``GetAudio`` only; output unchanged. ``QTGMC().ResampleAudio(48000).Prefetch(8)`` style scripts:
+  about 5.5x quicker (1280x720 Expr chain: 8.8-14.1 -> 1.7-2.4 ms per frame). Regression since 3.7.3.
 
 Accuracy: rounding, limited range levels
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

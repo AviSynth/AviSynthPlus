@@ -36,6 +36,7 @@
 
 #include <avisynth.h>
 #include <cmath>
+#include <mutex>
 
 // ------- Channels, only 0..17, SPEAKER_ALL not handled here
 enum AVSChannel {
@@ -208,6 +209,7 @@ public:
   static AVSValue __cdecl Create(AVSValue args, void*, IScriptEnvironment*);
 
 private:
+  std::mutex audio_mutex; // MT_NICE_FILTER: GetAudio one at a time, GetFrame unlocked
   char *tempbuffer;
   int tempbuffer_size;
   int channels;
@@ -226,6 +228,7 @@ public:
   static AVSValue __cdecl Create(AVSValue args, void*, IScriptEnvironment* env);
 
 private:
+  std::mutex audio_mutex; // MT_NICE_FILTER: GetAudio one at a time, GetFrame unlocked
   int64_t last_end;
 };
 
@@ -243,6 +246,7 @@ public:
   static AVSValue __cdecl Create(AVSValue args, void*, IScriptEnvironment*);
 
 private:
+  std::mutex audio_mutex; // MT_NICE_FILTER: GetAudio one at a time, GetFrame unlocked
   int* clip_channels;
   signed char** clip_offset;
   signed char *tempbuffer;
@@ -275,6 +279,7 @@ public:
   static AVSValue __cdecl Create_n(AVSValue args, void*, IScriptEnvironment* env);
 
 private:
+  std::mutex audio_mutex; // MT_NICE_FILTER: GetAudio one at a time, GetFrame unlocked
   char *tempbuffer;
   int* channel;
   int tempbuffer_size;
@@ -375,6 +380,7 @@ public:
 
 
 private:
+  std::mutex audio_mutex; // MT_NICE_FILTER: GetAudio one at a time, GetFrame unlocked
   float max_factor;
   float max_volume;
   int   frameno;
@@ -395,6 +401,7 @@ public:
 
 
 private:
+  std::mutex audio_mutex; // MT_NICE_FILTER: GetAudio one at a time, GetFrame unlocked
   PClip clip;
   signed char *tempbuffer;
   const int track1_factor, track2_factor;
@@ -420,6 +427,7 @@ public:
   enum { Nwing = 8192, Nmult = 65 };   // Number of filter points, (Nwing>>Nhc)*2+1
 
 private:
+  std::mutex audio_mutex; // MT_NICE_FILTER: GetAudio one at a time, GetFrame unlocked
   int64_t FilterUD(short  *Xp, short Ph, short Inc);
   SFLOAT  FilterUD(SFLOAT *Xp, short Ph, short Inc);
 

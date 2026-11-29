@@ -449,6 +449,7 @@ ConvertToMono::ConvertToMono(PClip _clip) :
 
 
 void __stdcall ConvertToMono::GetAudio(void* buf, int64_t start, int64_t count, IScriptEnvironment* env) {
+  std::lock_guard<std::mutex> lock(audio_mutex); // per instance audio state; video passes unlocked
   if (tempbuffer_size) {
     if (tempbuffer_size < count) {
       delete[] tempbuffer;
@@ -493,7 +494,7 @@ int __stdcall ConvertToMono::SetCacheHints(int cachehints, int frame_range) {
 
   switch (cachehints) {
   case CACHE_GET_MTMODE:
-    return MT_SERIALIZED;
+    return MT_NICE_FILTER;
   default:
     break;
   }
@@ -529,6 +530,7 @@ EnsureVBRMP3Sync::EnsureVBRMP3Sync(PClip _clip)
 
 
 void __stdcall EnsureVBRMP3Sync::GetAudio(void* buf, int64_t start, int64_t count, IScriptEnvironment* env) {
+  std::lock_guard<std::mutex> lock(audio_mutex); // per instance audio state; video passes unlocked
 
   if (start != last_end) { // Reread!
     int64_t bcount = count;
@@ -570,7 +572,7 @@ int __stdcall EnsureVBRMP3Sync::SetCacheHints(int cachehints, int frame_range) {
 
   switch (cachehints) {
     case CACHE_GET_MTMODE:
-      return MT_SERIALIZED;
+      return MT_NICE_FILTER;
 
     case CACHE_GETCHILD_AUDIO_MODE: // Parent Cache asking Child for desired audio cache mode
       return CACHE_AUDIO;
@@ -636,6 +638,7 @@ MergeChannels::~MergeChannels() {
 
 
 void __stdcall MergeChannels::GetAudio(void* buf, int64_t start, int64_t count, IScriptEnvironment* env) {
+  std::lock_guard<std::mutex> lock(audio_mutex); // per instance audio state; video passes unlocked
   if (tempbuffer_size < count) {
     if (tempbuffer_size) delete[] tempbuffer;
     tempbuffer = new signed char[(unsigned)(count * vi.BytesPerAudioSample())];
@@ -738,7 +741,7 @@ int __stdcall MergeChannels::SetCacheHints(int cachehints, int frame_range) {
 
   switch (cachehints) {
   case CACHE_GET_MTMODE:
-    return MT_SERIALIZED;
+    return MT_NICE_FILTER;
   default:
     break;
   }
@@ -794,6 +797,7 @@ GetChannel::GetChannel(PClip _clip, int* _channel, int _numchannels) :
 
 
 void __stdcall GetChannel::GetAudio(void* buf, int64_t start, int64_t count, IScriptEnvironment* env) {
+  std::lock_guard<std::mutex> lock(audio_mutex); // per instance audio state; video passes unlocked
   if (tempbuffer_size < count) {
     if (tempbuffer_size) delete[] tempbuffer;
     tempbuffer = new char[(unsigned)(count * src_bps)];
@@ -856,7 +860,7 @@ int __stdcall GetChannel::SetCacheHints(int cachehints, int frame_range) {
 
   switch (cachehints) {
   case CACHE_GET_MTMODE:
-    return MT_SERIALIZED;
+    return MT_NICE_FILTER;
   default:
     break;
   }
@@ -1449,6 +1453,7 @@ Normalize::Normalize(PClip _child, float _max_factor, bool _showvalues) :
 
 
 void __stdcall Normalize::GetAudio(void* buf, int64_t start, int64_t count, IScriptEnvironment* env) {
+  std::lock_guard<std::mutex> lock(audio_mutex); // per instance audio state; video passes unlocked
   if (max_volume < 0.0f) {
     // Find the peak of the whole clip at the first request.
     // int16: nothing exceeds -32768 (1.0), stop reading there; 32767 is not enough, a later -32768 is larger.
@@ -1533,7 +1538,7 @@ int __stdcall Normalize::SetCacheHints(int cachehints, int frame_range) {
 
   switch (cachehints) {
   case CACHE_GET_MTMODE:
-    return MT_SERIALIZED;
+    return MT_NICE_FILTER;
   default:
     break;
   }
@@ -1546,11 +1551,17 @@ PVideoFrame __stdcall Normalize::GetFrame(int n, IScriptEnvironment* env) {
     env->MakeWritable(&src);
     char text[400];
 
-    if (max_volume < 0) {
+    float volume, factor;
+    int at_frame;
+    {
+      std::lock_guard<std::mutex> lock(audio_mutex); // set by the first GetAudio
+      volume = max_volume; factor = max_factor; at_frame = frameno;
+    }
+    if (volume < 0) {
       sprintf(text, "Normalize: Result not yet calculated!");
     } else {
-      const double maxdb = 20.0 * std::log10(max_factor); // as AudioStats and AmplifydB
-      sprintf(text, "Amplify Factor: %8.4f\nAmplify DB: %8.4f\nAt Frame: %d", max_factor, maxdb, frameno);
+      const double maxdb = 20.0 * std::log10(factor); // as AudioStats and AmplifydB
+      sprintf(text, "Amplify Factor: %8.4f\nAmplify DB: %8.4f\nAt Frame: %d", factor, maxdb, at_frame);
     }
     env->ApplyMessage(&src, vi, text, vi.width / 4, 0xf0f080, 0, 0);
     return src;
@@ -1592,6 +1603,7 @@ MixAudio::MixAudio(PClip _child, PClip _clip, double _track1_factor, double _tra
 
 
 void __stdcall MixAudio::GetAudio(void* buf, int64_t start, int64_t count, IScriptEnvironment* env) {
+  std::lock_guard<std::mutex> lock(audio_mutex); // per instance audio state; video passes unlocked
   if (tempbuffer_size < count)
   {
     if (tempbuffer_size)
@@ -1673,7 +1685,7 @@ int __stdcall MixAudio::SetCacheHints(int cachehints, int frame_range) {
 
   switch (cachehints) {
   case CACHE_GET_MTMODE:
-    return MT_SERIALIZED;
+    return MT_NICE_FILTER;
   default:
     break;
   }
@@ -1780,6 +1792,7 @@ ResampleAudio::ResampleAudio(PClip _child, int _target_rate_n, int _target_rate_
 
 
 void __stdcall ResampleAudio::GetAudio(void* buf, int64_t start, int64_t count, IScriptEnvironment* env) {
+  std::lock_guard<std::mutex> lock(audio_mutex); // per instance audio state; video passes unlocked
   if (skip_conversion) {
     child->GetAudio(buf, start, count, env);
     return ;
@@ -1998,7 +2011,7 @@ int __stdcall ResampleAudio::SetCacheHints(int cachehints, int frame_range) {
 
   switch (cachehints) {
   case CACHE_GET_MTMODE:
-    return MT_SERIALIZED;
+    return MT_NICE_FILTER;
   default:
     break;
   }

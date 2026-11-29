@@ -26,6 +26,8 @@ https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/changelist377.html
 - DeleteFrame, DuplicateFrame: a frame number outside the clip is ignored (it deleted/duplicated the last or first
   frame).
 - ChangeFPS no longer makes Prefetch single threaded: a Prefetch(8) chain with ChangeFPS is up to 6x quicker.
+  The same for ResampleAudio, Normalize, GetChannel, ConvertToMono, MergeChannels, MixAudio, EnsureVBRMP3Sync after
+  the video filters (regression of 3.7.3), about 5.5x.
   Srestore and other stateful runtime scripts: put Prefetch before them, see below.
 
 20261123 3.7.6.r5024 (pre 3.7.7)
@@ -470,6 +472,20 @@ Bugfixes, bugs in normal use:
   (now 144-160), different in each run. QTGMC().Prefetch(8).Srestore() gives the single threaded output, in
   5.8-7.0 s (PAL Hi8, 450 frames, QTGMC(Preset="Fast"); 16.2 s single threaded).
   Existed since AviSynth+ MT (2014).
+- Fix: ResampleAudio, Normalize, GetChannel (GetLeftChannel..), ConvertToMono, MergeChannels, MixAudio and
+  EnsureVBRMP3Sync made Prefetch single threaded for the video before them, the same way as ChangeFPS: they were
+  MT_SERIALIZED for their audio buffers and state, and that lock is held around GetFrame too, although their video
+  is a plain pass-through. E.g. AudioDub(...).QTGMC().ResampleAudio(48000).Prefetch(8) ran QTGMC one thread at a
+  time. They are MT_NICE_FILTER now with a lock of their own around GetAudio only: one instance, one audio request
+  at a time as before (EnsureVBRMP3Sync still reads linearly), video frames pass without waiting.
+  Audio and video identical to the old build, single threaded and with Prefetch(8) (frame and its audio requested
+  in turn, as an encoder does; also with Histogram("audiolevels") requesting the audio in GetFrame on the Prefetch
+  threads). 1280x720 Expr chain, Prefetch(8), video only, ms per frame, 2 runs (without them: 1.7):
+    ResampleAudio(48000)  8.8-10.8 -> 1.7-1.8    Normalize()         9.3-9.7  -> 1.7
+    GetChannel(2,1)       9.1      -> 1.7        ConvertToMono()     8.9-10.3 -> 1.8-2.0
+    MergeChannels(..)    14.1      -> 2.0        MixAudio(..)        9.2-11.2 -> 1.8-2.4
+    EnsureVBRMP3Sync()   10.6-11.4 -> 1.9
+  Regression since 3.7.3 (these filters were declared MT_SERIALIZED there).
 
 Bugfixes, accuracy: rounding, limited range levels:
   Output changes by a rounding step; the values now match ConvertBits and the other paths.
