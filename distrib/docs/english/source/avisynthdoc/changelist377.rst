@@ -260,6 +260,10 @@ Bugs in normal use
   single threaded for the video before them (``MT_SERIALIZED`` locks ``GetFrame`` too). Now ``MT_NICE_FILTER``
   with a lock around ``GetAudio`` only; output unchanged. ``QTGMC().ResampleAudio(48000).Prefetch(8)`` style scripts:
   about 5.5x quicker (1280x720 Expr chain: 8.8-14.1 -> 1.7-2.4 ms per frame). Regression since 3.7.3.
+- Fix: WriteFile (WriteFileIf, WriteFileStart, WriteFileEnd) and Compare made Prefetch single threaded for the video
+  before them. Now ``MT_NICE_FILTER``, locking only the expressions, log file and running totals. Frames come out
+  in order under Prefetch, before and now; the log lines are the same, their order under Prefetch varies as before.
+  1280x720 Expr chain, ``Prefetch(8)``: 7 -> 1.8 ms per frame. Existed since 3.6.0 (WriteFile), 3.4.0 (Compare).
 
 Accuracy: rounding, limited range levels
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

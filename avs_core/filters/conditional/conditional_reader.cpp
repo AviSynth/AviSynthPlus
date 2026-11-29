@@ -717,8 +717,11 @@ PVideoFrame __stdcall Write::GetFrame(int n, IScriptEnvironment* env_) {
     env->SetGlobalVar("current_frame", (AVSValue)n);  // Set frame to be tested by the conditional filters.
   }
 
-  if (Write::DoEval(env)) {
-    Write::FileOut(env, AplusT);
+  {
+    std::lock_guard<std::mutex> lock(write_mutex);
+    if (Write::DoEval(env)) {
+      Write::FileOut(env, AplusT);
+    }
   }
 
   if (!local) {
@@ -806,7 +809,9 @@ int __stdcall Write::SetCacheHints(int cachehints, int frame_range)
   switch (cachehints)
   {
   case CACHE_GET_MTMODE:
-    return MT_SERIALIZED;
+    // Not MT_SERIALIZED: that locks GetFrame with the child call, the chain before Write would run on
+    // one thread at a time under Prefetch. The expressions and the file are locked in GetFrame.
+    return MT_NICE_FILTER;
   }
   return 0;  // We do not pass cache requests upwards.
 }

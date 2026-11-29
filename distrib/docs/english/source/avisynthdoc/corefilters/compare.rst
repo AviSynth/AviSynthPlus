@@ -101,6 +101,18 @@ Examples
 
     Compare(clip1, clip2, channels="UV")
 
+* Under ``Prefetch``: the filters before ``Prefetch`` are called on several
+  threads, in no fixed order. A Compare there writes the same log lines as
+  single threaded, but in the order the threads get to it, and the running
+  min/avg/max on screen follow that order too. For frame order put Compare
+  after ``Prefetch``, on each input chain; the chains still run on all threads::
+
+    Compare(clip1, clip2, log="compare.log").Prefetch(8)  # lines not in frame order
+
+    clip1 = clip1.Prefetch(8)
+    clip2 = clip2.Prefetch(8)
+    Compare(clip1, clip2, log="compare.log")              # lines in frame order
+
 * See also the `Doom9 discussion`_.
 
 
@@ -110,6 +122,10 @@ Changelog
 +-----------------+-------------------------------------------------------------+
 | Version         | Changes                                                     |
 +=================+=============================================================+
+| AviSynth+ 3.7.7 | Fix: the video before Compare is no longer serialized under |
+|                 | Prefetch (``MT_NICE_FILTER``, only the running totals, log, |
+|                 | text and graph are locked).                                 |
++-----------------+-------------------------------------------------------------+
 | AviSynth+ 3.7.6 || Add ``gdi`` parameter to select between Windows GDI        |
 |                 |  antialiased rendering (slow, high quality) and the built-in|
 |                 |  bitmap font (fast, cross-platform).                        |

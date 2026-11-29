@@ -47,6 +47,7 @@
 #include <stdint.h>
 #include <string>
 #include <vector>
+#include <mutex>
 #include "../core/info.h"
 
 // [[maybe_unused]] for data members: Clang needs it (-Wunused-private-field, the fields are n/a in
@@ -456,12 +457,10 @@ public:
 
   int __stdcall SetCacheHints(int cachehints, int frame_range) override {
     AVS_UNUSED(frame_range);
-    return cachehints == CACHE_GET_MTMODE ? MT_SERIALIZED : 0;
-      // Antialiaser usage -> MT_MULTI_INSTANCE (with NICE_FILTER rect area conflicts)
-      // show_graph gathers data of last n frames inside class -> conditional MT_SERIALIZED
-      // logfile writing: if log -> conditional MT_SERIALIZED
-      // display of global counters -> MT_SERIALIZED
-      // So least common multiple -> MT_SERIALIZED
+    return cachehints == CACHE_GET_MTMODE ? MT_NICE_FILTER : 0;
+      // Antialiaser, show_graph history, log file and the running totals are shared by all frames:
+      // GetFrame locks compare_mutex from the totals on. Not MT_SERIALIZED: that locks GetFrame with
+      // the child calls, the chains before Compare would run on one thread at a time under Prefetch.
   }
 
 
@@ -473,6 +472,7 @@ private:
   std::shared_ptr<const BitmapFont> current_font;
   int chromaplacement;
   PClip child2;
+  std::mutex compare_mutex;
   uint32_t mask;
   uint64_t mask64;
   int masked_bytes;

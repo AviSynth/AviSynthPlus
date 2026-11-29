@@ -160,12 +160,33 @@ That way you can omit lines completely from your file.
     # this will print the frame number, but only of frames where AverageLuma is between 30 and 60
     WriteFileIf(last, "text.log", "(AverageLuma>30) && (AverageLuma<60)", "current_frame", """ ":" """, "AverageLuma")
 
+**Multithreading**
+
+Under ``Prefetch`` the frames themselves come out in order, but the filters
+before ``Prefetch`` are called on several threads, in no fixed order: a
+WriteFile there writes its lines in the order the threads get to it (the lines
+are the same as single threaded, their order is not). For a log in frame order
+put WriteFile after ``Prefetch``; then the host calls it, in its own order, and
+the filters before still run on all threads::
+
+    LSMASHVideoSource("video.mp4")
+    QTGMC()
+    Prefetch(8)
+    WriteFile("text.log", "current_frame", """ ":" """, "AverageLuma")
+
+``AverageLuma`` there measures the output of ``Prefetch``, the frame is not
+made again.
+
 
 Changelog
 ---------
 +----------------+------------------------------------------------------------+
 | Version        | Changes                                                    |
 +================+============================================================+
+| AviSynth+ 3.7.7| Fix: the video before WriteFile is no longer serialized    |
+|                | under Prefetch (``MT_NICE_FILTER``, only the expressions   |
+|                | and the file are locked).                                  |
++----------------+------------------------------------------------------------+
 | AviSynth 2.6.0 | Number of expressions changed from 16 to nearly unlimited. |
 +----------------+------------------------------------------------------------+
 | AviSynth 2.5.5 | Initial release.                                           |

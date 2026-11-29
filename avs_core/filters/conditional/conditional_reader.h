@@ -96,6 +96,7 @@ private:
     const char* string;
   };
   exp_res* arglist;
+  std::mutex write_mutex; // MT_NICE_FILTER: arglist and the file one frame at a time, the child frame unlocked
 
   bool DoEval(IScriptEnvironment* env);
   void FileOut(IScriptEnvironment* env, const char* mode);

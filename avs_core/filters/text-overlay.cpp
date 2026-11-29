@@ -2882,6 +2882,8 @@ PVideoFrame __stdcall Compare::GetFrame(int n, IScriptEnvironment* env)
   double factor = (double)(max_pixel_value);
   double PSNR = 10.0 * log10(bytecount * factor * factor / SSD);
 
+  // the frames and their differences above are per call; the totals, log, text and graph below are shared
+  std::lock_guard<std::mutex> lock(compare_mutex);
   framecount++;
   if (framecount == 1) {
     MAD_min = MAD_tot = MAD_max = MAD;

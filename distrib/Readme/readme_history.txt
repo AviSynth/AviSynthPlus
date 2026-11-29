@@ -27,7 +27,7 @@ https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/changelist377.html
   frame).
 - ChangeFPS no longer makes Prefetch single threaded: a Prefetch(8) chain with ChangeFPS is up to 6x quicker.
   The same for ResampleAudio, Normalize, GetChannel, ConvertToMono, MergeChannels, MixAudio, EnsureVBRMP3Sync after
-  the video filters (regression of 3.7.3), about 5.5x.
+  the video filters (regression of 3.7.3), about 5.5x, and for WriteFile (WriteFileIf..) and Compare, about 4x.
   Srestore and other stateful runtime scripts: put Prefetch before them, see below.
 
 20261123 3.7.6.r5024 (pre 3.7.7)
@@ -491,6 +491,20 @@ Bugfixes, bugs in normal use:
     MergeChannels(..)    14.1      -> 2.0        MixAudio(..)        9.2-11.2 -> 1.8-2.4
     EnsureVBRMP3Sync()   10.6-11.4 -> 1.9
   Regression since 3.7.3 (these filters were declared MT_SERIALIZED there).
+- Fix: WriteFile, WriteFileIf, WriteFileStart, WriteFileEnd and Compare made Prefetch single threaded for the video
+  before them, the same way: MT_SERIALIZED for their expression list, log file, running totals and graph. Now
+  MT_NICE_FILTER with a lock of their own from the evaluation (WriteFile) or the running totals (Compare) on; the
+  frames and Compare's per-frame differences are made unlocked. Under Prefetch neither the old (MT_SERIALIZED)
+  nor the new version gives frames out of order: the video is identical to a single threaded run. Only the order
+  of the log lines follows which thread gets there first, as before (1280x720 Expr chain, Prefetch(8), 300 frames:
+  the frame number went back 54 times in the WriteFile log, 47 times in the Compare log, with the old build); the
+  lines themselves are the same.
+  1280x720 Expr chain, Prefetch(8), ms per frame (without them: 1.5-1.8):
+    WriteFile("..", "current_frame")                    7.0-7.4 -> 1.8
+    WriteFile("..", "current_frame", "AverageLuma()")   6.6-7.4 -> 1.8
+    Compare(c, c.Invert(), "", "log.txt")               6.2-7.4 -> 1.8-1.9
+    Compare(c, c.Invert(), show_graph=true)            11.0     -> 5.5 (drawing the text stays locked)
+  Existed since 3.6.0 (WriteFile), 3.4.0 (Compare).
 
 Bugfixes, accuracy: rounding, limited range levels:
   Output changes by a rounding step; the values now match ConvertBits and the other paths.
