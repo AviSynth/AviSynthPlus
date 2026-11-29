@@ -464,6 +464,12 @@ Bugfixes, bugs in normal use:
   With frames of whole samples, read in one request, the output is unchanged.
   Existed since AviSynth 2.5.5 (audio parameter); 3.7.1 fixed the step to the next range (issue #232), these two
   remained.
+- Fix: ConditionalFilter with source1 shorter than source2 (the output is as long as the longer one): when the
+  condition was false on a frame past the end of source1, the frame number for source2 was clamped to the length
+  of source1, so source2 froze on that frame. E.g. a 10 frame source1, a 20 frame source2, condition false from
+  frame 5 on: frames 10-19 were all source2 frame 9. Now source2's own frame, as with show=true, which used the right
+  length already. Same length sources (the usual case) are not affected.
+  Existed since classic AviSynth (2.5, when the output length became that of the longer source).
 - Fix: DeleteFrame with a frame number given more than once, followed by a smaller number, kept a frame:
   DeleteFrame(5, 5, 5, 1) deleted only frame 1 (9 of 10 frames left, now 8). Frame numbers are those of the source
   clip; a frame given more than once is deleted once. DeleteFrame(3, 3, 1) and lists without repeats were right.

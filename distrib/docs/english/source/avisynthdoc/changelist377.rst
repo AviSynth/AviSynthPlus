@@ -251,6 +251,9 @@ Bugs in normal use
   the skipped audio at the next range and shifted the rest of that request; with ranges that are not a whole number
   of samples (29.97 fps, 48000 Hz) the audio drifted against the video. Each range now starts at the sample of its
   first frame, for any request size. Existed since AviSynth 2.5.5.
+- Fix: ConditionalFilter with a source1 shorter than source2: a "false" frame past the end of source1 was source2's
+  frame at source1's last frame number (source2 froze), now source2's own frame, as with ``show=true``.
+  Existed since classic AviSynth.
 - Fix: DeleteFrame with a repeated frame number followed by a smaller one kept a frame: ``DeleteFrame(5, 5, 5, 1)``
   deleted only frame 1. Existed since 2.5.8.
 - Fix: DeleteFrame, DuplicateFrame: a frame number outside the clip is ignored; it deleted (duplicated) the last

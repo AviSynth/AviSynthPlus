@@ -898,6 +898,11 @@ Changelog
 +----------------+------------------------------------------------------------+
 | Version        | Changes                                                    |
 +================+============================================================+
+| Avisynth 3.7.7 | Fix: ConditionalFilter with a source1 shorter than source2:|
+|                | a "false" frame past the end of source1 was source2's frame|
+|                | at source1's last frame number, now source2's own frame    |
+|                | (as with show=true).                                       |
++----------------+------------------------------------------------------------+
 | Avisynth 3.7.6 | Average*, *Difference*, PlaneMinMaxStats: 64 bit double    |
 |                | results (were 32 bit float). Min, max of 32 bit float      |
 |                | clips stay 32 bit float pixel values.                      |
@@ -922,4 +927,4 @@ Changelog
 | AviSynth 2.6.0 | Number of expressions changed from 16 to nearly unlimited. |
 +----------------+------------------------------------------------------------+
 
-$Date: 2026-10-19 18:00:00 $
+$Date: 2026-10-29 $

@@ -555,7 +555,7 @@ PVideoFrame __stdcall ConditionalFilter::GetFrame(int n, IScriptEnvironment* env
   if (state)
     return source1->GetFrame(min(vi1.num_frames-1,n),env);
 
-  return source2->GetFrame(min(vi1.num_frames-1,n),env);
+  return source2->GetFrame(min(vi2.num_frames-1,n),env);
 }
 
 void __stdcall ConditionalFilter::GetAudio(void* buf, int64_t start, int64_t count, IScriptEnvironment* env) {
