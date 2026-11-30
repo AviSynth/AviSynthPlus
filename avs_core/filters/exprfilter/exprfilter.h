@@ -180,14 +180,14 @@ struct ExprData {
   
   size_t maxStackSize;
   int numInputs;
+  int pixelsPerIter[4]; // pixels per iteration of proc (lanes * register width), 0: no JIT code
 #ifdef VS_TARGET_CPU_X86
   typedef void(*ProcessLineProc)(void *rwptrs, intptr_t ptroff[RWPTR_SIZE], intptr_t niter, uint32_t spatialY);
   ProcessLineProc proc[4]; // 4th: alpha
   size_t procSize[4]; // mapped size of proc, for munmap
-  int pixelsPerIter[4]; // pixels per iteration of proc (lanes * register width)
-  ExprData() : clips(), vi(), proc(), procSize(), pixelsPerIter() {}
+  ExprData() : clips(), vi(), pixelsPerIter(), proc(), procSize() {}
 #else
-  ExprData() : clips(), vi() {}
+  ExprData() : clips(), vi(), pixelsPerIter() {}
 #endif
   ~ExprData() {
 #ifdef VS_TARGET_CPU_X86
