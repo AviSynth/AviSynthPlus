@@ -215,7 +215,7 @@ public:
     a64::Emitter::Label loop = e.newLabel(), rest = e.newLabel();
     e.cbz(niter, rest);
     e.bind(loop);
-    body(lanes);
+    groupBody(group);
     advancePointers();
     e.subs(niter, niter, 1);
     e.b(a64::NE, loop);
@@ -248,6 +248,7 @@ private:
   std::map<uint32_t, int> constants; // 32 bit pattern -> register with it in all four elements
   int xRampReg = -1; // int32 { 0, 1, 2, 3 }
   bool usesMath = false;
+  bool insideGroup = false; // body(): every relative load of the group is inside the row
   std::vector<int> mathRegs; // scratch of the math functions
   bool saveFp = false;
 
@@ -531,8 +532,10 @@ private:
       e.add(xptr, xptr, xtmp);
     }
 
-    if (op.dx == 0) {
-      // like a normal load, no horizontal border
+    if (op.dx == 0 || insideGroup) {
+      // like a normal load, no horizontal border (groupBody checked the whole group)
+      if (op.dx != 0)
+        addConstant(xptr, xptr, op.dx * bytesPerPixel);
       loadAtPointer(r, ln, bytesPerPixel);
       convert(op.conv, r, ln);
     }
@@ -614,6 +617,39 @@ private:
         e.str(pair ? a64::Q128 : a64::D64, vtmp, xptr, 8 * i);
     }
     release(r, ln);
+  }
+
+  // A whole group. With relative loads (dx != 0): one test whether every one of them stays
+  // inside the row, then the body without the per load tests and border handling, else the
+  // body with them (the body is generated twice).
+  void groupBody(int group) {
+    int minDx = 0, maxDx = 0;
+    bool any = false;
+    for (const ExprOp& op : ops)
+      if (isRelativeLoad(op.op) && op.dx != 0) {
+        minDx = any ? std::min(minDx, op.dx) : op.dx;
+        maxDx = any ? std::max(maxDx, op.dx) : op.dx;
+        any = true;
+      }
+    // inside when 0 <= x + minDx and x + maxDx <= planewidth - group
+    const long long room = (long long)planewidth - group - (maxDx - minDx);
+    if (!any || room < 0) {
+      body(lanes);
+      return;
+    }
+    a64::Emitter::Label edge = e.newLabel(), done = e.newLabel();
+    e.ldr(wx, rwptrs, 8 * RWPTR_START_OF_XCOUNTER);
+    addConstant(windex, wx, minDx);
+    e.mov_imm(wb1, static_cast<uint32_t>(room));
+    e.cmp(windex, wb1);
+    e.b(a64::HI, edge); // unsigned: negative too
+    insideGroup = true;
+    body(lanes);
+    insideGroup = false;
+    e.b(done);
+    e.bind(edge);
+    body(lanes);
+    e.bind(done);
   }
 
   // one group of ln lanes at the current pointers
