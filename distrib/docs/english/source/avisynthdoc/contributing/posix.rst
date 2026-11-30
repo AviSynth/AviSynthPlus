@@ -88,7 +88,7 @@ Raspbian Raspberry Pi 5 + llvm + ninja
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Raspberry Pi 5 is an aarch64 architecture, presently comes with a gcc 14.2.0 and Clang 19.1.7 
-as of December 2025 (gcc was 12.2, Clang 14.0.6 in early 2025).
+as of November 2026, unchanged since December 2025 (gcc was 12.2, Clang 14.0.6 in early 2025).
 
 Version 12.2 was unfortunately unable to optimize well, namely it does not recognize well
 the vectorizable code, and even produces slower code with a so-called "vector attribute"
@@ -108,7 +108,7 @@ This procedure was done on a trixie version:
     VERSION_ID="13"
     VERSION="13 (trixie)"
     VERSION_CODENAME=trixie
-    DEBIAN_VERSION_FULL=13.2
+    DEBIAN_VERSION_FULL=13.7
     ID=debian
     HOME_URL="https://www.debian.org/"
     SUPPORT_URL="https://www.debian.org/support"
@@ -638,7 +638,7 @@ right lines in /etc/apt/sources.list.
     sudo apt-get build-dep ffmpeg
     sudo apt-get install nasm libsdl2-dev
 
-ffmpeg needs at least nasm 2.14, we have 2.16.03-1 on December 2025 Raspbian.
+ffmpeg needs at least nasm 2.14, we have 2.16.03-1 on November 2026 Raspbian.
 other prerequisites:
 
 ffmpeg-pre.sh
@@ -805,7 +805,7 @@ Troubleshooting:
     echo 'export LD_LIBRARY_PATH=/usr/local/lib:$LD_LIBRARY_PATH' >> ~/.bashrc
 
 - ffmpeg does not recognize the AviSynth script. You probably typed ``ffmpeg`` 
-  instead of ``./ffmpeg``. For example, Raspberry Pi 5 Raspbian comes with a 5.x ffmpeg 
+  instead of ``./ffmpeg``. For example, Raspberry Pi 5 Raspbian comes with a 7.1 ffmpeg 
   without AviSynth support, and your command finds that one.
 
 
@@ -890,7 +890,7 @@ autoloading to function.
 
 Back to the :doc:`main page <../../index>`
 
-$ Date: 2025-04-15 15:15:00 $
+$ Date: 2026-11-30 12:00:00 $
 
 .. _an external implementation: https://github.com/gulrak/filesystem
 .. _filesystem submodule: https://github.com/gulrak/filesystem
