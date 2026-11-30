@@ -899,6 +899,9 @@ External Links
 * `"Fade with configurable time curves?"`_ (doom9.org): using the ``time`` variable
 * Background: `RPN`_ (Reverse Polish notation), `mathematical function`_, `JIT compiler`_,
   `LUT`_, `chroma subsampling`_, `SSE2`_, `AVX2`_
+* ARM64 code generation (for developers): `A64 instruction set XML`_ (2026-09),
+  `AAPCS64`_ calling convention, `Windows ARM64 ABI`_, `Cortex-A76 optimization guide`_
+  (Raspberry Pi 5), `Apple silicon JIT porting`_
 
 
 Changelog
@@ -988,7 +991,7 @@ Changelog
 | AviSynth+ r2542 |  Initial release                                         |
 +-----------------+----------------------------------------------------------+
 
-$Date: 2026/11/05 12:00:00 $
+$Date: 2026/11/30 12:00:00 $
 
 .. _mathematical function:
     https://en.wikipedia.org/wiki/Function_(mathematics)
@@ -1026,6 +1029,16 @@ $Date: 2026/11/05 12:00:00 $
     https://github.com/AkarinVS/vapoursynth-plugin
 .. _rgba_rpn:
     https://horman.net/avisynth/rgba_rpn.html
+.. _A64 instruction set XML:
+    https://developer.arm.com/-/cdn-downloads/permalink/Exploration-Tools-A64-ISA/ISA_A64/ISA_A64_xml_A_profile-2026-09.tar.gz
+.. _AAPCS64:
+    https://github.com/ARM-software/abi-aa/blob/main/aapcs64/aapcs64.rst
+.. _Windows ARM64 ABI:
+    https://learn.microsoft.com/en-us/cpp/build/arm64-windows-abi-conventions
+.. _Cortex-A76 optimization guide:
+    https://support.arm.com/documentation/110661/12-0
+.. _Apple silicon JIT porting:
+    https://developer.apple.com/documentation/apple-silicon/porting-just-in-time-compilers-to-apple-silicon
 
 .. |br| raw:: html
 
