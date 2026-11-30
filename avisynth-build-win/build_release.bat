@@ -1065,8 +1065,11 @@ rem  in the layout of the official macOS packages: usr/local/lib with the
 rem  libavisynth links, lib/avisynth (the plugin folder compiled into the
 rem  core: the toolchain sets the install prefix /usr/local), include,
 rem  pkgconfig.  A .tar.xz, not a folder: the library links are symlinks.
-rem  The .pkg installer (pkgbuild), Apple's signing and notarization need
-rem  a Mac; lld signs the arm64 code ad hoc, which is enough to run it.
+rem  Then helpers\make_macos_pkg.py makes the installer from it:
+rem    %DEST%\AviSynthPlus_<build>_macOS_10.15+_universal.pkg
+rem  Unsigned, like the official ones; signing with a Developer ID and
+rem  notarization would need the paid Apple Developer Program.  lld signs
+rem  the arm64 code ad hoc, which is enough to run it.
 rem
 rem  Plugins: ConvertStacked, Shibatch; TimeStretch when the macOS
 rem  SoundTouch builds exist (helpers\makesoundtouch.bat), ImageSeq when
@@ -1107,6 +1110,18 @@ echo   Packaging %MACOS_PKG_NAME%.tar.xz...
   --top "%MACOS_PKG_NAME%" ^
   --out "%DEST%\%MACOS_PKG_NAME%.tar.xz"
 if errorlevel 1 ( echo ERROR: macOS packaging failed & goto :fatal_exit )
+
+rem  The installer, from the same files: helpers\make_macos_pkg.py writes the
+rem  .pkg in the structure of the official macOS installers (made there with
+rem  productbuild): payload in /Library/AviSynth+/<version>, a postinstall
+rem  script copies it to /usr/local.  Unsigned, as the official ones.
+echo   Installer %MACOS_PKG_NAME:-filesonly=%.pkg...
+"%PYTHON_EXE%" -I "%~dp0helpers\make_macos_pkg.py" ^
+  --tarxz "%DEST%\%MACOS_PKG_NAME%.tar.xz" ^
+  --version %AVS_VER% --min-macos 10.15 --arch arm64,x86_64 ^
+  --banner "%SOURCE_ROOT%\distrib\Icons\Rastered\AvsPlusIcon128.png" ^
+  --out "%DEST%\%MACOS_PKG_NAME:-filesonly=%.pkg"
+if errorlevel 1 ( echo ERROR: macOS installer failed & goto :fatal_exit )
 goto :after_build_macos
 
 rem  One macOS architecture: %1 = arm64 or x86_64

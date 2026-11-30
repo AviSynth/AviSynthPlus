@@ -277,7 +277,16 @@ Build environment:
   official macOS packages (usr/local/lib with the libavisynth links, lib/avisynth, include, pkgconfig).
   Universal files with helpers/macho_lipo.py (no lipo on Windows; the slices unchanged, their ad hoc
   signatures valid), the archive with helpers/make_macos_package.py. Compiled and linked only, not run on a
-  Mac yet; the .pkg installer, signing and notarization need a Mac.
+  Mac yet.
+  The installer AviSynthPlus_<build>_macOS_10.15+_universal.pkg (helpers/make_macos_pkg.py), without Apple's
+  pkgbuild/productbuild, in the structure of the official 3.7.5/3.7.6 installers: a xar product archive
+  (Distribution with the macOS 10.15 check and hostArchitectures arm64,x86_64; welcome, conclusion, license
+  pages) around the component package (PackageInfo, Bom, gzip'd odc cpio Payload to /Library/AviSynth+/<ver>,
+  postinstall copying include, lib, share to /usr/local). The Bom writer was checked against the official
+  installers: for their payloads it gives the same record for every file, symlink and Mach-O file (thin and
+  universal, with the per-slice checksums); differences only from the Mac they were made on (folder sizes
+  with .DS_Store, the path count). Unsigned, like the official ones (signing and notarization need the paid
+  Apple Developer Program).
 - Fix #531: GCC build with LTO (-flto) failed at link time on x86/x64 Linux:
   "inlining failed in call to 'always_inline' prepare_effective_mask_for_row_float_sse41: target specific
   option mismatch". The force-inlined SSE4.1 function, defined in another source file, was called from a

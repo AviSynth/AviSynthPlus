@@ -503,7 +503,10 @@ Documentation
   (TimeStretch with static SoundTouch, ImageSeq with the static DevIL chain: ``makesoundtouch.bat``,
   ``makedevil.ps1 -Target macos-arm64 / macos-x86_64``), joined into a universal
   ``..._macOS_10.15+_universal-filesonly.tar.xz`` in the layout of the official macOS packages
-  (``helpers\macho_lipo.py``, ``helpers\make_macos_package.py``).
+  (``helpers\macho_lipo.py``, ``helpers\make_macos_package.py``), and the installer
+  ``..._macOS_10.15+_universal.pkg`` in the structure of the official ones, without Apple's tools
+  (``helpers\make_macos_pkg.py``: xar, Bom, cpio payload; the Bom checked against the official 3.7.5
+  and 3.7.6 installers).
 - :doc:`Resize <corefilters/resize>`: ``UserDefined2Resize`` links the external tool SincDownsizeCoeffs
   (by DTL), which computes ``b``, ``c`` and ``s`` from the downsize ratio and the overshoot of the source.
 

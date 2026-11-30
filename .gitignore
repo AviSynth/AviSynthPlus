@@ -14,6 +14,7 @@ avisynth-build-win/helpers/*
 !avisynth-build-win/helpers/extract_macos_sdk.py
 !avisynth-build-win/helpers/macho_lipo.py
 !avisynth-build-win/helpers/make_macos_package.py
+!avisynth-build-win/helpers/make_macos_pkg.py
 !avisynth-build-win/toolchains/
 !avisynth-build-win/release-sample/
 avisynth-build-win/release-sample/*

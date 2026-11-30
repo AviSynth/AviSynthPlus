@@ -266,8 +266,9 @@ missing). Only the macOS step::
 
 It builds arm64 and x86_64 (``bld_macos_arm64``, ``bld_macos_x86_64``), with TimeStretch and ImageSeq
 when their dependencies exist for both, then ``helpers\make_macos_package.py`` writes
-``AviSynthPlus_<build>_macOS_10.15+_universal-filesonly.tar.xz`` into the build's folder, in the
-layout of the official macOS packages::
+``AviSynthPlus_<build>_macOS_10.15+_universal-filesonly.tar.xz`` into the build's folder, and
+``helpers\make_macos_pkg.py`` the installer ``AviSynthPlus_<build>_macOS_10.15+_universal.pkg`` (see
+`The installer (.pkg)`_). The ``.tar.xz`` has the layout of the official macOS packages::
 
     usr/local/lib/libavisynth.3.7.6.dylib          universal (x86_64 + arm64)
     usr/local/lib/libavisynth.14.dylib -> libavisynth.3.7.6.dylib
@@ -285,8 +286,52 @@ layout of the official macOS packages::
   reliably. Python's ``tarfile`` writes them.
 * "10.15+": the x86_64 half runs on macOS 10.15 and later; the arm64 half on 11.0 and later, which is
   every Apple silicon Mac.
-* Not made here: the ``.pkg`` installer (Apple's ``pkgbuild``/``productbuild``), signing with a
-  Developer ID and notarization. On a Mac, the ``.tar.xz`` contents go into ``pkgbuild --root``.
+* Not made here: signing with a Developer ID and notarization (they need the paid Apple Developer
+  Program; the official packages are not signed either: ad hoc signed code, unsigned ``.pkg``).
+
+
+The installer (.pkg)
+--------------------
+
+From the same files, ``helpers\make_macos_pkg.py`` writes
+``AviSynthPlus_<build>_macOS_10.15+_universal.pkg``, without Apple's ``pkgbuild``/``productbuild``,
+in the structure of the official 3.7.5/3.7.6 installers (which were made with ``productbuild``)::
+
+    <name>.pkg (xar archive)
+      Distribution             installer script: title, pages, the macOS version check (10.15),
+                               hostArchitectures="arm64,x86_64"
+      Resources/               welcome.html, conclusion.html, LICENSE.txt (gpl.txt), banner.png
+      AviSynth+.pkg/           the component package, identifier org.AviSynth+.<version>
+        PackageInfo
+        Bom                    Bill of Materials: every path with mode, owner, size, checksum
+        Payload                gzip'd cpio (odc): ./Library/AviSynth+/<version>/{include,lib,share}
+        Scripts                gzip'd cpio: postinstall, copies them to /usr/local
+
+As in the official installers, the files are installed to ``/Library/AviSynth+/<version>`` and the
+``postinstall`` script copies them to ``/usr/local`` (the core looks for plugins in
+``/usr/local/lib/avisynth``). Differences: no ``chmod -R 755`` in ``postinstall`` (the payload carries
+the modes: the headers are not executable), and ``mkdir -p /usr/local`` first. The banner is
+``distrib/Icons/Rastered/AvsPlusIcon128.png``, drawn bottom-left, which looks like the official banner.
+
+The formats, as written by the script:
+
+* xar: 28 byte header, zlib'd XML table of contents, then the heap; SHA-1 checksums, the TOC's first.
+  ``Distribution``, ``PackageInfo``, ``Bom`` and the pages zlib'd in the heap, ``Payload`` and
+  ``Scripts`` stored (they are gzip'd already). 7-Zip opens it and checks the checksums
+  (``7z t <name>.pkg``).
+* Bom ("BOMStore"): the block table, and the variables ``BomInfo``, ``Paths``, ``HLIndex``, ``VIndex``,
+  ``Size64``. A path record holds type, mode, owner, mtime, size and the POSIX ``cksum`` CRC; a symlink
+  also its target; a Mach-O file its slices (CPU type, subtype, size, checksum each). Checked against
+  the official installers: for their payloads, ``python -I make_macos_pkg.py --check-bom <Payload>
+  <Bom>`` gives the same record for every file, symlink and Mach-O file (the 3.7.5 universal and the
+  3.7.6 arm64 one). What differs comes from the Mac it was made on: folder sizes (APFS counts the
+  ``.DS_Store`` files there), the path count in ``BomInfo``. ``HLIndex`` is written empty, as
+  bomutils' ``mkbom`` does.
+
+Not tested on a Mac yet. On a macOS GitHub Actions runner: ``sudo installer -pkg <name>.pkg -target /``
+(the command line installer does not ask Gatekeeper), then load ``/usr/local/lib/libavisynth.dylib``.
+For users the unsigned ``.pkg`` behaves as the official one: macOS asks for confirmation (macOS 15 and
+later: System Settings, Privacy & Security, "Open Anyway").
 
 
 Universal binaries
