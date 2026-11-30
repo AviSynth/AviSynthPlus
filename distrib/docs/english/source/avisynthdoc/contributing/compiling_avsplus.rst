@@ -21,8 +21,8 @@ Related documents:
   dependencies and toolchain (llvm-mingw, cross-compiled from Linux/WSL2).
 * :doc:`release_build_automation` — the automated multi-configuration
   Windows dev build (``build_release.bat``).
-* :doc:`release_full_build` — the full Windows release build
-  (``make_release.bat``): installers, files-only pack, PDBs, dependencies
+* :doc:`release_full_build` — the full release build
+  (``make_release.bat``): installers, files-only pack, PDBs, dependencies; the macOS packages too
   from source.
 * :doc:`visual_studio_cmake_presets` — ``CMakePresets.json``: x64 MSVC and
   ARM64 llvm-mingw builds from the Visual Studio IDE (Open Folder).

@@ -507,6 +507,11 @@ Documentation
   ``..._macOS_10.15+_universal.pkg`` in the structure of the official ones, without Apple's tools
   (``helpers\make_macos_pkg.py``: xar, Bom, cpio payload; the Bom checked against the official 3.7.5
   and 3.7.6 installers).
+- New: ``make_release.bat`` (the release build) makes the macOS packages too: variants ``macos-arm64`` and
+  ``macos-x86_64`` (on by default; they need Apple's SDK), checked like the Windows binaries (only system
+  libraries, ``@rpath`` install names, minimum macOS, arm64 signature, the plugin folder), joined into
+  ``<name>_macOS_10.15+_universal-filesonly.tar.xz`` (stage pack) and ``.pkg`` (stage installer), in the
+  SHA-256 list. Fix: ``-Stages a,b`` / ``-Variants a,b`` through ``make_release.bat`` arrived as one name.
 - :doc:`Resize <corefilters/resize>`: ``UserDefined2Resize`` links the external tool SincDownsizeCoeffs
   (by DTL), which computes ``b``, ``c`` and ``s`` from the downsize ratio and the overshoot of the source.
 

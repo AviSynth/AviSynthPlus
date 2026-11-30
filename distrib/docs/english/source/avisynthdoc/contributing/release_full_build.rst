@@ -1,8 +1,9 @@
-Full Windows Release Build (make_release.bat)
-==============================================
+Full Release Build (make_release.bat)
+=====================================
 
-``avisynth-build-win\make_release.bat`` builds a complete Windows release of AviSynth+ in one run, from
-source and with all third-party dependencies built from pinned sources as well: the files-only pack,
+``avisynth-build-win\make_release.bat`` builds a complete Windows release of AviSynth+ in one run (and the
+macOS packages, cross-compiled), from source and with all third-party dependencies built from pinned
+sources as well: the files-only pack,
 the installers, the PDB files and a SHA-256 list. Its output follows the official 3.7.6 release (whose
 packs were assembled by hand), with four changes: the 3.7.7 SDK additions, a separate Windows 7 build
 (``_win7``, the 14.44 toolset that 3.7.6 used for its main build), the default ``x86``/``x64`` build
@@ -91,7 +92,28 @@ The files-only pack::
                              share\doc\avisynth\examples\c_loader\
 
 Plugins: ConvertStacked, DirectShowSource, ImageSeq, Shibatch, TimeStretch, VDubFilter (x86/x64);
-ConvertStacked, ImageSeq, Shibatch, TimeStretch (ARM64).
+ConvertStacked, ImageSeq, Shibatch, TimeStretch (ARM64, macOS).
+
+macOS (variants ``macos-arm64`` and ``macos-x86_64``, cross-compiled here, see :doc:`cross_macos`): the
+two builds are joined into universal files (arm64 + x86_64), two assets in the structure of the official
+3.7.5/3.7.6 macOS packages::
+
+    <name>_macOS_10.15+_universal-filesonly.tar.xz   the usr/local tree: lib/libavisynth.*.dylib (with the
+                                                     symlinks), lib/avisynth/ (plugins), lib/pkgconfig/,
+                                                     include/avisynth/, share/doc/avisynth/examples/
+    <name>_macOS_10.15+_universal.pkg               the installer (stage installer): to /Library/AviSynth+/
+                                                     <version>, postinstall copies it to /usr/local
+
+10.15: the x86_64 half (Intel Macs); the arm64 half needs macOS 11, which every Apple silicon Mac has. With
+only one of the two variants the names are ``_macOS_11.0+_arm64`` / ``_macOS_10.15+_x86_64``. Both are
+unsigned, like the official ones. They need Apple's SDK and ``ld64.lld`` (:doc:`cross_macos`); without
+them leave the two variants out (``-Variants``). Only macOS::
+
+    make_release.bat -Stages deps,build,check,pack,installer -Variants macos-arm64,macos-x86_64
+
+The check stage verifies for every macOS library: only system libraries used (``libSystem``, ``libc++``),
+install name ``@rpath/<name>``, the CPU and the minimum macOS, a code signature on arm64 (ad hoc, which
+Apple silicon requires), and ``/usr/local/lib/avisynth`` (the plugin folder) in the core.
 
 Users see the Windows version in the names, not the toolset. Inside the script the variants are named by
 toolset (``-Variants``, build folders, log):
@@ -110,6 +132,11 @@ toolset (``-Variants``, build folders, log):
 | x64-xp    |                             |              | ``DevIL.dll`` of the DevIL SDK 1.8.0)       |
 +-----------+-----------------------------+--------------+---------------------------------------------+
 | arm64     | llvm-mingw (UCRT), Ninja    | 10 on ARM    | static chain, built with llvm-mingw         |
++-----------+-----------------------------+--------------+---------------------------------------------+
+| macos-    | clang of llvm-mingw with    | macOS 11     | static chain, built with the                |
+| arm64,    | Apple's SDK, Ninja (cross   | (arm64),     | same toolchain                              |
+| macos-    | build, see                  | 10.15        |                                             |
+| x86_64    | :doc:`cross_macos`)         | (x86_64)     |                                             |
 +-----------+-----------------------------+--------------+---------------------------------------------+
 | x86-      | ClangCL (clang-cl, VS 2026) | 10           | as v145                                     |
 | clangcl,  | only with ``-ClangCL``      |              |                                             |

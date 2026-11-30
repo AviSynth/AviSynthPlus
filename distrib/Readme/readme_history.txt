@@ -9,7 +9,7 @@ For online documentation check https://avisynthplus.readthedocs.io/en/latest/
 Actual:
 https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/changelist377.html
 
-20261130 3.7.6.r5087 (pre 3.7.7)
+20261130 3.7.6.r5088 (pre 3.7.7)
 --------------------------------
 TL;DR, the most important changes since r5024 (details below):
 - Expr, new JIT code generators:
@@ -287,6 +287,17 @@ Build environment:
   universal, with the per-slice checksums); differences only from the Mac they were made on (folder sizes
   with .DS_Store, the path count). Unsigned, like the official ones (signing and notarization need the paid
   Apple Developer Program).
+- New: make_release.bat (make_release.ps1, the release build) makes the macOS packages too: variants macos-arm64
+  and macos-x86_64, in the default list (they need Apple's SDK and ld64.lld; a clear error otherwise). Stage
+  deps: makedevil.ps1 -Target macos-*, makesoundtouch.bat; build: the clang-macos toolchains; check: only
+  /usr/lib/libSystem.B.dylib and libc++.1.dylib used, install name @rpath/<name>, CPU and minimum macOS (11.0 /
+  10.15), LC_CODE_SIGNATURE on arm64, /usr/local/lib/avisynth in the core; pack:
+  <name>_macOS_10.15+_universal-filesonly.tar.xz (one architecture: _macOS_11.0+_arm64 / _macOS_10.15+_x86_64);
+  installer: <name>_macOS_10.15+_universal.pkg; both in <name>-SHA256SUMS.txt. The Windows packs and
+  installers are made only when Windows variants are built (a macOS-only run needs no Inno Setup).
+- Fix: make_release.bat -Stages a,b / -Variants a,b: powershell -File passed the comma list as one string, so
+  "unknown variant 'a,b'"; the lists are split now. The documented "-Variants x64-v145,arm64" did not work
+  through the .bat before.
 - Fix #531: GCC build with LTO (-flto) failed at link time on x86/x64 Linux:
   "inlining failed in call to 'always_inline' prepare_effective_mask_for_row_float_sse41: target specific
   option mismatch". The force-inlined SSE4.1 function, defined in another source file, was called from a

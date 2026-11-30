@@ -14,13 +14,25 @@ jobs:
         - {name: "Ubuntu 22.04 x64", os: ubuntu-22.04}
         - {name: "Ubuntu 24.04 x64", os: ubuntu-24.04}
         - {name: "Ubuntu 24.04 arm64", os: ubuntu-24.04-arm}
-        - {name: "macOS Latest arm64", os: macos-latest}
+        # macOS: the plugin dependencies from Homebrew (ImageSeq: DevIL, TimeStretch: SoundTouch), so all four
+        # plugins are built; the check step below verifies the CPU, the SIMD choice and the plugin count
+        - {name: "macOS Latest arm64", os: macos-latest, brew: "devil sound-touch",
+           cmake-parameters: "-DCMAKE_PREFIX_PATH=$(brew --prefix)", mac-arch: arm64, mac-simd: NEON, mac-plugins: 4}
+        # the Intel half of a universal package, built on the Apple silicon runner: the SIMD choice must follow
+        # CMAKE_OSX_ARCHITECTURES, not the host (3.7.6 failed here). No Homebrew libraries: they are arm64 only.
+        - {name: "macOS Latest x86_64 (cross)", os: macos-latest,
+           cmake-parameters: "-DCMAKE_OSX_ARCHITECTURES=x86_64", mac-arch: x86_64, mac-simd: INTEL, mac-plugins: 2}
 
     steps:
     - uses: actions/checkout@v7
       with:
         submodules: ${{ matrix.config.checkout-submodules }}
         fetch-depth: 0
+
+    - name: dependencies (Homebrew)
+      if: matrix.config.brew
+      run: |
+        brew install ${{ matrix.config.brew }}
 
     - name: configure
       run: |
@@ -29,3 +41,23 @@ jobs:
     - name: build
       run: |
         cmake --build avisynth-build --config Release -j 2
+
+    - name: check (macOS)
+      if: matrix.config.mac-arch
+      run: |
+        set -e
+        lib=$(ls avisynth-build/avs_core/libavisynth.*.*.*.dylib)
+        lipo -info "$lib"
+        lipo "$lib" -verify_arch ${{ matrix.config.mac-arch }}
+        # the SIMD code chosen for the target CPU
+        grep -E "^ENABLE_(INTEL|NEON)_SIMD:BOOL" avisynth-build/CMakeCache.txt
+        grep -q "^ENABLE_${{ matrix.config.mac-simd }}_SIMD:BOOL=ON" avisynth-build/CMakeCache.txt
+        # every plugin built, each for the target CPU
+        plugins=$(find avisynth-build/plugins -name 'lib*.dylib' -type f)
+        for p in $plugins; do
+          lipo "$p" -verify_arch ${{ matrix.config.mac-arch }} || { echo "not ${{ matrix.config.mac-arch }}: $p"; exit 1; }
+          echo "ok ${p##*/}"
+        done
+        n=$(echo "$plugins" | grep -c .)
+        echo "$n plugins, expected ${{ matrix.config.mac-plugins }}"
+        test "$n" -eq ${{ matrix.config.mac-plugins }}

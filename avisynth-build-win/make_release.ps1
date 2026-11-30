@@ -1,4 +1,4 @@
-# make_release.ps1 - full Windows release build of AviSynth+ (see make_release.bat, the entry point).
+# make_release.ps1 - full release build of AviSynth+: Windows, and macOS cross-built (see make_release.bat, the entry point).
 #
 # Produces what the 3.7.6 release shipped for Windows (qyot27's packs; distrib/docs/release_automation_plan.md
 # §2.1 has the verified layout), from source, dependencies included:
@@ -10,10 +10,17 @@
 #   x86-v143, x64-v143  v143 14.44 (VS 2026 -T)   x86-win7\ x64-win7\  <name>_win7.exe         7 SP1
 #   x86-xp, x64-xp      v141_xp (VS 2022)         x86-xp\ x64-xp\   <name>_xp.exe              XP SP3
 #   arm64               llvm-mingw aarch64        arm64\            <name>_arm64.exe           10 on ARM
+#   macos-arm64, macos-x86_64  clang of llvm-mingw + Apple's SDK (cross build, contributing/cross_macos.rst)
+#                       one universal macOS package:  <name>_macOS_10.15+_universal-filesonly.tar.xz, .pkg
+#                                                                                              macOS 10.15 / 11
 #   Users see the OS, not the toolset (toolset names only in build folders, log, -Variants).
-#   ImageSeq: static DevIL chain (v143 libs, also linked by v145/ClangCL; v141_xp libs for XP; llvm-mingw for ARM64).
-#   pack      <name>-filesonly\ (licences, html\, sdk\c_loader\, the folders above) + .7z, <name>-pdb.7z
-#   installer (stage 'installer', Inno Setup scripts in distrib\WinInstaller)
+#   ImageSeq: static DevIL chain (v143 libs, also linked by v145/ClangCL; v141_xp libs for XP; llvm-mingw for ARM64;
+#   macos-arm64 / macos-x86_64 for macOS).
+#   pack      <name>-filesonly\ (licences, html\, sdk\c_loader\, the Windows folders above) + .7z, <name>-pdb.7z;
+#             macOS: <name>_macOS_..-filesonly.tar.xz (helpers\make_macos_package.py: the usr/local layout of
+#             the official macOS packages, both architectures joined into universal files)
+#   installer (stage 'installer', Inno Setup scripts in distrib\WinInstaller); macOS: <name>_macOS_...pkg
+#             (helpers\make_macos_pkg.py, the structure of the official macOS installers, unsigned like them)
 #
 # build_release.bat (the dev/test build) is independent: own build dirs (bld_*), own output; both share only
 # build_info.cmake and the dependency prefixes under C:\avsplus_build_deps.
@@ -21,7 +28,7 @@
 # Usage: make_release.ps1 [-Stages deps,build,check,docs,pack,installer] [-Variants ...] [-Tag name] [-ClangCL]
 param(
   [string[]]$Stages = @('deps', 'build', 'check', 'docs', 'pack'),
-  [string[]]$Variants = @('x86-v145', 'x64-v145', 'x86-v143', 'x64-v143', 'x86-xp', 'x64-xp', 'arm64'),
+  [string[]]$Variants = @('x86-v145', 'x64-v145', 'x86-v143', 'x64-v143', 'x86-xp', 'x64-xp', 'arm64', 'macos-arm64', 'macos-x86_64'),
   [string]$Tag = '',
   [ValidateSet('auto', 'all', 'off')][string]$DepsBuild = $(if ($env:DEPS_BUILD) { $env:DEPS_BUILD } else { 'auto' }),
   [int]$Jobs = 8,
@@ -29,6 +36,9 @@ param(
   [switch]$ClangCL                # also build x86/x64 with clang-cl: the default modern build, MSVC v145 becomes _msvc
 )
 $ErrorActionPreference = 'Stop'
+# through make_release.bat (powershell -File) "-Variants a,b" arrives as one string "a,b": split it
+$Stages   = @($Stages   | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
+$Variants = @($Variants | ForEach-Object { $_ -split ',' } | Where-Object { $_ })
 
 # ======================================================================================================
 #  CONFIGURATION (machine specific: the release machine only)
@@ -62,7 +72,13 @@ $Cfg = [ordered]@{
   'x86-xp'   = @{ pub = 'x86-xp'; gen = 'Visual Studio 17 2022'; arch = 'Win32'; ts = 'v141_xp'; st = "$DepsRoot\xp-x86-32"; strm = 'x86'; devil = 'msvc-x86-v141_xp'; xp = $true }
   'x64-xp'   = @{ pub = 'x64-xp'; gen = 'Visual Studio 17 2022'; arch = 'x64'; ts = 'v141_xp'; st = "$DepsRoot\xp-x86-64"; strm = 'x64'; devil = 'msvc-x64-v141_xp'; xp = $true }
   'arm64'    = @{ pub = 'arm64'; gen = 'Ninja'; arch = 'arm64'; ts = 'llvm-mingw'; st = "$DepsRoot\mingw-arm64"; devil = 'mingw-arm64' }
+  # macOS, cross-compiled: not in the Windows packs; the two are joined into one universal macOS package
+  'macos-arm64'  = @{ pub = 'macos-arm64'; gen = 'Ninja'; arch = 'arm64'; ts = 'clang-macos'; st = "$DepsRoot\macos-arm64"; devil = 'macos-arm64'; mac = $true; min = '11.0' }
+  'macos-x86_64' = @{ pub = 'macos-x86_64'; gen = 'Ninja'; arch = 'x86_64'; ts = 'clang-macos'; st = "$DepsRoot\macos-x86_64"; devil = 'macos-x86_64'; mac = $true; min = '10.15' }
 }
+# macOS cross build: Apple's SDK (extracted by helpers\extract_macos_sdk.py) and lld as ld64.lld, see cross_macos.rst
+$MacSdk = "$DepsRoot\MacOSX27.2.sdk"
+$MacLd  = "$DepsRoot\macos-ld\ld64.lld.exe"
 if ($ClangCL) { $Variants = @(@('x86-clangcl', 'x64-clangcl') + $Variants | Select-Object -Unique) }
 foreach ($v in $Variants) { if (-not $Cfg.Contains($v)) { throw "unknown variant '$v' (known: $($Cfg.Keys -join ', '))" } }
 # clang-cl in the run: it is the default modern build (x86\ x64\, <name>.exe), MSVC v145 gets the -msvc / _msvc names
@@ -70,6 +86,8 @@ $HasClangCL = [bool]($Variants | Where-Object { $_ -like '*-clangcl' })
 if ($HasClangCL) { $Cfg['x86-v145'].pub = 'x86-msvc'; $Cfg['x64-v145'].pub = 'x64-msvc' }
 $ImageSeqLibsMsvc  = 'DevIL', 'jpeg-static', 'libpng16_static', 'tiff', 'squish', 'jasper', 'zlibstatic', 'lzma', 'jbig', 'deflatestatic', 'Lerc', 'zstd_static'
 $ImageSeqLibsMingw = 'libIL', 'libjpeg', 'libpng16', 'libtiff', 'libsquish', 'libjasper', 'libz', 'liblzma', 'libjbig', 'libdeflate', 'libLerc', 'libzstd'
+$MacVariants = @($Variants | Where-Object { $Cfg[$_].mac })
+$WinVariants = @($Variants | Where-Object { -not $Cfg[$_].mac })
 
 # ======================================================================================================
 New-Item -ItemType Directory -Force $OutRoot, $BuildRoot | Out-Null
@@ -94,6 +112,17 @@ $Info = @{}
 foreach ($l in Get-Content $infoCmd) { if ($l -match '^set "([A-Z_]+)=(.*)"$') { $Info[$matches[1]] = $matches[2] } }
 $Name = "AviSynthPlus_$($Info.AVS_VER)_$($Info.BUILD_DATE)" + $(if ($Tag) { "_$Tag" } else { '' })
 Log "release $Name  (r$($Info.BUILD_RNUM), $($Info.GIT_DESCRIBE)), stages: $($Stages -join ','), variants: $($Variants -join ',')"
+if ($MacVariants) {
+  foreach ($need in "$MacSdk\SDKSettings.json", $MacLd, "$LlvmMingw\bin\clang++.exe") {
+    if (-not (Test-Path $need)) {
+      Fail "macOS variants: missing $need (see contributing/cross_macos.rst), or leave out macos-arm64/macos-x86_64 (-Variants)"
+    }
+  }
+}
+# the macOS package names: universal when both are built, as the official macOS packages otherwise
+$MacMin = if ($MacVariants.Count -eq 2) { '10.15' } elseif ($MacVariants) { $Cfg[$MacVariants[0]].min } else { '' }
+$MacTag = if ($MacVariants.Count -eq 2) { 'universal' } elseif ($MacVariants) { $Cfg[$MacVariants[0]].arch } else { '' }
+$MacName = "${Name}_macOS_$MacMin+_$MacTag"
 
 # ======================================================================================================
 #  STAGE deps
@@ -141,7 +170,19 @@ if ($Stages -contains 'build') {
     if (Test-Path $b) { Remove-Item -Recurse -Force $b }
     $dp = Get-DevilPrefix $c.devil; $dpf = $dp -replace '\\', '/'
     $opt = @('-DENABLE_PLUGINS=ON', '-DBUILD_IMAGESEQ=ON', '-DBUILD_TIMESTRETCH=ON')
-    if ($c.gen -eq 'Ninja') {
+    if ($c.mac) {
+      # cross build (toolchains\clang-macos-<arch>.cmake: install prefix /usr/local, install names @rpath/); the
+      # packages are made from the build folder (make_macos_package.py), no install step
+      $opt += @("-DCMAKE_TOOLCHAIN_FILE=$((Join-Path $PSScriptRoot "toolchains\clang-macos-$($c.arch).cmake") -replace '\\','/')",
+        "-DAVS_LLVM_MINGW_ROOT=$($LlvmMingw -replace '\\','/')", "-DAVS_MACOS_SDK=$($MacSdk -replace '\\','/')",
+        "-DAVS_MACOS_LD=$($MacLd -replace '\\','/')", '-DCMAKE_BUILD_TYPE=Release',
+        '-DBUILD_VDUBFILTER=OFF', '-DBUILD_DIRECTSHOWSOURCE=OFF',
+        "-DSOUNDTOUCH_LINK_LIBRARIES=$($c.st -replace '\\','/')/lib/libSoundTouch.a", "-DSOUNDTOUCH_INCLUDE_DIRS=$($c.st -replace '\\','/')/include/soundtouch",
+        "-DIL_LIBRARIES=$(($ImageSeqLibsMingw | ForEach-Object { "$dpf/lib/$_.a" }) -join ';')", "-DILU_LIBRARIES=$dpf/lib/libILU.a",
+        "-DIL_INCLUDE_DIR=$dpf/include/IL", '-DCMAKE_CXX_FLAGS=-DIL_STATIC_LIB')
+      Run cmake (@('-S', $SourceRoot, '-B', $b, '-G', 'Ninja') + $opt) "configure $v"
+      Run cmake @('--build', $b, '--parallel', "$Jobs") "build $v"
+    } elseif ($c.gen -eq 'Ninja') {
       $opt += @("-DCMAKE_TOOLCHAIN_FILE=$($Toolchain -replace '\\','/')", "-DAVS_LLVM_MINGW_ROOT=$($LlvmMingw -replace '\\','/')",
         '-DCMAKE_BUILD_TYPE=Release', '-DENABLE_INTEL_SIMD=OFF', '-DBUILD_VDUBFILTER=OFF', '-DBUILD_DIRECTSHOWSOURCE=OFF',
         "-DSOUNDTOUCH_LINK_LIBRARIES=$($c.st -replace '\\','/')/lib/libSoundTouch.a", "-DSOUNDTOUCH_INCLUDE_DIRS=$($c.st -replace '\\','/')/include/soundtouch",
@@ -192,6 +233,12 @@ $Dumpbin = (Get-ChildItem "$vs\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Se
 $Objdump = "$LlvmMingw\bin\llvm-objdump.exe"
 function Get-VariantFiles($v) {
   $b = Bld $v
+  if ($Cfg[$v].mac) {
+    # the real file is libavisynth.X.Y.Z.dylib (the others are links to it)
+    $core = Get-ChildItem "$b\avs_core" -Filter 'libavisynth.*.dylib' | Where-Object { $_.Name -match '^libavisynth\.\d+\.\d+\.\d+\.dylib$' } | Select-Object -First 1
+    return @{ core = $(if ($core) { $core.FullName } else { "$b\avs_core\libavisynth.X.Y.Z.dylib" })
+              plugins = @(Get-ChildItem "$b\plugins" -Recurse -Filter 'lib*.dylib' -File | ForEach-Object FullName) }
+  }
   if ($Cfg[$v].gen -eq 'Ninja') {
     $i = Join-Path $b 'install'
     return @{ core = "$i\bin\AviSynth.dll"; plugins = @(Get-ChildItem "$i\lib\avisynth" -Filter *.dll | ForEach-Object FullName) }
@@ -212,6 +259,31 @@ if ($Stages -contains 'check') {
     $f = Get-VariantFiles $v; $all = @($f.core) + $f.plugins
     $expected = if ($Cfg[$v].gen -eq 'Ninja') { 4 } else { 6 }   # ConvertStacked DirectShowSource ImageSeq Shibatch TimeStretch VDubFilter
     if ($f.plugins.Count -ne $expected) { $problems += "$v`: $($f.plugins.Count) plugins, expected $expected" }
+    if ($Cfg[$v].mac) {
+      # macOS: only system libraries, install name @rpath/<name> (a backslash there: the Windows-host generator bug the
+      # toolchain works around), the target CPU and macOS version, an ad hoc signature on arm64 (required there), and the
+      # plugin folder compiled into the core
+      $cpuWant = if ($Cfg[$v].arch -eq 'arm64') { 'ARM64' } else { 'X86_64' }
+      foreach ($lib in $all) {
+        if (-not (Test-Path $lib)) { $problems += "$v`: missing $lib"; continue }
+        $leaf = Split-Path $lib -Leaf
+        $hdr = & $Objdump --macho --private-headers $lib | Out-String
+        $used = [regex]::Matches($hdr, 'cmd LC_LOAD_DYLIB\s+cmdsize \d+\s+name (\S+)') | ForEach-Object { $_.Groups[1].Value }
+        $bad = $used | Where-Object { $_ -notmatch '^/usr/lib/(libSystem\.B|libc\+\+\.1)\.dylib$' }
+        if ($bad) { $problems += "$v`: $leaf uses $($bad -join ', ')" }
+        $id = [regex]::Match($hdr, 'cmd LC_ID_DYLIB\s+cmdsize \d+\s+name (\S+)').Groups[1].Value
+        if ($id -notmatch '^@rpath/[^\\/]+\.dylib$') { $problems += "$v`: $leaf install name '$id', expected @rpath/<name>" }
+        $minos = [regex]::Match($hdr, 'minos ([\d.]+)').Groups[1].Value
+        if ($minos -ne $Cfg[$v].min) { $problems += "$v`: $leaf minimum macOS $minos, expected $($Cfg[$v].min)" }
+        $mh = & $Objdump --macho --private-header $lib | Out-String   # the Mach header: magic, cputype, ...
+        if ($mh -notmatch "MH_MAGIC_64\s+$cpuWant\s") { $problems += "$v`: $leaf is not $cpuWant code" }
+        if ($Cfg[$v].arch -eq 'arm64' -and $hdr -notmatch 'LC_CODE_SIGNATURE') { $problems += "$v`: $leaf has no code signature (arm64 needs one)" }
+      }
+      if ((Test-Path $f.core) -and -not (Select-String -Path $f.core -Pattern '/usr/local/lib/avisynth' -SimpleMatch -Quiet)) {
+        $problems += "$v`: the core does not hold the plugin folder /usr/local/lib/avisynth"
+      }
+      continue
+    }
     foreach ($dll in $all) {
       if (-not (Test-Path $dll)) { $problems += "$v`: missing $dll"; continue }
       if ($Cfg[$v].gen -eq 'Ninja') {
@@ -261,6 +333,7 @@ if ($Stages -contains 'docs') {
 # ======================================================================================================
 if ($Stages -contains 'pack') {
   Log '== stage pack'
+  if ($WinVariants) {   # the Windows packs
   $P = Join-Path $OutRoot "$Name-filesonly"
   if (Test-Path $P) { Remove-Item -Recurse -Force $P }
   New-Item -ItemType Directory -Force $P | Out-Null
@@ -268,7 +341,7 @@ if ($Stages -contains 'pack') {
   if (-not (Test-Path "$DocsHtml\index.html")) { Fail "no HTML docs at $DocsHtml (run stage docs)" }
   Copy-Item $DocsHtml "$P\html" -Recurse
   Copy-Item "$SourceRoot\distrib\FilterSDK\c_loader" "$P\sdk\c_loader" -Recurse -Force
-  foreach ($v in $Variants) {
+  foreach ($v in $WinVariants) {
     $b = Bld $v; $d = Join-Path $P $Cfg[$v].pub
     if ($Cfg[$v].gen -eq 'Ninja') {
       Copy-Item "$b\install" $d -Recurse        # unmodified install tree (bin, lib, lib\avisynth, lib\pkgconfig, include, share)
@@ -286,7 +359,7 @@ if ($Stages -contains 'pack') {
   # PDBs (separate asset): same layout as the binaries, <variant>\AviSynth.pdb, <variant>\plugins\<plugin>.pdb
   $PP = Join-Path $OutRoot "$Name-pdb"
   if (Test-Path $PP) { Remove-Item -Recurse -Force $PP }
-  foreach ($v in $Variants) {
+  foreach ($v in $WinVariants) {
     $f = Get-VariantFiles $v; $b = Bld $v
     foreach ($dll in @($f.core) + $f.plugins) {
       $pdbName = [IO.Path]::GetFileNameWithoutExtension($dll) + '.pdb'
@@ -315,6 +388,16 @@ if ($Stages -contains 'pack') {
     $need = if ($methods -contains 'RISCV') { '24.03' } elseif ($methods -contains '0A' -or $methods -contains 'ARM64') { '23.00' } else { '9.20' }
     Log ("{0}: methods {1}, extracts with 7-Zip {2} or newer" -f (Split-Path $arc -Leaf), ($methods -join ' '), $need)
   }
+  }
+  # macOS: the usr/local tree of the official macOS packages, universal when both architectures were built
+  if ($MacVariants) {
+    $t = Join-Path $OutRoot "$MacName-filesonly.tar.xz"
+    if (Test-Path $t) { Remove-Item -Force $t }
+    $a = @('-I', (Join-Path $Helpers 'make_macos_package.py'), '--source', $SourceRoot, '--top', "$MacName-filesonly", '--out', $t)
+    foreach ($v in $MacVariants) { $a += @("--$($Cfg[$v].arch)", (Bld $v)) }
+    Run python $a 'make_macos_package'
+    Log ("macOS pack: {0} ({1:N0} bytes)" -f $t, (Get-Item $t).Length)
+  }
 }
 
 # ======================================================================================================
@@ -326,13 +409,14 @@ if ($Stages -contains 'pack') {
 # ======================================================================================================
 if ($Stages -contains 'installer') {
   Log '== stage installer'
+  if ($WinVariants) {   # the Windows installers (Inno Setup)
   if (-not (Test-Path $Iscc)) { Fail "ISCC (Inno Setup 6) not found: $Iscc" }
   $HaveIs5 = Test-Path $Iscc5
   if (-not $HaveIs5) { Log "WARNING: Inno Setup 5 not found ($Iscc5): main + XP installers with Inno Setup 6, the XP one will not run on XP" }
   if (-not (Test-Path "$DocsHtml\index.html")) { Fail "no HTML docs at $DocsHtml (run stage docs)" }
   $S = Join-Path $BuildRoot 'installer-stage'
   if (Test-Path $S) { Remove-Item -Recurse -Force $S }
-  foreach ($v in $Variants) {
+  foreach ($v in $WinVariants) {
     $b = Bld $v
     if ($Cfg[$v].gen -eq 'Ninja') {
       $t = "$S\arm64\usr\aarch64-w64-mingw32"; New-Item -ItemType Directory -Force (Split-Path $t) | Out-Null
@@ -383,13 +467,24 @@ if ($Stages -contains 'installer') {
       Log ("installer: {0}\{1}.exe ({2:N0} bytes)" -f $OutRoot, $j.out, (Get-Item "$OutRoot\$($j.out).exe").Length)
     }
   } finally { Pop-Location }
+  }
+  # macOS installer from the macOS pack (stage pack): payload to /Library/AviSynth+/<ver>, postinstall copies to /usr/local
+  if ($MacVariants) {
+    $t = Join-Path $OutRoot "$MacName-filesonly.tar.xz"
+    if (-not (Test-Path $t)) { Fail "no macOS pack $t (run stage pack)" }
+    $pkg = Join-Path $OutRoot "$MacName.pkg"
+    $archs = ($MacVariants | ForEach-Object { $Cfg[$_].arch }) -join ','
+    Run python @('-I', (Join-Path $Helpers 'make_macos_pkg.py'), '--tarxz', $t, '--version', $Info.AVS_VER, '--min-macos', $MacMin,
+      '--arch', $archs, '--banner', "$SourceRoot\distrib\Icons\Rastered\AvsPlusIcon128.png", '--out', $pkg) 'make_macos_pkg'
+    Log ("installer: {0} ({1:N0} bytes)" -f $pkg, (Get-Item $pkg).Length)
+  }
 }
 
 # ======================================================================================================
 #  SHA-256 list of the assets (for the release notes)
 # ======================================================================================================
 if ($Stages -contains 'pack' -or $Stages -contains 'installer') {
-  $assets = Get-ChildItem $OutRoot -File | Where-Object { $_.Name -like "$Name*" -and $_.Extension -in '.7z', '.exe' }
+  $assets = Get-ChildItem $OutRoot -File | Where-Object { $_.Name -like "$Name*" -and $_.Extension -in '.7z', '.exe', '.xz', '.pkg' }
   $assets | ForEach-Object { '{0}  {1}' -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name } |
     Set-Content (Join-Path $OutRoot "$Name-SHA256SUMS.txt")
 }
