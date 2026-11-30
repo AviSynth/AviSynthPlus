@@ -61,6 +61,11 @@ IF(ENABLE_NEON_SIMD)
     "filters/overlay/aarch64/*.cpp"
     "filters/overlay/aarch64/*.h")
   LIST(APPEND AvsCore_Sources "${Overlay_Cpu_Sources}")
+
+  FILE(GLOB Expr_Cpu_Sources RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}"
+    "filters/exprfilter/aarch64/*.cpp"
+    "filters/exprfilter/aarch64/*.h")
+  LIST(APPEND AvsCore_Sources "${Expr_Cpu_Sources}")
 ENDIF()
 
 IF(ENABLE_INTEL_SIMD)

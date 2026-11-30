@@ -75,6 +75,9 @@
 #define VS_TARGET_OS_WINDOWS
 #endif
 #include "exprfilter.h"
+#ifdef EXPR_JIT_A64
+#include "aarch64/expr_jit_neon.h"
+#endif
 
 #ifdef VS_TARGET_CPU_X86
 #ifndef NOMINMAX
@@ -107,8 +110,9 @@ static ExprData::ProcessLineProc allocExecCode(const void* code, size_t size)
 }
 #endif
 
-#if defined(VS_TARGET_CPU_X86) && defined(AVS_EXPR_JIT_DUMP)
+#if (defined(VS_TARGET_CPU_X86) || defined(EXPR_JIT_A64)) && defined(AVS_EXPR_JIT_DUMP)
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 // Test builds only (define AVS_EXPR_JIT_DUMP): appends the JIT code of each processed plane to the file named
 // by the environment variable AVS_EXPR_JIT_DUMP, one text line per plane:
@@ -124,7 +128,7 @@ static void exprJitDump(const char* isa, int plane, int width, int height, bool 
   std::vector<uint8_t> b((const uint8_t*)code, (const uint8_t*)code + size);
   const uintptr_t a = (uintptr_t)constaddr;
   int blanked = 0;
-  for (size_t i = 0; i + sizeof(a) <= b.size(); ++i) {
+  for (size_t i = 0; a && i + sizeof(a) <= b.size(); ++i) {
     if (memcmp(&b[i], &a, sizeof(a)) == 0) {
       memset(&b[i], 0, sizeof(a));
       ++blanked;
@@ -3566,6 +3570,9 @@ AVSValue __cdecl Exprfilter::Create(AVSValue args, void* , IScriptEnvironment* e
   bool optAvx2 = !!(env->GetCPUFlags() & CPUF_AVX2);
 #endif
   bool optSSE2 = !!(env->GetCPUFlags() & CPUF_SSE2);
+#elif defined(EXPR_JIT_A64)
+  bool optAvx2 = false;
+  bool optSSE2 = !!(env->GetCPUFlags() & CPUF_ARM_NEON); // AArch64: optSSE2 switches the SIMD JIT
 #else
   bool optAvx2 = false;
   bool optSSE2 = false;
@@ -4335,8 +4342,13 @@ void Exprfilter::processFrame(int plane, int w, int h, int pixels_per_iter, floa
   uint8_t*& dstp, int dst_stride,
   std::vector<const uint8_t*>& srcp, std::vector<int>& src_stride, std::vector<intptr_t>& ptroffsets, std::vector<const uint8_t*>& srcp_orig)
 {
+#if defined(VS_TARGET_CPU_X86) || defined(EXPR_JIT_A64)
 #ifdef VS_TARGET_CPU_X86
-  if (optSSE2 && d.planeOptSSE2[plane]) {
+  const bool useJit = optSSE2 && d.planeOptSSE2[plane];
+#else
+  const bool useJit = d.proc[plane] != nullptr;
+#endif
+  if (useJit) {
 
     int nfulliterations = w / pixels_per_iter;
 
@@ -4363,7 +4375,7 @@ void Exprfilter::processFrame(int plane, int w, int h, int pixels_per_iter, floa
     }
   }
   else
-#endif // VS_TARGET_CPU_X86
+#endif // JIT
   if (optVectorC) {
     // SIMD factory, vector friendly C version 16 then 8, 4, 1 floats at a time
     // Even if the compiler does not vectorize, we have less overhead during the opcode flow processing
@@ -6722,6 +6734,38 @@ Exprfilter::Exprfilter(const std::vector<PClip>& _child_array, const std::vector
     if (optSSE2)
       FlushInstructionCache(GetCurrentProcess(), nullptr, 0);
 #endif
+#endif
+
+#ifdef EXPR_JIT_A64
+    for (int i = 0; i < d.vi.NumComponents(); i++) {
+      if (!optSSE2 || d.plane[i] != poProcess)
+        continue;
+      const int plane_enum = plane_enums_d[i];
+      const int planewidth = d.vi.width >> d.vi.GetPlaneWidthSubsampling(plane_enum);
+      const int planewidth_real_or_lut = (lutmode == 0) ? planewidth : (1 << d.vi.BitsPerComponent());
+
+      // two registers of four floats per stack element; one when the stack is too deep for two
+      int lanes = optSingleMode ? 1 : 2;
+      a64::Emitter emitter;
+      bool generated = exprGenerateNeon(emitter, d.ops[i], d.numInputs, planewidth_real_or_lut, lanes);
+      if (!generated && lanes == 2) {
+        lanes = 1;
+        emitter = a64::Emitter();
+        generated = exprGenerateNeon(emitter, d.ops[i], d.numInputs, planewidth_real_or_lut, lanes);
+      }
+      if (!generated)
+        continue; // not supported: C path
+      void* code = a64::makeExecutable(emitter.code().data(), emitter.size());
+      if (!code)
+        continue; // no executable memory: C path
+      d.proc[i] = reinterpret_cast<ExprData::ProcessLineProc>(code);
+      d.procSize[i] = emitter.size();
+      d.pixelsPerIter[i] = 4 * lanes;
+#ifdef AVS_EXPR_JIT_DUMP
+      exprJitDump("neon", i, planewidth_real_or_lut, d.vi.height >> d.vi.GetPlaneHeightSubsampling(plane_enum),
+        lanes == 1, emitter.code().data(), emitter.size(), nullptr);
+#endif
+    }
 #endif
 
     if (lutmode > 0)

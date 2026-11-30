@@ -6,8 +6,17 @@
 
 #include <avisynth.h>
 #include <mutex>
+#include <string>
+#include <vector>
 #ifdef AVS_POSIX
 #include <sys/mman.h>
+#endif
+
+// AArch64 JIT (aarch64/expr_jit_neon.cpp). Only compiler and target wide macros
+// here: every source file including this header must see the same ExprData.
+#if defined(NEON_INTRINSICS) && (defined(__aarch64__) || defined(_M_ARM64))
+#define EXPR_JIT_A64
+#include "a64platform.h"
 #endif
 
 #define MAX_C_VECT 16 // C Expr part: 16*float has still have benefit, less interpreter overhead.
@@ -181,7 +190,7 @@ struct ExprData {
   size_t maxStackSize;
   int numInputs;
   int pixelsPerIter[4]; // pixels per iteration of proc (lanes * register width), 0: no JIT code
-#ifdef VS_TARGET_CPU_X86
+#if defined(VS_TARGET_CPU_X86) || defined(EXPR_JIT_A64)
   typedef void(*ProcessLineProc)(void *rwptrs, intptr_t ptroff[RWPTR_SIZE], intptr_t niter, uint32_t spatialY);
   ProcessLineProc proc[4]; // 4th: alpha
   size_t procSize[4]; // mapped size of proc, for munmap
@@ -190,6 +199,10 @@ struct ExprData {
   ExprData() : clips(), vi(), pixelsPerIter() {}
 #endif
   ~ExprData() {
+#ifdef EXPR_JIT_A64
+    for (int i = 0; i < 4; i++) // 4th: alpha
+      a64::freeExecutable(reinterpret_cast<void*>(proc[i]), procSize[i]);
+#endif
 #ifdef VS_TARGET_CPU_X86
     for (int i = 0; i < 4; i++) { // 4th: alpha
       if (!proc[i])
