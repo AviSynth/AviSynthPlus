@@ -5,7 +5,7 @@ TL;DR
 ~~~~~
 The most important changes since 3.7.6; details in the sections below.
 
-- Expr, new JIT code: NEON on aarch64 (Linux, Windows on ARM64) instead of the C interpreter, 4-9x faster for
+- Expr, new JIT code: NEON on aarch64 (Linux, Windows on ARM64; macOS untested) instead of the C interpreter, 4-9x faster for
   simple expressions and 12-35x for relative pixel kernels (Raspberry Pi 5), the math functions give exactly the
   x86 AVX2 results; 
 - Expr, new JIT code: AVX-512 (zmm) on x64 AVX-512 CPUs, 1.6-2.3x faster than AVX2.
@@ -42,7 +42,7 @@ Additions, changes
 - Expr, x64, AVX-512 CPUs: AVX-512 (zmm) JIT code, 16 pixels per register and 32 vector registers. Same output as the
   AVX2 code; 1.6-2.3x faster at 1920x1080 (8 bit always, 32 bit float when not memory bound). ``SetMaxCPU("avx2")``
   gives the AVX2 code.
-- Expr, aarch64 (Linux, Windows on ARM64): NEON JIT code instead of the C interpreter, for everything the x86 JIT
+- Expr, aarch64 (Linux, Windows on ARM64; macOS untested): NEON JIT code instead of the C interpreter, for everything the x86 JIT
   handles (``asin``, ``acos``, ``atan`` stay in C). Same output as the C code; the math functions (``exp``, ``log``,
   ``pow``, ``sin``, ``cos``, ``tan``, ``atan2``, ``%``) give exactly the x86 AVX2 results. Raspberry Pi 5, 1920x1080:
   4-9x faster for simple expressions, 12-35x for relative pixel kernels. ``optSSE2=false`` or ``SetMaxCPU("none")``
