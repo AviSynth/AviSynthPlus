@@ -6756,8 +6756,12 @@ Exprfilter::Exprfilter(const std::vector<PClip>& _child_array, const std::vector
         emitter = a64::Emitter();
         generated = exprGenerateNeon(emitter, d.ops[i], d.numInputs, planewidth_real_or_lut, planeheight, lanes);
       }
-      if (!generated)
+      if (!generated) {
+#ifdef AVS_EXPR_JIT_DUMP
+        exprJitDump("neon-cpath", i, planewidth_real_or_lut, planeheight, false, "", 0, nullptr);
+#endif
         continue; // not supported: C path
+      }
       void* code = a64::makeExecutable(emitter.code().data(), emitter.size());
       if (!code)
         continue; // no executable memory: C path
