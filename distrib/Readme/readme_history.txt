@@ -94,6 +94,8 @@ Additions, changes:
   generator library; encodings from Arm's A64 ISA XML, every instruction form checked byte for byte against the
   llvm-mingw and GNU assemblers: helper/expr_jit_check/a64enc_test). Executable memory is written, then switched to
   read+execute (W^X), the page size is taken from the system (the Raspberry Pi 5 kernel uses 16 KB pages).
+  macOS (Apple silicon): a MAP_JIT region, writing switched per thread with pthread_jit_write_protect_np; a host
+  under the hardened runtime needs the allow-jit entitlement, else the C path is used. Not tested yet.
   Everything the x86 JIT does: every input and output format (8-16 bit, float, mixed inputs, other output format,
   scale_inputs, clamp_float), arithmetic, compares, logic, ?:, clip, sgn, rounding, variables, frame properties,
   sx/sy, frameno/time/width/height, relative pixels in every border mode at any offset (no C fallback for far

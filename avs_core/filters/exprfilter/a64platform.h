@@ -58,6 +58,10 @@
 #else
 #include <sys/mman.h>
 #endif
+#if defined(__APPLE__)
+#include <libkern/OSCacheControl.h> // sys_icache_invalidate
+#include <pthread.h>                // pthread_jit_write_protect_np
+#endif
 
 namespace a64 {
 
@@ -92,15 +96,30 @@ inline void freeExecutable(void* p, size_t bytes) {
 }
 
 // A copy of the code in memory that can be executed, never writable and
-// executable at the same time. nullptr: not possible (the caller falls back to
-// the C path). Release with freeExecutable and the same byte count.
+// executable at the same time (macOS: not for the writing thread). nullptr:
+// not possible (the caller falls back to the C path). Release with
+// freeExecutable and the same byte count.
 // The system rounds the size to its page size (16 KB on a Raspberry Pi 5).
 inline void* makeExecutable(const void* code, size_t bytes) {
   if (bytes == 0)
     return nullptr;
 #if defined(__APPLE__)
-  (void)code;
-  return nullptr; // needs MAP_JIT and pthread_jit_write_protect_np: not done yet
+  // Apple silicon ("Porting just-in-time compilers to Apple silicon", developer.apple.com):
+  // runtime code only in a MAP_JIT region, which is RWX to the kernel; writing is switched on
+  // and off per thread with pthread_jit_write_protect_np. Under the hardened runtime the host
+  // needs the com.apple.security.cs.allow-jit entitlement, else mmap fails: C path.
+  // macOS on arm64 is 11.0 or later: the functions are always there.
+  // Not tested yet (no macOS machine).
+  if (!pthread_jit_write_protect_supported_np())
+    return nullptr;
+  void* p = mmap(nullptr, bytes, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_ANON | MAP_PRIVATE | MAP_JIT, -1, 0);
+  if (p == MAP_FAILED)
+    return nullptr;
+  pthread_jit_write_protect_np(0); // this thread: writable, not executable
+  std::memcpy(p, code, bytes);
+  pthread_jit_write_protect_np(1); // this thread: executable, not writable
+  sys_icache_invalidate(p, bytes);
+  return p;
 #elif defined(_WIN32)
   void* p = VirtualAlloc(nullptr, bytes, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
   if (!p)
