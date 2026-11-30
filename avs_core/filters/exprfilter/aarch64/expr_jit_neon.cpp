@@ -69,6 +69,7 @@ constexpr X xptr{ 4 }, xtmp{ 5 }, xstep{ 6 }, xcount{ 7 };
 constexpr W wtmp{ 8 };
 // relative loads
 constexpr X xrow{ 9 }, xaddr{ 13 }, xindex{ 11 }, xx{ 10 };
+constexpr X xmath{ 12 }; // address of the math constants
 constexpr W wx{ 10 }, windex{ 11 };
 constexpr W wb1{ 14 }, wb2{ 15 }, wb3{ 16 }; // scratch of borderIndex()
 
@@ -84,6 +85,63 @@ constexpr int pool[POOL_SIZE] = {
   3, 4, 5, 6, 7,
   8, 9, 10, 11, 12, 13, 14, 15
 };
+
+// Constants of the math functions, the same values as the x86 table (logexpconst in
+// exprfilter.cpp), where their origin is given. Four elements each, for ldr q.
+#define MC_LIST(X) \
+  X(absmask, 0x7FFFFFFFu) X(signmask, 0x80000000u) X(c7F, 0x7Fu) \
+  X(min_norm_pos, 0x00800000u) X(inv_mant_mask, ~0x7F800000u) \
+  X(one, F(1.0f)) X(minusone, F(-1.0f)) X(half, F(0.5f)) \
+  X(exp_hi, F(88.3762626647949f)) X(exp_lo, F(-88.3762626647949f)) X(log2e, F(1.44269504088896341f)) \
+  X(exp_C1, F(0.693359375f)) X(exp_C2, F(-2.12194440e-4f)) \
+  X(exp_p0, F(1.9875691500E-4f)) X(exp_p1, F(1.3981999507E-3f)) X(exp_p2, F(8.3334519073E-3f)) \
+  X(exp_p3, F(4.1665795894E-2f)) X(exp_p4, F(1.6666665459E-1f)) X(exp_p5, F(5.0000001201E-1f)) \
+  X(sqrthf, F(0.707106781186547524f)) \
+  X(log_p0, F(7.0376836292E-2f)) X(log_p1, F(-1.1514610310E-1f)) X(log_p2, F(1.1676998740E-1f)) \
+  X(log_p3, F(-1.2420140846E-1f)) X(log_p4, F(+1.4249322787E-1f)) X(log_p5, F(-1.6668057665E-1f)) \
+  X(log_p6, F(+2.0000714765E-1f)) X(log_p7, F(-2.4999993993E-1f)) X(log_p8, F(+3.3333331174E-1f)) \
+  X(invpi, 0x3ea2f983u) X(rintf, 0x4b400000u) \
+  X(pi1, 0x40490000u) X(pi2, 0x3a7da000u) X(pi3, 0x34222000u) X(pi4, 0x2cb4611au) \
+  X(sinC3, 0xbe2aaaa6u) X(sinC5, 0x3c08876au) X(sinC7, 0xb94fb7ffu) X(sinC9, 0x362edef8u) \
+  X(cosC2, 0xBEFFFFE2u) X(cosC4, 0x3D2AA73Cu) X(cosC6, 0xBAB58D50u) X(cosC8, 0x37C1AD76u) \
+  X(atan2_rmul, 0x3ccb7ddau) X(atan2_radd, 0x3e3f4c37u) X(atan2_tmul, 0xbdc0b66du) X(atan2_tadd, 0xbeaa0d0au) \
+  X(atan2_halfpi, 0x3fc90fdbu) X(atan2_pi, 0x40490fdbu) \
+  X(tan_2_over_pi, 0x3f22f983u) X(tan_c0, 0x3eaaaa6fu) X(tan_c1, 0x3e0896ddu) X(tan_c2, 0x3d5ac5b2u) \
+  X(tan_c3, 0x3cc8225cu) X(tan_c4, 0x3b4c6f37u) X(tan_c5, 0x3c19c679u)
+
+#define MC_ENUM(name, value) mc_##name,
+enum MathConstant { MC_LIST(MC_ENUM) mc_count };
+#undef MC_ENUM
+
+struct MathTable {
+  alignas(16) uint32_t v[mc_count][4];
+  MathTable() {
+    auto F = [](float f) { uint32_t u; std::memcpy(&u, &f, sizeof(u)); return u; };
+    (void)F;
+#define MC_SET(name, value) for (int i = 0; i < 4; i++) v[mc_##name][i] = value;
+    MC_LIST(MC_SET)
+#undef MC_SET
+  }
+};
+#undef MC_LIST
+
+const uint32_t* mathTable() {
+  static const MathTable table; // lives as long as the library: the generated code refers to it
+  return &table.v[0][0];
+}
+
+// scratch registers a math function needs, besides vtmp, vconst and vpos
+int mathScratch(uint32_t op) {
+  switch (op) {
+  case opSin: case opCos: case opTan: return 2; // M(0..4)
+  case opFmod: return 1;                        // M(0..3)
+  case opExp: return 2;                         // M(0..4)
+  case opLog: return 3;                         // M(0..5)
+  case opPow: return 4;                         // M(0..6): log and exp from M(1)
+  case opAtan2: return 6;                       // M(0..8)
+  default: return -1; // not a math function
+  }
+}
 
 uint32_t floatBits(float f) {
   uint32_t u;
@@ -114,12 +172,14 @@ bool stackEffect(uint32_t op, int& effect) {
   case opSwap:
   case opSqrt: case opAbs: case opSgn: case opNeg: case opNegSign:
   case opRound: case opFloor: case opCeil: case opTrunc:
+  case opExp: case opLog: case opSin: case opCos: case opTan:
   case opStoreVar:
     effect = 0;
     return true;
   case opAdd: case opSub: case opMul: case opDiv: case opMax: case opMin:
   case opGt: case opLt: case opEq: case opNotEq: case opLE: case opGE:
   case opAnd: case opOr: case opXor:
+  case opPow: case opAtan2: case opFmod:
   case opStoreVarAndDrop1:
   case opStore8: case opStore10: case opStore12: case opStore14: case opStore16: case opStoreF32:
     effect = -1;
@@ -127,7 +187,7 @@ bool stackEffect(uint32_t op, int& effect) {
   case opTernary: case opClip:
     effect = -2;
     return true;
-  default: // math functions, fmod, half float
+  default: // asin, acos, atan, half float
     return false;
   }
 }
@@ -187,12 +247,15 @@ private:
   std::vector<int> freeRegs;
   std::map<uint32_t, int> constants; // 32 bit pattern -> register with it in all four elements
   int xRampReg = -1; // int32 { 0, 1, 2, 3 }
+  bool usesMath = false;
+  std::vector<int> mathRegs; // scratch of the math functions
   bool saveFp = false;
 
   // checks the operations and distributes the registers
   bool plan() {
     int depth = 0, maxDepth = 0;
     bool usesX = false;
+    int scratch = -1; // for the math functions
     std::vector<uint32_t> wanted; // constants worth keeping in a register
     for (const ExprOp& op : ops) {
       int effect;
@@ -200,6 +263,7 @@ private:
         return false;
       depth += effect;
       maxDepth = std::max(maxDepth, depth);
+      scratch = std::max(scratch, mathScratch(op.op));
       if (isRelativeLoad(op.op)) {
         if (op.dy != 0 && !findRow(op)) {
           rows.push_back({ op.e.ival, op.dy, op.bc, frameBytes });
@@ -245,9 +309,13 @@ private:
 
     // the stack first, then whatever is left for constants
     const int stackRegs = maxDepth * lanes;
-    if (stackRegs + (usesX ? 1 : 0) > POOL_SIZE)
+    if (stackRegs + std::max(scratch, 0) + (usesX ? 1 : 0) > POOL_SIZE)
       return false;
     int used = stackRegs;
+    usesMath = scratch >= 0;
+    mathRegs = { vtmp.n, vconst.n, vpos.n };
+    for (int i = 0; i < scratch; i++)
+      mathRegs.push_back(pool[used++]);
     if (usesX)
       xRampReg = pool[used++];
     for (uint32_t bits : wanted)
@@ -263,6 +331,12 @@ private:
   }
 
   void loadFixedConstants() {
+    if (usesMath) {
+      const uint64_t address = reinterpret_cast<uintptr_t>(mathTable());
+      e.movz(xmath, static_cast<int>(address & 0xFFFF));
+      for (int shift = 16; shift < 64; shift += 16)
+        e.movk(xmath, static_cast<int>((address >> shift) & 0xFFFF), shift);
+    }
     for (const auto& c : constants) {
       e.mov_imm(wtmp, c.first);
       e.dup4s(V{ c.second }, wtmp);
@@ -657,6 +731,27 @@ private:
         for (int i = 0; i < ln; i++)
           unary(op.op, V{ stack.back()[i] });
         break;
+      case opExp: case opLog: case opSin: case opCos: case opTan:
+        for (int i = 0; i < ln; i++) {
+          const V a{ stack.back()[i] };
+          if (op.op == opExp) expPs(a, 0);
+          else if (op.op == opLog) logPs(a, 0);
+          else if (op.op == opTan) tanPs(a);
+          else sinCosPs(op.op == opSin, a);
+        }
+        break;
+      case opPow: case opAtan2: case opFmod: {
+        const Item t1 = pop();         // exponent, x, divisor
+        const Item t2 = stack.back();  // base, y, dividend; receives the result
+        for (int i = 0; i < ln; i++) {
+          const V a{ t2[i] }, b{ t1[i] };
+          if (op.op == opPow) powPs(a, b);
+          else if (op.op == opAtan2) atan2Ps(a, b);
+          else fmodPs(a, b);
+        }
+        release(t1, ln);
+        break;
+      }
       case opStore8: case opStore10: case opStore12: case opStore14: case opStore16:
         storeInteger(op.op, ln);
         break;
@@ -728,6 +823,289 @@ private:
     case opCeil: e.frintp(a, a); break;
     default: e.frintz(a, a); break; // opTrunc
     }
+  }
+
+  // ---- math functions, ported from ExprEvalAvx2 instruction by instruction, so the
+  // results are the same as the x86 AVX2 code gives (also for NaN, infinities and zeros).
+  // The only fused operations are where the x86 code uses FMA. Not the C path: that
+  // uses the C library, the results agree within rounding for ordinary values.
+
+  V M(int k) const { return V{ mathRegs[k] }; } // scratch register
+  void mc(V d, MathConstant c) { e.ldr(a64::Q128, d, xmath, 16 * c); }
+
+  // x86 minps / maxps: x < c ? x : c and x > c ? x : c, c also for a NaN x
+  void minps(V x, V c, V mask) { e.fcmgt(mask, c, x); e.bif(x, c, mask); }
+  void maxps(V x, V c, V mask) { e.fcmgt(mask, x, c); e.bif(x, c, mask); }
+
+  // acc = acc * x + constant, fused (vfmadd213ps); acc and spare change places
+  void horner(V& acc, V& spare, V x, MathConstant c) {
+    mc(spare, c);
+    e.fmla(spare, acc, x);
+    std::swap(acc, spare);
+  }
+
+  // scratch: base + 0..4
+  void expPs(V x, int base) {
+    const V fx = M(base), t = M(base + 1), z = M(base + 2);
+    V y = M(base + 3), spare = M(base + 4);
+    mc(t, mc_exp_hi);
+    minps(x, t, z);
+    mc(t, mc_exp_lo);
+    maxps(x, t, z);
+    mc(t, mc_log2e);
+    e.fmul(fx, x, t);
+    mc(t, mc_half);
+    e.fadd(fx, fx, t);
+    // fx = floor(fx)
+    e.fcvtzs(t, fx);
+    e.scvtf(t, t);
+    e.fcmgt(z, t, fx);
+    mc(y, mc_one);
+    e.and_(z, z, y);
+    e.fsub(fx, t, z);
+    mc(t, mc_exp_C1);
+    e.fmls(x, fx, t);
+    mc(t, mc_exp_C2);
+    e.fmls(x, fx, t);
+    e.fmul(z, x, x);
+    mc(y, mc_exp_p0);
+    horner(y, spare, x, mc_exp_p1);
+    horner(y, spare, x, mc_exp_p2);
+    horner(y, spare, x, mc_exp_p3);
+    horner(y, spare, x, mc_exp_p4);
+    horner(y, spare, x, mc_exp_p5);
+    e.mov(spare, x);
+    e.fmla(spare, y, z); // y * z + x
+    mc(t, mc_one);
+    e.fadd(spare, spare, t);
+    // times 2^fx
+    e.fcvtzs(t, fx);
+    mc(z, mc_c7F);
+    e.add4s(t, t, z);
+    e.shl4s(t, t, 23);
+    e.fmul(x, spare, t);
+  }
+
+  // scratch: base + 0..5
+  void logPs(V x, int base) {
+    const V invalid = M(base), ex = M(base + 1), t = M(base + 2), etmp = M(base + 3);
+    V y = M(base + 4), spare = M(base + 5);
+    e.fcmlt0(invalid, x); // negative: NaN
+    mc(t, mc_min_norm_pos);
+    maxps(x, t, etmp);
+    e.ushr4s(ex, x, 23);
+    mc(t, mc_inv_mant_mask);
+    e.and_(x, x, t);
+    mc(t, mc_half);
+    e.orr(x, x, t);
+    mc(t, mc_c7F);
+    e.sub4s(ex, ex, t);
+    e.scvtf(ex, ex);
+    mc(t, mc_one);
+    e.fadd(ex, ex, t);
+    mc(t, mc_sqrthf);
+    e.fcmgt(y, t, x);      // x < sqrt(1/2)
+    e.and_(etmp, x, y);
+    mc(t, mc_one);
+    e.fsub(x, x, t);
+    e.and_(y, y, t);
+    e.fsub(ex, ex, y);
+    e.fadd(x, x, etmp);
+    const V z = etmp;
+    e.fmul(z, x, x);
+    mc(y, mc_log_p0);
+    horner(y, spare, x, mc_log_p1);
+    horner(y, spare, x, mc_log_p2);
+    horner(y, spare, x, mc_log_p3);
+    horner(y, spare, x, mc_log_p4);
+    horner(y, spare, x, mc_log_p5);
+    horner(y, spare, x, mc_log_p6);
+    horner(y, spare, x, mc_log_p7);
+    horner(y, spare, x, mc_log_p8);
+    e.fmul(y, y, x);
+    e.fmul(y, y, z);
+    mc(t, mc_exp_C2); // log q1
+    e.fmla(y, ex, t);
+    mc(t, mc_half);
+    e.fmls(y, z, t);
+    e.fadd(x, x, y);
+    mc(t, mc_exp_C1); // log q2
+    e.fmla(x, ex, t);
+    e.orr(x, x, invalid);
+  }
+
+  // x = x ^ p. exp(p * log(|x|)), then the sign and the special cases; the x86 code
+  // skips these when all x are positive, they change nothing then.
+  void powPs(V x, V p) {
+    const V src = M(0), neg = M(1), sign = M(2), isint = M(3), mask = M(4);
+    e.mov(src, x);
+    e.fabs(x, x);
+    e.zero(sign);
+    maxps(x, sign, neg);
+    logPs(x, 1);
+    e.fmul(x, x, p);
+    expPs(x, 1);
+    e.fcmlt0(neg, src);
+    e.fcvtzs(sign, p);
+    // fcvtzs saturates, cvttps2dq gives 0x80000000: p >= 2^31 (only then 0x7FFFFFFF) is no
+    // integer on x86 (0x7FFFFFFF - -1 wraps to 0x80000000)
+    mc(mask, mc_absmask);
+    e.cmeq4s(mask, sign, mask);
+    e.sub4s(sign, sign, mask);
+    e.scvtf(isint, sign);
+    e.fcmeq(isint, isint, p);
+    e.shl4s(sign, sign, 31);
+    e.and_(sign, sign, neg);
+    e.and_(sign, sign, isint);
+    e.eor(x, x, sign);          // negative base, odd integer exponent
+    e.bic(isint, neg, isint);
+    e.orr(x, x, isint);         // negative base, fractional exponent: NaN
+    e.fabs(mask, p);
+    e.fcmgt0(mask, mask);       // p != 0, ordered (a NaN p is false, as _CMP_NEQ_OQ)
+    e.fcmeq(neg, src, src);
+    e.bic(neg, mask, neg);      // base is NaN and p != 0
+    e.orr(x, x, neg);
+    e.fcmeq0(neg, src);
+    e.fcmgt0(mask, p);
+    e.and_(neg, neg, mask);
+    e.bic(x, x, neg);           // 0 ^ positive: 0
+  }
+
+  void sinCosPs(bool isSin, V x) {
+    const V r = M(0), sign = M(1), k = M(2), t = M(3), c = M(4);
+    mc(t, mc_absmask);
+    if (isSin)
+      e.bic(sign, x, t);
+    else
+      e.zero(sign);
+    e.and_(r, x, t);
+    mc(c, mc_rintf);
+    mc(t, mc_invpi);
+    e.fmul(k, r, t);
+    e.fadd(k, k, c);
+    e.shl4s(t, k, 31);
+    e.eor(sign, sign, t);
+    e.fsub(k, k, c);
+    mc(t, mc_pi1); e.fmls(r, k, t);
+    mc(t, mc_pi2); e.fmls(r, k, t);
+    mc(t, mc_pi3); e.fmls(r, k, t);
+    mc(t, mc_pi4); e.fmls(r, k, t);
+    e.fmul(k, r, r);
+    if (isSin) {
+      V y = t, spare = c;
+      mc(y, mc_sinC7);
+      mc(spare, mc_sinC9);
+      e.fmla(y, k, spare);
+      horner(y, spare, k, mc_sinC5);
+      horner(y, spare, k, mc_sinC3);
+      e.fmul(y, y, k);
+      e.fmla(r, r, y);
+    }
+    else {
+      V y = r, spare = t;
+      mc(y, mc_cosC6);
+      mc(spare, mc_cosC8);
+      e.fmla(y, k, spare);
+      horner(y, spare, k, mc_cosC4);
+      horner(y, spare, k, mc_cosC2);
+      horner(y, spare, k, mc_one);
+      if (y.n != r.n)
+        e.mov(r, y);
+    }
+    e.eor(x, r, sign);
+  }
+
+  void tanPs(V x) {
+    const V k = M(0), odd = M(1), r = M(2), z = M(3), t = M(4);
+    mc(k, mc_rintf);
+    mc(t, mc_tan_2_over_pi);
+    e.fmla(k, t, x);        // k * 2/pi + 1.5 * 2^23, fused
+    e.shl4s(odd, k, 31);
+    e.sshr4s(odd, odd, 31); // all ones in an odd quadrant
+    mc(t, mc_rintf);
+    e.fsub(k, k, t);
+    mc(t, mc_half);
+    e.fmul(k, k, t);
+    e.mov(r, x);
+    mc(t, mc_pi1); e.fmls(r, k, t);
+    mc(t, mc_pi2); e.fmls(r, k, t);
+    mc(t, mc_pi3); e.fmls(r, k, t);
+    mc(t, mc_pi4); e.fmls(r, k, t);
+    e.fmul(z, r, r);
+    V y = k, spare = t;
+    mc(y, mc_tan_c5);
+    horner(y, spare, z, mc_tan_c4);
+    horner(y, spare, z, mc_tan_c3);
+    horner(y, spare, z, mc_tan_c2);
+    horner(y, spare, z, mc_tan_c1);
+    horner(y, spare, z, mc_tan_c0);
+    e.fmul(z, z, r);
+    e.mov(spare, r);
+    e.fmla(spare, y, z);    // tan(r) = r + r * z * P(z)
+    // odd quadrant: -1 / t, even: t / 1
+    mc(x, mc_minusone);
+    e.bif(x, spare, odd);   // numerator: odd ? -1 : t
+    mc(z, mc_one);
+    e.bit(z, spare, odd);   // denominator: odd ? t : 1
+    e.fdiv(x, x, z);
+  }
+
+  // y = atan2(y, x)
+  void atan2Ps(V y, V x) {
+    const V ax = M(0), ay = M(1), r = M(2), a = M(3), s = M(4), q = M(5), c = M(6), t = M(7), mask = M(8);
+    mc(t, mc_absmask);
+    e.and_(ax, x, t);
+    e.and_(ay, y, t);
+    e.mov(a, ax);
+    maxps(a, ay, mask);
+    e.mov(s, ax);
+    minps(s, ay, mask);
+    e.fdiv(a, s, a);        // min / max
+    e.fmul(s, a, a);
+    e.fmul(q, s, s);
+    mc(c, mc_atan2_radd);
+    mc(t, mc_atan2_rmul);
+    e.fmla(c, t, q);
+    mc(r, mc_atan2_tadd);
+    mc(t, mc_atan2_tmul);
+    e.fmla(r, t, q);
+    e.fmul(q, s, a);
+    e.fmla(r, s, c);
+    e.mov(t, a);
+    e.fmla(t, r, q);        // r * q + a
+    // to the full circle
+    mc(r, mc_atan2_halfpi);
+    e.fsub(r, r, t);
+    e.fcmgt(mask, ay, ax);
+    e.bsl(mask, r, t);      // ay > ax ? halfpi - t : t
+    mc(r, mc_atan2_pi);
+    e.fsub(r, r, mask);
+    e.fcmlt0(c, x);
+    e.bsl(c, r, mask);      // x < 0 ? pi - v : v
+    e.fneg(r, c);
+    e.fcmlt0(y, y);
+    e.bsl(y, r, c);         // y < 0 ? -v : v
+    e.fcmeq(mask, y, y);
+    e.and_(y, y, mask);     // (0, 0): NaN to 0
+  }
+
+  // x = fmod(x, d), the sign of x; NaN for d = 0
+  void fmodPs(V x, V d) {
+    const V ax = M(0), ad = M(1), q = M(2), t = M(3);
+    mc(t, mc_absmask);
+    e.and_(ax, x, t);
+    e.and_(ad, d, t);
+    e.fdiv(q, ax, ad);
+    e.frintz(q, q);
+    e.fmls(ax, q, ad);      // single rounding: exact
+    e.fcmlt0(q, ax);
+    e.and_(q, q, ad);
+    e.fadd(ax, ax, q);      // negative remainder
+    e.fcmeq0(ad, ad);       // d == 0
+    mc(t, mc_signmask);
+    e.and_(x, x, t);
+    e.orr(x, x, ax);
+    e.orr(x, x, ad);
   }
 
   // output pointer, xcounter and input pointers: one entry each in rwptrs
