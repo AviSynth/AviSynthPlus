@@ -6743,15 +6743,16 @@ Exprfilter::Exprfilter(const std::vector<PClip>& _child_array, const std::vector
       const int plane_enum = plane_enums_d[i];
       const int planewidth = d.vi.width >> d.vi.GetPlaneWidthSubsampling(plane_enum);
       const int planewidth_real_or_lut = (lutmode == 0) ? planewidth : (1 << d.vi.BitsPerComponent());
+      const int planeheight = d.vi.height >> d.vi.GetPlaneHeightSubsampling(plane_enum);
 
       // two registers of four floats per stack element; one when the stack is too deep for two
       int lanes = optSingleMode ? 1 : 2;
       a64::Emitter emitter;
-      bool generated = exprGenerateNeon(emitter, d.ops[i], d.numInputs, planewidth_real_or_lut, lanes);
+      bool generated = exprGenerateNeon(emitter, d.ops[i], d.numInputs, planewidth_real_or_lut, planeheight, lanes);
       if (!generated && lanes == 2) {
         lanes = 1;
         emitter = a64::Emitter();
-        generated = exprGenerateNeon(emitter, d.ops[i], d.numInputs, planewidth_real_or_lut, lanes);
+        generated = exprGenerateNeon(emitter, d.ops[i], d.numInputs, planewidth_real_or_lut, planeheight, lanes);
       }
       if (!generated)
         continue; // not supported: C path
@@ -6762,7 +6763,7 @@ Exprfilter::Exprfilter(const std::vector<PClip>& _child_array, const std::vector
       d.procSize[i] = emitter.size();
       d.pixelsPerIter[i] = 4 * lanes;
 #ifdef AVS_EXPR_JIT_DUMP
-      exprJitDump("neon", i, planewidth_real_or_lut, d.vi.height >> d.vi.GetPlaneHeightSubsampling(plane_enum),
+      exprJitDump("neon", i, planewidth_real_or_lut, planeheight,
         lanes == 1, emitter.code().data(), emitter.size(), nullptr);
 #endif
     }

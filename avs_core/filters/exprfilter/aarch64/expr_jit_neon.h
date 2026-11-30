@@ -47,6 +47,6 @@
 // per stack element. The results are those of the C path.
 // false: an operation is not supported here, or the stack needs more registers
 // than there are. The plane then runs on the C path.
-bool exprGenerateNeon(a64::Emitter& e, const std::vector<ExprOp>& ops, int numInputs, int planewidth, int lanes);
+bool exprGenerateNeon(a64::Emitter& e, const std::vector<ExprOp>& ops, int numInputs, int planewidth, int planeheight, int lanes);
 
 #endif // AVS_EXPR_JIT_NEON_H

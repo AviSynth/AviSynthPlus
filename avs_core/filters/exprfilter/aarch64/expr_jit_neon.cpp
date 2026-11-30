@@ -37,6 +37,11 @@
 // The stack of the expression lives in V registers, with no memory round trip
 // between the operations. The operations follow the C path (processFrame and
 // SIMDProcessor in exprfilter.cpp), which is the reference on AArch64.
+//
+// Relative pixels x[dx,dy]: the source row depends only on y, so its offset is
+// calculated once per row, into a slot on the stack. A group of pixels which is
+// inside the row is a plain load, else it is gathered pixel by pixel, with the
+// border formula of borderIndex() (any distance).
 
 #include "expr_jit_neon.h"
 
@@ -62,16 +67,21 @@ constexpr X niter{ 2 };
 constexpr W spatialY{ 3 };
 constexpr X xptr{ 4 }, xtmp{ 5 }, xstep{ 6 }, xcount{ 7 };
 constexpr W wtmp{ 8 };
+// relative loads
+constexpr X xrow{ 9 }, xaddr{ 13 }, xindex{ 11 }, xx{ 10 };
+constexpr W wx{ 10 }, windex{ 11 };
+constexpr W wb1{ 14 }, wb2{ 15 }, wb3{ 16 }; // scratch of borderIndex()
 
 // scratch vector registers, never part of the stack
 constexpr V vtmp{ 0 };
 constexpr V vconst{ 1 };
+constexpr V vpos{ 2 };
 
 // the allocatable ones, in the order they are used: v8..v15 last, they need saving
-constexpr int POOL_SIZE = 30;
+constexpr int POOL_SIZE = 29;
 constexpr int pool[POOL_SIZE] = {
   16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31,
-  2, 3, 4, 5, 6, 7,
+  3, 4, 5, 6, 7,
   8, 9, 10, 11, 12, 13, 14, 15
 };
 
@@ -94,6 +104,7 @@ float storeMax(uint32_t op) {
 bool stackEffect(uint32_t op, int& effect) {
   switch (op) {
   case opLoadSrc8: case opLoadSrc16: case opLoadSrcF32:
+  case opLoadRelSrc8: case opLoadRelSrc16: case opLoadRelSrcF32:
   case opLoadConst:
   case opLoadSpatialX: case opLoadSpatialY:
   case opLoadInternalVar: case opLoadFramePropVar: case opLoadVar:
@@ -116,22 +127,29 @@ bool stackEffect(uint32_t op, int& effect) {
   case opTernary: case opClip:
     effect = -2;
     return true;
-  default: // relative loads, math functions, fmod, half float
+  default: // math functions, fmod, half float
     return false;
   }
 }
 
+bool isRelativeLoad(uint32_t op) {
+  return op == opLoadRelSrc8 || op == opLoadRelSrc16 || op == opLoadRelSrcF32;
+}
+
 class Generator {
 public:
-  Generator(a64::Emitter& e, const std::vector<ExprOp>& ops, int numInputs, int planewidth, int lanes)
-    : e(e), ops(ops), numInputs(numInputs), planewidth(planewidth), lanes(lanes) {}
+  Generator(a64::Emitter& e, const std::vector<ExprOp>& ops, int numInputs, int planewidth, int planeheight, int lanes)
+    : e(e), ops(ops), numInputs(numInputs), planewidth(planewidth), planeheight(planeheight), lanes(lanes) {}
 
   bool run() {
-    if (planewidth <= 0 || (lanes != 1 && lanes != 2) || !plan())
+    if (planewidth <= 0 || planeheight <= 0 || (lanes != 1 && lanes != 2) || !plan())
       return false;
 
     a64::prologue(e, saveFp);
+    if (frameBytes)
+      e.sub(a64::sp, a64::sp, frameBytes);
     loadFixedConstants();
+    prepareRows();
 
     const int group = 4 * lanes; // pixels per iteration
     a64::Emitter::Label loop = e.newLabel(), rest = e.newLabel();
@@ -144,6 +162,8 @@ public:
     e.bind(rest);
     rowRest(group);
 
+    if (frameBytes)
+      e.add(a64::sp, a64::sp, frameBytes);
     a64::epilogue(e, saveFp);
     return e.finalize();
   }
@@ -155,7 +175,13 @@ private:
   const std::vector<ExprOp>& ops;
   const int numInputs;
   const int planewidth;
+  const int planeheight;
   const int lanes;
+
+  // source rows of the relative loads with dy != 0, one for each (clip, dy, border mode)
+  struct Row { int clip, dy, bc, slot; }; // slot: byte offset on the stack, 16 bytes
+  std::vector<Row> rows;
+  int frameBytes = 0;
 
   std::vector<Item> stack;
   std::vector<int> freeRegs;
@@ -174,6 +200,23 @@ private:
         return false;
       depth += effect;
       maxDepth = std::max(maxDepth, depth);
+      if (isRelativeLoad(op.op)) {
+        if (op.dy != 0 && !findRow(op)) {
+          rows.push_back({ op.e.ival, op.dy, op.bc, frameBytes });
+          frameBytes += 16;
+        }
+        if (op.conv.sub != 0.0f) wanted.push_back(floatBits(op.conv.sub));
+        if (op.conv.mul != 1.0f) wanted.push_back(floatBits(op.conv.mul));
+        if (op.conv.add != 0.0f) wanted.push_back(floatBits(op.conv.add));
+        if (op.conv.add_uv != 0.0f) wanted.push_back(floatBits(op.conv.add_uv));
+        if (op.bc == borderConstant) {
+          wanted.push_back(floatBits(op.filler));
+          if (op.dx != 0) {
+            usesX = true;
+            wanted.push_back(static_cast<uint32_t>(planewidth - 1));
+          }
+        }
+      }
       switch (op.op) {
       case opLoadConst:
         wanted.push_back(op.e.uval);
@@ -273,25 +316,203 @@ private:
     e.ldr(xptr, rwptrs, 8 * rwindex);
   }
 
-  // 8 or 16 bit unsigned pixels as float
-  void loadInteger(const ExprOp& op, int ln) {
-    const Item r = push(ln);
-    loadPointer(RWPTR_START_OF_INPUTS + op.e.ival);
-    const bool bytes = op.op == opLoadSrc8;
+  // the bytes (8 bit) or words in vtmp: 8 values for two lanes, 4 for one
+  void widen(const Item& r, int i, bool pair, int bytesPerPixel) {
+    if (bytesPerPixel == 1)
+      e.uxtl(vtmp, vtmp, a64::B8);
+    e.uxtl(V{ r[i] }, vtmp, a64::H16);
+    if (pair)
+      e.uxtl2(V{ r[i + 1] }, vtmp, a64::H16);
+  }
+
+  // pixels at xptr as float; bytesPerPixel 1, 2 (unsigned integers) or 4 (float)
+  void loadAtPointer(const Item& r, int ln, int bytesPerPixel) {
+    if (bytesPerPixel == 4) {
+      for (int i = 0; i < ln; i++)
+        e.ldr(a64::Q128, V{ r[i] }, xptr, 16 * i);
+      return;
+    }
     for (int i = 0; i < ln; i += 2) {
       const bool pair = i + 1 < ln; // 8 pixels in one load, else 4
-      if (bytes) {
-        e.ldr(pair ? a64::D64 : a64::S32, vtmp, xptr, 4 * i);
-        e.uxtl(vtmp, vtmp, a64::B8);
-      }
-      else
-        e.ldr(pair ? a64::Q128 : a64::D64, vtmp, xptr, 8 * i);
-      e.uxtl(V{ r[i] }, vtmp, a64::H16);
-      if (pair)
-        e.uxtl2(V{ r[i + 1] }, vtmp, a64::H16);
+      const a64::Elem size = bytesPerPixel == 1 ? (pair ? a64::D64 : a64::S32) : (pair ? a64::Q128 : a64::D64);
+      e.ldr(size, vtmp, xptr, 4 * bytesPerPixel * i);
+      widen(r, i, pair, bytesPerPixel);
     }
     for (int i = 0; i < ln; i++)
       e.ucvtf(V{ r[i] }, V{ r[i] });
+  }
+
+  // d = n + value
+  void addConstant(W d, W n, int value) {
+    if (value >= 0 && value < 4096) e.add(d, n, value);
+    else if (value < 0 && value > -4096) e.sub(d, n, -value);
+    else {
+      e.mov_imm(wb1, static_cast<uint32_t>(value));
+      e.add(d, n, wb1);
+    }
+  }
+
+  void addConstant(X d, X n, int value) {
+    if (value >= 0 && value < 4096) e.add(d, n, value);
+    else if (value < 0 && value > -4096) e.sub(d, n, -value);
+    else {
+      e.mov_imm(wb1, static_cast<uint32_t>(value < 0 ? -value : value)); // zero extended
+      if (value < 0) e.sub(d, n, X{ wb1.n });
+      else e.add(d, n, X{ wb1.n });
+    }
+  }
+
+  // v = borderIndex(v, n, bc): source index of a position which may be off-screen
+  void emitBorderIndex(W v, int n, int bc) {
+    if (bc == borderClamp || bc == borderConstant) {
+      e.cmp(v, 0);
+      e.csel(v, a64::wzr, v, a64::LT);
+      e.mov_imm(wb1, static_cast<uint32_t>(n - 1));
+      e.cmp(v, wb1);
+      e.csel(v, wb1, v, a64::GT);
+      return;
+    }
+    if (bc == borderReflect101 && n == 1) {
+      e.mov(v, a64::wzr);
+      return;
+    }
+    const int period = bc == borderWrap ? n : bc == borderMirror ? 2 * n : 2 * n - 2;
+    // v = v modulo period, 0..period-1
+    e.mov_imm(wb1, static_cast<uint32_t>(period));
+    e.sdiv(wb2, v, wb1);
+    e.msub(v, wb2, wb1, v);
+    e.add(wb2, v, wb1);
+    e.cmp(v, 0);
+    e.csel(v, wb2, v, a64::LT);
+    if (bc == borderWrap)
+      return;
+    // mirrored second half: period - 1 - v (:m) or period - v (:r)
+    e.mov_imm(wb2, static_cast<uint32_t>(bc == borderMirror ? period - 1 : period));
+    e.sub(wb2, wb2, v);
+    e.mov_imm(wb3, static_cast<uint32_t>(n));
+    e.cmp(v, wb3);
+    e.csel(v, wb2, v, a64::GE);
+  }
+
+  const Row* findRow(const ExprOp& op) const {
+    for (const Row& row : rows)
+      if (row.clip == op.e.ival && row.dy == op.dy && row.bc == op.bc)
+        return &row;
+    return nullptr;
+  }
+
+  // per row: slot + 0: offset of the source row in bytes; borderConstant: slot + 8:
+  // all ones when the source row is on screen, else zero
+  void prepareRows() {
+    for (const Row& row : rows) {
+      addConstant(windex, spatialY, row.dy);
+      if (row.bc == borderConstant) {
+        e.mov_imm(wb1, static_cast<uint32_t>(planeheight));
+        e.movn(wb2, 0);
+        e.cmp(windex, wb1);
+        e.csel(wb3, wb2, a64::wzr, a64::LO); // unsigned: negative is off screen too
+        e.str(wb3, a64::sp, row.slot + 8);
+      }
+      emitBorderIndex(windex, planeheight, row.bc);
+      e.sub(windex, windex, spatialY);
+      e.sxtw(xindex, windex);
+      e.ldr(xtmp, rwptrs, 8 * (RWPTR_START_OF_STRIDES + row.clip));
+      e.mul(xtmp, xtmp, xindex);
+      e.str(xtmp, a64::sp, row.slot);
+    }
+  }
+
+  // gather one group pixel by pixel; xptr: the current position in the source row
+  void gather(const ExprOp& op, const Item& r, int ln, int bytesPerPixel) {
+    const int shift = bytesPerPixel == 4 ? 2 : bytesPerPixel - 1;
+    const a64::Elem elem = bytesPerPixel == 1 ? a64::B8 : bytesPerPixel == 2 ? a64::H16 : a64::S32;
+    e.ldr(wx, rwptrs, 8 * RWPTR_START_OF_XCOUNTER);
+    e.sub(xrow, xptr, xx, a64::SH_LSL, shift); // position 0 of the source row
+    const int count = 4 * ln;
+    for (int k = 0; k < count; k++) {
+      addConstant(windex, wx, op.dx + k);
+      emitBorderIndex(windex, planewidth, op.bc);
+      e.add(xaddr, xrow, xindex, a64::SH_LSL, shift);
+      if (bytesPerPixel == 4)
+        e.ld1lane(elem, V{ r[k / 4] }, k & 3, xaddr);
+      else {
+        // 8 pixels (two lanes) or 4 are collected in vtmp, then widened
+        e.ld1lane(elem, vtmp, k & 7, xaddr);
+        if ((k & 7) == 7 || k == count - 1)
+          widen(r, k / 8 * 2, (k & 7) == 7, bytesPerPixel);
+      }
+    }
+    if (bytesPerPixel != 4)
+      for (int i = 0; i < ln; i++)
+        e.ucvtf(V{ r[i] }, V{ r[i] });
+  }
+
+  void loadRelative(const ExprOp& op, int ln) {
+    const Item r = push(ln);
+    const int bytesPerPixel = op.op == opLoadRelSrc8 ? 1 : op.op == opLoadRelSrc16 ? 2 : 4;
+    const Row* row = op.dy != 0 ? findRow(op) : nullptr;
+    loadPointer(RWPTR_START_OF_INPUTS + op.e.ival);
+    if (row) {
+      e.ldr(xtmp, a64::sp, row->slot);
+      e.add(xptr, xptr, xtmp);
+    }
+
+    if (op.dx == 0) {
+      // like a normal load, no horizontal border
+      loadAtPointer(r, ln, bytesPerPixel);
+      convert(op.conv, r, ln);
+    }
+    else {
+      const int count = 4 * ln;
+      a64::Emitter::Label edge = e.newLabel(), done = e.newLabel();
+      const bool canBeInside = planewidth >= count;
+      if (canBeInside) {
+        // inside when 0 <= x + dx <= planewidth - count
+        e.ldr(wx, rwptrs, 8 * RWPTR_START_OF_XCOUNTER);
+        addConstant(windex, wx, op.dx);
+        e.mov_imm(wb1, static_cast<uint32_t>(planewidth - count));
+        e.cmp(windex, wb1);
+        e.b(a64::HI, edge); // unsigned: negative too
+        addConstant(xptr, xptr, op.dx * bytesPerPixel);
+        loadAtPointer(r, ln, bytesPerPixel);
+        convert(op.conv, r, ln);
+        e.b(done);
+      }
+      e.bind(edge);
+      gather(op, r, ln, bytesPerPixel);
+      convert(op.conv, r, ln);
+      if (op.bc == borderConstant) { // off screen pixels: the filler, not converted
+        e.ldr(wx, rwptrs, 8 * RWPTR_START_OF_XCOUNTER);
+        for (int i = 0; i < ln; i++) {
+          addConstant(windex, wx, op.dx + 4 * i);
+          e.dup4s(vpos, windex);
+          e.add4s(vpos, vpos, V{ xRampReg });
+          // on screen: min(unsigned position, planewidth - 1) is the position
+          e.umin4s(vtmp, vpos, constant(static_cast<uint32_t>(planewidth - 1)));
+          e.cmeq4s(vtmp, vtmp, vpos);
+          e.bif(V{ r[i] }, constant(floatBits(op.filler)), vtmp);
+        }
+      }
+      e.bind(done);
+    }
+
+    if (row && op.bc == borderConstant) { // source row off screen: all filler
+      e.add(xtmp, a64::sp, row->slot + 8);
+      e.ld1r4s(vtmp, xtmp);
+      for (int i = 0; i < ln; i++)
+        e.bif(V{ r[i] }, constant(floatBits(op.filler)), vtmp);
+    }
+  }
+
+  // scale_inputs conversion done by the load itself (borderConstant), as ExprLoadConv::apply
+  void convert(const ExprLoadConv& conv, const Item& r, int ln) {
+    for (int i = 0; i < ln; i++) {
+      const V a{ r[i] };
+      if (conv.sub != 0.0f) e.fsub(a, a, constant(floatBits(conv.sub)));
+      if (conv.mul != 1.0f) e.fmul(a, a, constant(floatBits(conv.mul)));
+      if (conv.add != 0.0f) e.fadd(a, a, constant(floatBits(conv.add)));
+      if (conv.add_uv != 0.0f) e.fadd(a, a, constant(floatBits(conv.add_uv)));
+    }
   }
 
   // std::max(0, std::min(x, max)) + 0.5, truncated; NaN gives 0
@@ -327,15 +548,17 @@ private:
       switch (op.op) {
       case opLoadSrc8:
       case opLoadSrc16:
-        loadInteger(op, ln);
-        break;
       case opLoadSrcF32: {
         const Item r = push(ln);
         loadPointer(RWPTR_START_OF_INPUTS + op.e.ival);
-        for (int i = 0; i < ln; i++)
-          e.ldr(a64::Q128, V{ r[i] }, xptr, 16 * i);
+        loadAtPointer(r, ln, op.op == opLoadSrc8 ? 1 : op.op == opLoadSrc16 ? 2 : 4);
         break;
       }
+      case opLoadRelSrc8:
+      case opLoadRelSrc16:
+      case opLoadRelSrcF32:
+        loadRelative(op, ln);
+        break;
       case opLoadConst: {
         const Item r = push(ln);
         const V c = constant(op.e.uval);
@@ -556,6 +779,6 @@ private:
 
 } // namespace
 
-bool exprGenerateNeon(a64::Emitter& e, const std::vector<ExprOp>& ops, int numInputs, int planewidth, int lanes) {
-  return Generator(e, ops, numInputs, planewidth, lanes).run();
+bool exprGenerateNeon(a64::Emitter& e, const std::vector<ExprOp>& ops, int numInputs, int planewidth, int planeheight, int lanes) {
+  return Generator(e, ops, numInputs, planewidth, planeheight, lanes).run();
 }
