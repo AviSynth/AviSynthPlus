@@ -75,6 +75,10 @@ Syntax and Parameters
       which are then "swapped" to memory slots, that could be slow. Using
       ``optSingleMode=true`` may result in using less registers with no need
       for swapping them to memory slots.
+    * aarch64 (NEON): two 128 bit registers (8 pixels) by default, one (4 pixels)
+      with ``optSingleMode=true``. An expression needing more registers than the
+      32 NEON registers hold runs with one register automatically, or in C if
+      even that does not fit.
 
     Default: false
 
@@ -83,6 +87,9 @@ Syntax and Parameters
     Enables or disables `SSE2`_ code generation when in non-AVX2 mode. Setting
     ``optSSE2=false`` and ``optAVX2=false`` forces expression processing in a
     slower interpreted way (C language, see also ``optVectorC``). False disables SSE2.
+
+    On aarch64 (Linux, Windows on ARM64) it switches the NEON JIT: ``optSSE2=false``
+    or ``SetMaxCPU("none")`` gives the C code.
 
     Default: auto
 
@@ -193,10 +200,10 @@ Syntax and Parameters
 
     C code is run when
     
-    - non x86/x64 systems (architectures which are not supported by JIT compiler)
+    - architectures without a JIT compiler (other than x86/x64 and, since 3.7.7, aarch64)
     - expression contains atan, asin, acos, which are not implemented in JIT.
       (and ``tan`` before 3.7.4), 
-    - JIT is intentionally disabled with optSSE2=False
+    - JIT is intentionally disabled with optSSE2=False (or ``SetMaxCPU("none")``)
     
     Enables or disables a compiler friendly (more easily vectorizable) C code.
     The source is written in such a ways that compilers can easily turn it into
@@ -264,9 +271,9 @@ Expr language/RPN elements
   root (the sign of x with ``sqrt(abs(x))``) all have their reasons, this is the one chosen. With 0, a value which is
   below zero only by a float rounding error, like ``7.0 0.1 % 0.1 -`` (-0.0000001), does not turn into NaN.
 * ``pow`` with a negative base follows IEEE 754 on every CPU: an integer power has a real result (``-2 ^ 3`` is -8), a
-  fractional power gives NaN. Too large results are the difference between the paths: x86 JIT stops at about 2.4e38,
-  C (aarch64, ``SetMaxCPU("none")``, an expression with ``acos``, ``asin``, ``atan``, constant expressions) gives
-  infinity, also at ``0 ^ -1``.
+  fractional power gives NaN. Too large results are the difference between the paths: the JIT (x86 and aarch64)
+  stops at about 2.4e38, C (``SetMaxCPU("none")``, an expression with ``acos``, ``asin``, ``atan``, constant
+  expressions, aarch64 before 3.7.7) gives infinity, also at ``0 ^ -1``.
 * Function: ``neg`` simple negates stack top
 * Function: ``sgn`` simple signum function -1 if x<0; 0 when x==0; 1 if x>0
 * Function: ``clip`` three operand function for clipping. Example: ``x 16 240
@@ -274,7 +281,9 @@ Expr language/RPN elements
 * Functions: ``sin cos atan2 tan asin acos atan`` |br| On Intel x86/x64 the
   functions ``sin``, ``cos``, ``tan``  and ``atan2`` have SSE2/AVX2 optimization, 
   the others have not (if e.g. ``acos`` is used it makes the whole expression to 
-  evaluate without JitASM optimization).
+  evaluate without JitASM optimization). The same on aarch64 (NEON JIT, since 3.7.7):
+  ``exp``, ``log``, ``pow``, ``sin``, ``cos``, ``tan``, ``atan2`` and ``%`` give exactly the
+  results of the x86 AVX2 code, also for NaN, infinity and zero.
   On the SSE2 path (CPUs without AVX2) the precision of ``sin``, ``cos`` and ``tan``
   decreases for \|x\| above about 50000.
   The JIT ``tan`` uses range reduction to [-pi/4, pi/4] and a polynomial approximation,
@@ -608,7 +617,14 @@ Indexed, addressable source clip pixels by relative x,y positions.
   subsampling (e.g. -1 to 1 for 4:2:0).
 | Indexed pixels are JIT optimized for SSE2 and AVX2 (before 3.7.6: SSSE3 required,
   no AVX2 version: an expression with indexed pixels ran on the SSE2 JIT even on
-  AVX2 CPUs).
+  AVX2 CPUs), and for NEON on aarch64 (since 3.7.7). The NEON JIT handles any offset
+  in every border mode, so the C fallbacks above for far mirror and wrap offsets are x86 only.
+  An 8/16 bit source row read at several offsets (a 5x5 box reads each row 5 times) is
+  loaded and converted once per pixel group there, the offsets are taken from it in registers.
+  Raspberry Pi 5, 1920x1080, one thread, ms per frame, C -> NEON (every border mode):
+  5x5 box 8 bit 268-335 -> 11.7-12.7, 32 bit float 244-316 -> 8.6-11.9; 3x3 Sobel 8 bit
+  154-188 -> 8.6-9.1, 32 bit float 141-176 -> 5.4-7.0; Dogway's ``ex_median`` 260-270 ->
+  11.4-15.5, ``ex_edge`` (Kirsch) 376-383 -> 16.5-18.2.
 
 Off-screen (border) handling modes and their names in other tools, shown at the left
 edge of the row ``a b c d ...``, for reference when porting expressions or comparing
@@ -820,9 +836,13 @@ expressions to this AviSynth+ **'Expr'** filter with its ``'use_expr'`` paramete
 by passing the **expression** strings, and ``clamp_float`` and ``scale_inputs``
 parameters.
 
-The `JIT compiler`_ in **Expr** (adapted from `VapourSynth`_) turns the
+The `JIT compiler`_ in **Expr** (SSE2 version adapted from `VapourSynth`_) turns the
 expression calculation into realtime assembly code which is much faster and
-basically bit depth independent.
+basically bit depth independent. x86/x64: SSE2, AVX2 and AVX-512 code; aarch64
+(Linux, Windows on ARM64, since 3.7.7): NEON code, about 4-9 times the speed of the
+C code for simple expressions (3 times with ``pow``, ``exp``, ``log``, ``tan``) and
+12-35 times for relative pixel kernels (Raspberry
+Pi 5, 1920x1080).
 
     In **Expr**:
 
@@ -913,6 +933,11 @@ Changelog
 | 3.7.7           || x64, AVX-512 CPUs: AVX-512 (ZMM) code, 16 pixels per    |
 |                 |  register, 32 registers. Same output, 1.6-2.3x faster    |
 |                 |  (memory bound float: about the same).                   |
+|                 || aarch64 (Linux, Windows on ARM64): NEON JIT, everything |
+|                 |  the x86 JIT handles. Same output as C; math functions   |
+|                 |  give the x86 AVX2 results. Raspberry Pi 5, 1920x1080:   |
+|                 |  simple expressions 4-9x, relative pixel kernels 12-35x  |
+|                 |  faster than C.                                          |
 +-----------------+----------------------------------------------------------+
 | 3.7.6           || Fix: round, floor, ceil or trunc before a relative      |
 |                 |  pixel load: crash on AVX2 CPUs; before asin, acos,      |

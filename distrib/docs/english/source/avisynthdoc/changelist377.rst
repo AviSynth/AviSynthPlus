@@ -29,6 +29,11 @@ Additions, changes
 - Expr, x64, AVX-512 CPUs: AVX-512 (zmm) JIT code, 16 pixels per register and 32 vector registers. Same output as the
   AVX2 code; 1.6-2.3x faster at 1920x1080 (8 bit always, 32 bit float when not memory bound). ``SetMaxCPU("avx2")``
   gives the AVX2 code.
+- Expr, aarch64 (Linux, Windows on ARM64): NEON JIT code instead of the C interpreter, for everything the x86 JIT
+  handles (``asin``, ``acos``, ``atan`` stay in C). Same output as the C code; the math functions (``exp``, ``log``,
+  ``pow``, ``sin``, ``cos``, ``tan``, ``atan2``, ``%``) give exactly the x86 AVX2 results. Raspberry Pi 5, 1920x1080:
+  4-9x faster for simple expressions, 12-35x for relative pixel kernels. ``optSSE2=false`` or ``SetMaxCPU("none")``
+  gives the C code.
 - Overlay, Layer, Subtitle, Text: chroma of subsampled formats: low-pass filter kernels instead of point samples.
   ``top_left`` on 4:2:0 (3x3), 4:2:2 and 4:4:0: ``[1 2 1]``. 4:1:1 and 4:1:0: ``[1 2 3 4 3 2 1]/16`` (co-sited) and
   ``[1 3 5 7 7 5 3 1]/32`` (centred) per axis, also instead of the centred box; 4:1:0 ``left``, ``bottom_left``,
