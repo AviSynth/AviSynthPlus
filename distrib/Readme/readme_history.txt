@@ -9,7 +9,7 @@ For online documentation check https://avisynthplus.readthedocs.io/en/latest/
 Actual:
 https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/changelist377.html
 
-20261130 3.7.6.r5088 (pre 3.7.7)
+20261130 3.7.6.r5089 (pre 3.7.7)
 --------------------------------
 TL;DR, the most important changes since r5024 (details below):
 - Expr, new JIT code generators:

@@ -3418,7 +3418,9 @@ generated epilog example (new):
       case 4: processingLoop<2, LoopTail, R>(regptrs, zero, constptr, SpatialY); break;
       case 5: processingLoop<2, LoopMasked, R>(regptrs, zero, constptr, SpatialY); break;
       default:
-        if constexpr (!Z) {
+        // the type test itself, not the captured Z (nor a member call): the VS 2017 compiler (v141_xp) does not
+        // take them as a constant inside the lambda (C2131 "read of a variable outside its lifetime", 'this')
+        if constexpr (!std::is_same<R, ZmmReg>::value) {
           switch (ln * 2 + (mode == LoopTail ? 0 : 1)) {
           case 6: processingLoop<3, LoopTail, R>(regptrs, zero, constptr, SpatialY); break;
           case 7: processingLoop<3, LoopMasked, R>(regptrs, zero, constptr, SpatialY); break;
