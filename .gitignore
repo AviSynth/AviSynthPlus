@@ -11,6 +11,7 @@ avisynth-build-win/helpers/*
 !avisynth-build-win/helpers/makesoundtouch.bat
 !avisynth-build-win/helpers/makestrmbase.bat
 !avisynth-build-win/helpers/makedevil.ps1
+!avisynth-build-win/helpers/extract_macos_sdk.py
 !avisynth-build-win/toolchains/
 !avisynth-build-win/release-sample/
 avisynth-build-win/release-sample/*

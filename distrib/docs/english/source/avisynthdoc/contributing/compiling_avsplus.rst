@@ -27,6 +27,8 @@ Related documents:
 * :doc:`visual_studio_cmake_presets` — ``CMakePresets.json``: x64 MSVC and
   ARM64 llvm-mingw builds from the Visual Studio IDE (Open Folder).
 * :doc:`posix` — building and using AviSynth+ on Linux, macOS and BSD.
+* :doc:`cross_macos` — cross-compiling for macOS (arm64, x86_64) on Windows: compile and link
+  checks without a Mac.
 * :doc:`contributing_with_git` — git primer for contributors.
 
 .. contents:: Table of contents

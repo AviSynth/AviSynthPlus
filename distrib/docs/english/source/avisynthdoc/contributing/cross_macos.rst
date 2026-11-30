@@ -1,0 +1,287 @@
+Cross-compiling for macOS on Windows
+====================================
+
+AviSynth+ can be built for macOS on a Windows PC, without a Mac, for Apple silicon (arm64) and for
+Intel Macs (x86_64): the clang of llvm-mingw compiles for the Darwin target, lld's Mach-O flavour
+links, and Apple's ``MacOSX.sdk`` gives the system headers and library stubs. The result is a
+``libavisynth.dylib`` for macOS 11 and later (arm64) or macOS 10.15 and later (x86_64).
+
+What it is good for: checking that the code compiles and links against the current Apple SDK, without
+waiting for a CI run. The first build found a real error that a native build on a current Mac would
+hit too (``cache.cpp`` used ``free``/``realloc`` without ``<cstdlib>``, which the libc++ of the 27.2 SDK
+no longer brings in), and checked the macOS code path of the Expr NEON JIT (``MAP_JIT``) against the
+real headers. The x86_64 build found why the 3.7.6 macOS release had no universal package (see
+`Universal binaries`_).
+
+What it is not: a way to run anything. The output is Mach-O; it needs macOS (QEMU user mode runs Linux
+ELF programs, not macOS ones). Running the tests needs a Mac or a macOS CI runner.
+
+Related documents:
+
+* :doc:`posix` — building natively on Linux, macOS and BSD.
+* :doc:`avsplus_external_deps_guide_manual_arm` — llvm-mingw, also used here.
+* :doc:`release_build_automation` — the Windows dev builds, including Windows on ARM64.
+* :doc:`compiling_avsplus` — the general build guide.
+
+.. contents:: Table of contents
+   :depth: 2
+
+
+History: Macs, their CPUs and AviSynth+
+---------------------------------------
+
++-----------+---------------------------------------------------------------------------------------+
+| When      | What                                                                                  |
++===========+=======================================================================================+
+| 2006      | Apple moves the Mac from PowerPC to Intel. "Universal binary" (one file with code for |
+|           | both CPUs) and Rosetta (runs the other CPU's code) date from here.                    |
++-----------+---------------------------------------------------------------------------------------+
+| 2019      | macOS 10.15 Catalina: 64 bit programs only; the first macOS whose C++ library has     |
+|           | ``std::filesystem`` (the oldest macOS AviSynth+ can target today).                    |
++-----------+---------------------------------------------------------------------------------------+
+| 2020 Mar  | AviSynth+ 3.5.0: native Linux, macOS and BSD support. Macs were Intel only, the Intel |
+|           | SIMD code worked as on Windows.                                                       |
++-----------+---------------------------------------------------------------------------------------+
+| 2020 May  | AviSynth+ 3.6.0: ARM support (Raspberry Pi 4); the Intel SIMD code is switched off on |
+|           | other CPUs, and they get the C code.                                                  |
++-----------+---------------------------------------------------------------------------------------+
+| 2020 Nov  | Apple M1, the first Apple silicon (arm64) Mac, with macOS 11 Big Sur. "Universal 2"   |
+|           | binaries hold x86_64 and arm64 code; Rosetta 2 runs x86_64 programs on arm64 Macs.    |
+|           | AviSynth+ runs natively on them, as C code.                                           |
++-----------+---------------------------------------------------------------------------------------+
+| 2025 Apr  | AviSynth+ 3.7.5 macOS package: universal (arm64 and x86_64), macOS 13.0 and later.    |
+|           | Built in one pass without any SIMD code: both halves were C only, also the Intel one. |
++-----------+---------------------------------------------------------------------------------------+
+| 2025 Jun  | Apple: macOS 26 Tahoe is the last macOS for Intel Macs (versions are named after the  |
+|           | year from now on: 15 Sequoia is followed by 26 Tahoe). Rosetta 2 works fully through  |
+|           | macOS 27; from macOS 28 only for a few older programs (games).                        |
++-----------+---------------------------------------------------------------------------------------+
+| 2025 Nov  | Homebrew 5.0: Intel Macs become Tier 3 (no tested prebuilt packages) from September   |
+|           | 2026, and are dropped in September 2027.                                              |
++-----------+---------------------------------------------------------------------------------------+
+| 2026      | macOS 27: Apple silicon only.                                                         |
++-----------+---------------------------------------------------------------------------------------+
+| 2026 Oct  | AviSynth+ 3.7.6: NEON code for aarch64, switched on automatically. The macOS package  |
+|           | is arm64 only, macOS 15.0 and later: on an Apple silicon Mac, the SIMD choice followed|
+|           | the host CPU, so the x86_64 half got NEON and did not build.                          |
++-----------+---------------------------------------------------------------------------------------+
+| 3.7.7     | Expr NEON JIT. CMake takes the SIMD choice from ``CMAKE_OSX_ARCHITECTURES``: a        |
+|           | universal package is two builds joined with ``lipo``, and each half has its own SIMD  |
+|           | code (NEON and SSE2/AVX2/AVX-512).                                                    |
++-----------+---------------------------------------------------------------------------------------+
+
+Why a universal package is still worth making:
+
+* Intel Macs are still in use. macOS 26 Tahoe gets security updates until about 2028, and older Intel
+  Macs stay on macOS 13-15. Without an x86_64 build, their users can only build from source.
+* `Homebrew <https://brew.sh>`_ (the most used package manager on macOS, run by volunteers: ``brew install
+  <name>`` downloads a prebuilt package or builds it from source, with its dependencies, like
+  ``apt`` on Debian/Ubuntu or MSYS2's ``pacman`` on Windows), the usual fallback, no longer tests or
+  prebuilds for Intel Macs, and drops them in 2027.
+* An x86_64 program running under Rosetta 2 on an Apple silicon Mac (an older Intel-only tool, an x86_64
+  ffmpeg build) can only load an x86_64 library. A universal library serves both kinds of program, until
+  Rosetta 2 is reduced in macOS 28.
+* One installer for every Mac: nobody has to know which CPU their Mac has.
+* The x86_64 half is no longer C only: it has the same SSE2/AVX2/AVX-512 code as on Windows, which
+  3.7.5's universal package did not have.
+
+When the Intel Macs drop out (after about 2028), an arm64-only package will be enough.
+
+
+What is needed
+--------------
+
++--------------------------+---------------------------------------------------------------------------+
+| Item                     | Notes                                                                     |
++==========================+===========================================================================+
+| llvm-mingw               | ``C:\avsplus_build_deps\llvm-mingw-<date>-ucrt-x86_64``, the same as for  |
+|                          | the Windows ARM64 build. Its ``clang.exe``/``clang++.exe`` have the       |
+|                          | Darwin target built in; its ``ld.lld.exe`` is also the Mach-O linker.     |
++--------------------------+---------------------------------------------------------------------------+
+| Apple's ``MacOSX.sdk``   | From "Command Line Tools for Xcode" (a ``.dmg``), downloaded by you, see  |
+|                          | below. Not part of any toolchain and not in this repository.              |
++--------------------------+---------------------------------------------------------------------------+
+| 7-Zip                    | 21.07 or later (reads ``.dmg``/HFS+, ``.pkg``/xar). Default path          |
+|                          | ``C:\Program Files\7-Zip\7z.exe``.                                        |
++--------------------------+---------------------------------------------------------------------------+
+| Python 3                 | For ``avisynth-build-win\helpers\extract_macos_sdk.py``.                  |
++--------------------------+---------------------------------------------------------------------------+
+| CMake and Ninja          | The Visual Studio generator cannot use another compiler.                  |
++--------------------------+---------------------------------------------------------------------------+
+| Disk space               | About 1 GB for the SDK, 1 GB more in ``%TEMP%`` while extracting.         |
++--------------------------+---------------------------------------------------------------------------+
+
+
+Getting the SDK
+---------------
+
+The SDK is Apple's: it may not be redistributed, so every developer downloads it with their own Apple
+ID, under Apple's terms.
+
+1. Sign in at `developer.apple.com/download/all <https://developer.apple.com/download/all/>`_ (a free
+   Apple ID is enough).
+2. Download **Command Line Tools for Xcode** of the newest version (e.g.
+   ``Command_Line_Tools_27.2.dmg``, about 0.5 GB). The full Xcode ``.xip`` (several GB) has the same
+   SDK, the smaller download is enough.
+
+
+Extracting the SDK
+------------------
+
+::
+
+    python -I avisynth-build-win\helpers\extract_macos_sdk.py D:\Download\Command_Line_Tools_27.2.dmg C:\avsplus_build_deps
+
+It creates ``C:\avsplus_build_deps\MacOSX<version>.sdk`` (``MacOSX27.2.sdk`` from the 27.2 tools)::
+
+    dmg -> Command Line Tools.pkg
+    CLTools_macOSNMOS_SDK.pkg -> Payload
+    pbzx -> cpio
+    cpio -> C:\avsplus_build_deps\MacOSX27.2.sdk
+    files 27943, symlinks resolved 8191, unresolved 1, skipped (names Windows cannot store) 5569
+    done: C:\avsplus_build_deps\MacOSX27.2.sdk
+
+How, and why a script is needed:
+
+* 7-Zip takes ``Command Line Tools.pkg`` out of the ``.dmg``, and the ``Payload`` of the SDK
+  sub-package out of the ``.pkg``. The package has two SDKs: ``CLTools_macOSNMOS_SDK.pkg``, the newest
+  macOS (default), and ``CLTools_macOSLMOS_SDK.pkg``, the previous one (``--sdk LMOS``).
+* The payload is *pbzx*, Apple's chunked xz compression, which 7-Zip cannot read. The script decodes it
+  into a plain cpio archive.
+* The script extracts the cpio archive itself: 7-Zip would write the symlinks as small text files
+  holding the target path, and then e.g. ``Foundation.framework/Headers`` (a symlink to
+  ``Versions/Current/Headers``) would not be a folder. Each symlink becomes hard links to the files of
+  its target: on NTFS they take no space (about 0.9 GB instead of 2.5 GB with copies).
+* Names that Windows cannot store are skipped: all of them are man pages (e.g. ``APR::Base64.3pm``),
+  not needed for building. One symlink of a private framework has no target in the SDK
+  (``Ensemble.framework``); nothing uses it.
+
+Options: ``--sdk NMOS|LMOS``, ``--7z <path of 7z.exe>``. The output folder must not exist yet.
+
+
+The Mach-O linker
+-----------------
+
+lld picks its flavour from the name it is started with: as ``ld64.lld`` it is the Mach-O linker. The
+clang driver looks for ``ld64.lld`` in the folder given with ``-B``. Make a folder with that name and
+the three DLLs ``ld.lld.exe`` needs, as hard links to the files of llvm-mingw (no copies, the llvm-mingw
+folder is not changed). In PowerShell::
+
+    $B = 'C:\avsplus_build_deps\llvm-mingw-20261020-ucrt-x86_64\bin'
+    $D = 'C:\avsplus_build_deps\macos-ld'
+    New-Item -ItemType Directory $D
+    New-Item -ItemType HardLink -Path "$D\ld64.lld.exe" -Target "$B\ld.lld.exe"
+    foreach ($f in 'libLLVM-23.dll', 'libc++.dll', 'libunwind.dll') {
+      New-Item -ItemType HardLink -Path "$D\$f" -Target "$B\$f"
+    }
+    & "$D\ld64.lld.exe" --version
+
+The DLL names follow the llvm-mingw version (``libLLVM-23.dll`` for LLVM 23); ``llvm-objdump -p
+ld.lld.exe`` lists them. Hard links need the same drive; with another drive copy the files.
+
+
+Configure and build
+-------------------
+
+::
+
+    cmake -S . -B avisynth-build-win\bld_macos_arm64 -G Ninja ^
+      -DCMAKE_TOOLCHAIN_FILE=avisynth-build-win\toolchains\clang-macos-arm64.cmake ^
+      -DAVS_MACOS_SDK=C:/avsplus_build_deps/MacOSX27.2.sdk ^
+      -DCMAKE_BUILD_TYPE=Release -DENABLE_PLUGINS=OFF
+    cmake --build avisynth-build-win\bld_macos_arm64 --parallel 8
+
+Output: ``avisynth-build-win\bld_macos_arm64\avs_core\libavisynth.3.7.6.dylib`` (with the
+``libavisynth.dylib`` and ``libavisynth.<so-version>.dylib`` links).
+
+For Intel Macs, the same with ``clang-macos-x86_64.cmake`` and another build folder
+(``bld_macos_x64``); it builds the SSE2/AVX2/AVX-512 code instead of NEON
+(``Target platform not specified; defaulting to Host (x86_64), INTEL_SIMD set ON``).
+
+The toolchain files, in ``avisynth-build-win\toolchains``: ``clang-macos-arm64.cmake`` and
+``clang-macos-x86_64.cmake`` set ``AVS_MACOS_ARCH`` and include ``clang-macos.cmake``:
+
+* ``CMAKE_SYSTEM_NAME Darwin``; ``CMAKE_SYSTEM_PROCESSOR`` and ``CMAKE_OSX_ARCHITECTURES`` = the target
+  CPU; target ``arm64-apple-macos11.0`` or ``x86_64-apple-macos10.15``; ``CMAKE_OSX_SYSROOT`` = the SDK.
+* Deployment target (``AVS_MACOS_MIN``): 11.0 for arm64 (the first macOS on Apple silicon), 10.15 for
+  x86_64 (the oldest one with ``std::filesystem`` in its C++ library). It can be raised, e.g.
+  ``-DAVS_MACOS_MIN=13.0``.
+* Linker flags ``-fuse-ld=lld -B<folder of ld64.lld>``: with ``-fuse-ld=lld`` the driver passes the
+  options lld needs (``-platform_version``, ``-arch``). ``--ld-path`` alone does not work: the driver
+  then assumes an old Apple ``ld64`` and lld stops with "must specify -platform_version".
+* ``llvm-ar``, ``llvm-ranlib``, ``llvm-strip`` of llvm-mingw.
+* Cache variables: ``AVS_LLVM_MINGW_ROOT``, ``AVS_MACOS_SDK``, ``AVS_MACOS_LD`` (the ``ld64.lld.exe``),
+  ``AVS_MACOS_ARCH``, ``AVS_MACOS_MIN``.
+* ``clang-macos-rules.cmake`` (``CMAKE_USER_MAKE_RULES_OVERRIDE``): on a Windows host the Ninja generator
+  writes the install name folder as a Windows path, so the library's own name (``LC_ID_DYLIB``) would
+  be ``@rpath\libavisynth.14.dylib``. A program linked against it would look for that name on the Mac
+  and not find it. The rule writes ``@rpath/`` literally.
+
+NEON is switched on by the build as for any aarch64 target (``Target is aarch64, turn NEON_SIMD ON``).
+
+
+Universal binaries
+------------------
+
+A universal (fat) binary holds an arm64 and an x86_64 build in one file. It cannot be compiled in one
+pass (``-DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"``): the build compiles either the NEON or the Intel
+SIMD code, with per-file flags such as ``-mavx2``, and both halves would get the same. CMake stops
+with a message for such a list. Build each architecture in its own folder, then join them on a Mac::
+
+    lipo -create bld_macos_arm64/avs_core/libavisynth.3.7.6.dylib \
+      bld_macos_x64/avs_core/libavisynth.3.7.6.dylib -output libavisynth.3.7.6.dylib
+
+(llvm-mingw has no ``llvm-lipo``.) The 3.7.5 universal package was a one-pass build without any SIMD
+code: both halves were C only. Since 3.7.6, NEON is switched on automatically. The SIMD choice
+followed the host CPU, so an x86_64 build on an Apple silicon Mac got NEON and failed. Now it follows
+``CMAKE_OSX_ARCHITECTURES``.
+
+
+Checking the result
+-------------------
+
+::
+
+    file avs_core/libavisynth.3.7.6.dylib
+    # Mach-O 64-bit arm64 dynamically linked shared library
+    llvm-nm -u avs_core/libavisynth.3.7.6.dylib
+
+The undefined symbols are what the library takes from macOS; e.g. ``_pthread_jit_write_protect_np``,
+``_sys_icache_invalidate`` and ``_mmap`` show that the Expr JIT's macOS path is built in.
+
+A program against the library, e.g. the Expr test tool of ``helper/expr_jit_check``::
+
+    clang++ --target=arm64-apple-macos11.0 -isysroot C:/avsplus_build_deps/MacOSX27.2.sdk -std=c++17 -O2 ^
+      -I avs_core/include -I avisynth-build-win/bld_macos_arm64/avs_core expr_cmp.cpp ^
+      avisynth-build-win/bld_macos_arm64/avs_core/libavisynth.dylib ^
+      -fuse-ld=lld -B C:/avsplus_build_deps/macos-ld/ -o expr_cmp
+
+
+Limits and notes
+----------------
+
+* Compile and link only; nothing is run. On a Mac the same code builds natively, see :doc:`posix`.
+* lld signs the output ad hoc (``LC_CODE_SIGNATURE``), as macOS on Apple silicon requires. A release
+  package still needs Apple's signing and notarization.
+* Tried: the core with ``ENABLE_PLUGINS=OFF``, arm64 and x86_64 (27.2 SDK, llvm-mingw 20261020 with
+  LLVM 23.1.4). Not tried: the bundled plugins, ``cmake --install`` (llvm-mingw has no
+  ``install_name_tool``).
+* The warnings of such a build (``sprintf`` deprecated in the macOS SDK, ``M_PI`` redefined) are known;
+  a new warning or error is worth a look.
+
+
+Troubleshooting
+---------------
+
+``ld64.lld: error: must specify -platform_version`` / ``missing or unsupported -arch arm64``
+  The driver did not know that the linker is lld: use ``-fuse-ld=lld -B<folder>``, not ``--ld-path``.
+
+``ld64.lld.exe`` does nothing, exit code 127
+  A DLL is missing next to it (``libLLVM-23.dll``, ``libc++.dll``, ``libunwind.dll``).
+
+``extract_macos_sdk.py``: ``[WinError 112]``
+  The disk is full. The SDK takes about 0.9 GB, the temporary cpio archive about 1 GB in ``%TEMP%``.
+
+``error: use of undeclared identifier 'free'`` (or another standard function)
+  A missing standard include that an older libc++ brought in indirectly: add the header (``<cstdlib>``,
+  ``<cstring>``, ``<algorithm>``...) to the source file. The same error would appear on a current Mac.

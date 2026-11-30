@@ -129,6 +129,19 @@ if(NOT HEADERS_ONLY)
   string(TOLOWER "${CMAKE_GENERATOR_PLATFORM}" GEN_PLATFORM_LOWER) # Often holds x64, ARM64, etc.
   string(TOLOWER "${CMAKE_SYSTEM_PROCESSOR}" HOST_ARCH_LOWER) # ninja with ative aarch64 gcc: probably only this exists
 
+  # macOS: the target is CMAKE_OSX_ARCHITECTURES, not the host (e.g. an x86_64 build on an Apple silicon Mac).
+  # The SIMD choice holds for the whole build (NEON or Intel, per-file -mavx2 etc. flags), so one build makes
+  # one architecture; a universal binary is two builds joined with lipo -create.
+  if(APPLE AND CMAKE_OSX_ARCHITECTURES)
+    list(LENGTH CMAKE_OSX_ARCHITECTURES _osx_arch_count)
+    if(_osx_arch_count GREATER 1)
+      message(FATAL_ERROR "CMAKE_OSX_ARCHITECTURES='${CMAKE_OSX_ARCHITECTURES}': build each architecture separately "
+        "(-DCMAKE_OSX_ARCHITECTURES=arm64, then x86_64, in two build folders) and join the results with "
+        "'lipo -create'. The NEON and Intel SIMD code cannot be compiled in one pass.")
+    endif()
+    string(TOLOWER "${CMAKE_OSX_ARCHITECTURES}" HOST_ARCH_LOWER)
+  endif()
+
   # --- DEBUG OUTPUT START ---
   # message(STATUS "--- SIMD Detection Variables ---")
   # message(STATUS "CMAKE_SYSTEM_PROCESSOR (Host Arch): ${CMAKE_SYSTEM_PROCESSOR}")
@@ -170,7 +183,7 @@ if(NOT HEADERS_ONLY)
           # FALLBACK: Target platform is NOT set (Default Configuration), but the Host is Intel-compatible.
           # The default target platform for a multi-config generator on a bare x64 host is x64.
           set(INTEL_SIMD "ON")
-          message(STATUS "Target platform not specified; defaulting to Host (${CMAKE_SYSTEM_PROCESSOR}), INTEL_SIMD set ON.")
+          message(STATUS "Target platform not specified; defaulting to Host (${HOST_ARCH_LOWER}), INTEL_SIMD set ON.")
       endif()
   endif()
   # message(STATUS "Final INTEL_SIMD initial assumption: ${INTEL_SIMD}")

@@ -259,6 +259,13 @@ Build environment:
   avs_core/core/cache.cpp called free and realloc (audio cache) without including <cstdlib>, it compiled only
   because other headers happened to bring it in. Found with a Windows-hosted cross build for macOS arm64
   (llvm-mingw clang, lld Mach-O, the SDK from Apple's Command Line Tools). Existed since 3.7.3 (audio cache).
+- Fix: macOS, x86_64 build on an Apple silicon Mac (the Intel half of a universal package): the SIMD choice
+  followed the host CPU (CMAKE_SYSTEM_PROCESSOR arm64), so NEON was switched on and the build failed for x86_64.
+  CMAKE_OSX_ARCHITECTURES decides now: x86_64 gives the Intel SIMD code, arm64 the NEON code. A list of more
+  than one architecture (arm64;x86_64) stops with a message: the NEON and the Intel code, with their per-file
+  flags, cannot be compiled in one pass; build each architecture in its own folder and join them with
+  lipo -create. (The 3.7.5 universal package was built in one pass without any SIMD code, both halves C only.)
+  Existed since 3.7.6 (NEON switched on automatically).
 - Fix #531: GCC build with LTO (-flto) failed at link time on x86/x64 Linux:
   "inlining failed in call to 'always_inline' prepare_effective_mask_for_row_float_sse41: target specific
   option mismatch". The force-inlined SSE4.1 function, defined in another source file, was called from a

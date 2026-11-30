@@ -444,6 +444,8 @@ to omission.  In these cases, the install step is a little different:
 macOS
 ^^^^^
 
+Without a Mac, the build can be checked from Windows: :doc:`cross_macos`.
+
 | Requires Homebrew:
 | `<https://brew.sh/>`_
 

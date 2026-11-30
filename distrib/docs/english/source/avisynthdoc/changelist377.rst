@@ -93,6 +93,9 @@ Build environment, Interface
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 - Fix: build failed with a current macOS SDK (libc++ of MacOSX 27.2): ``cache.cpp`` used ``free``/``realloc``
   without including ``<cstdlib>``. Found with a Windows-hosted cross build for macOS arm64.
+- Fix: macOS x86_64 build on an Apple silicon Mac failed (NEON was switched on from the host CPU):
+  ``CMAKE_OSX_ARCHITECTURES`` picks the SIMD code now. A universal binary is two builds joined with
+  ``lipo -create``; a one-pass ``arm64;x86_64`` build stops with a message saying so.
 - Fix: GCC build with LTO (link-time optimization) failed with "inlining failed in call to 'always_inline'
   ... target specific option mismatch" in the SSE4.1 Overlay/Layer mask row preparation (x86/x64).
   (`issue #531 <https://github.com/AviSynth/AviSynthPlus/issues/531>`_)
@@ -492,6 +495,10 @@ Documentation
 - New: :doc:`Full Windows release build (make_release.bat) <contributing/release_full_build>`: the release
   installers, files-only pack, PDB files and checksums in one run, with all dependencies (DevIL and its image
   libraries, SoundTouch, the DirectShow base classes) built from pinned sources; version bump and tagging order.
+- New: :doc:`Cross-compiling for macOS on Windows <contributing/cross_macos>`: compile and link
+  checks without a Mac, with llvm-mingw's clang, lld's Mach-O linker and Apple's SDK from the Command Line Tools
+  (downloaded with your own Apple ID; ``helpers\extract_macos_sdk.py`` extracts it). Toolchain file
+  ``avisynth-build-win\toolchains\clang-macos-arm64.cmake``.
 - :doc:`Resize <corefilters/resize>`: ``UserDefined2Resize`` links the external tool SincDownsizeCoeffs
   (by DTL), which computes ``b``, ``c`` and ``s`` from the downsize ratio and the overshoot of the source.
 
