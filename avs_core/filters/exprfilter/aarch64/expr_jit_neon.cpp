@@ -249,6 +249,48 @@ private:
   int xRampReg = -1; // int32 { 0, 1, 2, 3 }
   bool usesMath = false;
   bool insideGroup = false; // body(): every relative load of the group is inside the row
+
+  // Shared source rows (8/16 bit relative loads).
+  // A kernel reads the same source row at several dx: a 5x5 box loads each of its 5 rows 5 times.
+  // Loaded one by one, every load widens its pixels to float again (8 bit, two lanes: ldr, uxtl,
+  // uxtl, uxtl2, ucvtf, ucvtf), and that widening, not the arithmetic, sets the speed of 8/16 bit
+  // kernels. Instead, in the inside-the-row body, each such row is loaded and converted once per
+  // group, at the start of the body: nv float vectors holding the pixels x + lo .. x + lo + 4*nv - 1
+  // (all the dx of the row plus the group width). A load at dx is then, per lane, one ext of two
+  // neighbouring vectors (pixel offset k = 4*lane + dx - lo: vectors k/4 and k/4+1, shifted by
+  // k%4 elements), or a mov when k is a multiple of 4. The scale_inputs conversion and the :k row
+  // filler (source row off screen) are applied once to the row vectors too.
+  // The window is extended to the left (lo <= smallest dx) so that it ends exactly at the last
+  // pixel needed: nothing is read past it, which matters on the last row when pitch == width;
+  // groupBody's inside test covers the whole window.
+  // Key: (clip, dy, border mode, load type, conversion, filler). Only rows with two or more loads,
+  // and only as many as fit in the registers left after the stack and the math scratch (they take
+  // precedence over cached constants); the others load as before. Float rows are not shared (not
+  // tried: a float load is a plain ldr, nothing to save but the load itself).
+  // RPi 5, 1080p 8 bit: box5 16.8 -> 11.7..12.7 ms (1.44-1.68x), Sobel 11.0 -> 8.6..9.1 (1.26-1.45x).
+  struct HoistedRow {
+    int clip, dy, bc;
+    uint32_t op;
+    ExprLoadConv conv;
+    float filler;
+    int minDx, maxDx, loads;
+    int lo, nv;
+    std::vector<int> regs;
+  };
+  std::vector<HoistedRow> hoisted;
+
+  static bool sameRow(const HoistedRow& h, const ExprOp& op) {
+    return h.clip == op.e.ival && h.dy == op.dy && h.bc == op.bc && h.op == op.op
+      && h.conv.sub == op.conv.sub && h.conv.mul == op.conv.mul && h.conv.add == op.conv.add
+      && h.conv.add_uv == op.conv.add_uv && (op.bc != borderConstant || h.filler == op.filler);
+  }
+
+  const HoistedRow* findHoisted(const ExprOp& op) const {
+    for (const HoistedRow& h : hoisted)
+      if (sameRow(h, op) && !h.regs.empty())
+        return &h;
+    return nullptr;
+  }
   std::vector<int> mathRegs; // scratch of the math functions
   bool saveFp = false;
 
@@ -319,6 +361,31 @@ private:
       mathRegs.push_back(pool[used++]);
     if (usesX)
       xRampReg = pool[used++];
+
+    // 8/16 bit source rows with at least two relative loads, as many as fit
+    for (const ExprOp& op : ops) {
+      if (op.op != opLoadRelSrc8 && op.op != opLoadRelSrc16)
+        continue;
+      HoistedRow* h = nullptr;
+      for (HoistedRow& c : hoisted)
+        if (sameRow(c, op)) h = &c;
+      if (!h) {
+        hoisted.push_back({ op.e.ival, op.dy, op.bc, op.op, op.conv, op.filler, op.dx, op.dx, 0, 0, 0, {} });
+        h = &hoisted.back();
+      }
+      h->minDx = std::min(h->minDx, op.dx);
+      h->maxDx = std::max(h->maxDx, op.dx);
+      h->loads++;
+    }
+    for (HoistedRow& h : hoisted) {
+      const int hi = h.maxDx + 4 * lanes; // one past the last pixel
+      h.nv = (hi - h.minDx + 3) / 4;
+      h.lo = hi - 4 * h.nv; // extended to the left: nothing read past the last pixel needed
+      if (h.loads < 2 || used + h.nv > POOL_SIZE)
+        continue;
+      for (int k = 0; k < h.nv; k++)
+        h.regs.push_back(pool[used++]);
+    }
     for (uint32_t bits : wanted)
       if (used < POOL_SIZE && !constants.count(bits))
         constants[bits] = pool[used++];
@@ -524,6 +591,19 @@ private:
 
   void loadRelative(const ExprOp& op, int ln) {
     const Item r = push(ln);
+    if (insideGroup) {
+      if (const HoistedRow* h = findHoisted(op)) {
+        for (int i = 0; i < ln; i++) {
+          const int k = 4 * i + op.dx - h->lo; // first pixel of lane i in the row window
+          const V a{ h->regs[k / 4] };
+          if (k % 4 == 0)
+            e.mov(V{ r[i] }, a);
+          else
+            e.ext(V{ r[i] }, a, V{ h->regs[k / 4 + 1] }, 4 * (k % 4));
+        }
+        return;
+      }
+    }
     const int bytesPerPixel = op.op == opLoadRelSrc8 ? 1 : op.op == opLoadRelSrc16 ? 2 : 4;
     const Row* row = op.dy != 0 ? findRow(op) : nullptr;
     loadPointer(RWPTR_START_OF_INPUTS + op.e.ival);
@@ -623,16 +703,24 @@ private:
   // inside the row, then the body without the per load tests and border handling, else the
   // body with them (the body is generated twice).
   void groupBody(int group) {
-    int minDx = 0, maxDx = 0;
+    // every load reads pixels x + lo .. x + hi - 1: a plain load dx .. dx + group - 1,
+    // a hoisted row its whole window
+    int lo = 0, hi = 0;
     bool any = false;
-    for (const ExprOp& op : ops)
-      if (isRelativeLoad(op.op) && op.dx != 0) {
-        minDx = any ? std::min(minDx, op.dx) : op.dx;
-        maxDx = any ? std::max(maxDx, op.dx) : op.dx;
-        any = true;
-      }
-    // inside when 0 <= x + minDx and x + maxDx <= planewidth - group
-    const long long room = (long long)planewidth - group - (maxDx - minDx);
+    for (const ExprOp& op : ops) {
+      if (!isRelativeLoad(op.op))
+        continue;
+      const HoistedRow* h = findHoisted(op);
+      if (!h && op.dx == 0)
+        continue;
+      const int l = h ? h->lo : op.dx, r = h ? h->lo + 4 * h->nv : op.dx + group;
+      lo = any ? std::min(lo, l) : l;
+      hi = any ? std::max(hi, r) : r;
+      any = true;
+    }
+    const int minDx = lo;
+    // inside when 0 <= x + lo and x + hi <= planewidth
+    const long long room = (long long)planewidth - (hi - lo);
     if (!any || room < 0) {
       body(lanes);
       return;
@@ -652,8 +740,77 @@ private:
     e.bind(done);
   }
 
+  // the hoisted rows' vectors, converted (the inside-the-row body only)
+  void loadHoistedRows() {
+    for (const HoistedRow& h : hoisted) {
+      if (h.regs.empty())
+        continue;
+      const int bpp = h.op == opLoadRelSrc8 ? 1 : 2;
+      loadPointer(RWPTR_START_OF_INPUTS + h.clip);
+      const Row* row = nullptr;
+      if (h.dy != 0) {
+        for (const Row& c : rows)
+          if (c.clip == h.clip && c.dy == h.dy && c.bc == h.bc) row = &c;
+        e.ldr(xtmp, a64::sp, row->slot);
+        e.add(xptr, xptr, xtmp);
+      }
+      if (h.lo != 0)
+        addConstant(xptr, xptr, h.lo * bpp);
+      std::vector<V> R;
+      for (int r : h.regs) R.push_back(V{ r });
+      // chunks of 16, 8 or 4 bytes through vtmp
+      int j = 0;
+      while (j < h.nv) {
+        const int left = h.nv - j; // vectors still to fill
+        const int offset = 4 * j * bpp;
+        if (bpp == 1 && left >= 4) {
+          e.ldr(a64::Q128, vtmp, xptr, offset);
+          e.uxtl2(R[j + 2], vtmp, a64::B8);
+          e.uxtl(vtmp, vtmp, a64::B8);
+          e.uxtl(R[j], vtmp, a64::H16);
+          e.uxtl2(R[j + 1], vtmp, a64::H16);
+          e.uxtl2(R[j + 3], R[j + 2], a64::H16);
+          e.uxtl(R[j + 2], R[j + 2], a64::H16);
+          j += 4;
+        }
+        else if (left >= 2) {
+          e.ldr(bpp == 1 ? a64::D64 : a64::Q128, vtmp, xptr, offset);
+          if (bpp == 1)
+            e.uxtl(vtmp, vtmp, a64::B8);
+          e.uxtl(R[j], vtmp, a64::H16);
+          e.uxtl2(R[j + 1], vtmp, a64::H16);
+          j += 2;
+        }
+        else {
+          e.ldr(bpp == 1 ? a64::S32 : a64::D64, vtmp, xptr, offset);
+          if (bpp == 1)
+            e.uxtl(vtmp, vtmp, a64::B8);
+          e.uxtl(R[j], vtmp, a64::H16);
+          j += 1;
+        }
+      }
+      for (int k = 0; k < h.nv; k++)
+        e.ucvtf(R[k], R[k]);
+      for (int k = 0; k < h.nv; k++) {
+        const V a = R[k];
+        if (h.conv.sub != 0.0f) e.fsub(a, a, constant(floatBits(h.conv.sub)));
+        if (h.conv.mul != 1.0f) e.fmul(a, a, constant(floatBits(h.conv.mul)));
+        if (h.conv.add != 0.0f) e.fadd(a, a, constant(floatBits(h.conv.add)));
+        if (h.conv.add_uv != 0.0f) e.fadd(a, a, constant(floatBits(h.conv.add_uv)));
+      }
+      if (row && h.bc == borderConstant) { // source row off screen: all filler
+        e.add(xtmp, a64::sp, row->slot + 8);
+        e.ld1r4s(vtmp, xtmp);
+        for (int k = 0; k < h.nv; k++)
+          e.bif(R[k], constant(floatBits(h.filler)), vtmp);
+      }
+    }
+  }
+
   // one group of ln lanes at the current pointers
   void body(int ln) {
+    if (insideGroup)
+      loadHoistedRows();
     for (const ExprOp& op : ops) {
       switch (op.op) {
       case opLoadSrc8:

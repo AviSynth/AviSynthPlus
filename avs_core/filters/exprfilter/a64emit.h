@@ -137,6 +137,8 @@ public:
   void bsl(V d, V n, V m) { vvv(0x6E601C00, d, n, m); }  // d = d ? n : m
   void bit(V d, V n, V m) { vvv(0x6EA01C00, d, n, m); }  // m ? n : d
   void bif(V d, V n, V m) { vvv(0x6EE01C00, d, n, m); }  // m ? d : n
+  // bytes n[bytes..15] then m[0..bytes-1]: n:m shifted down by 'bytes' bytes
+  void ext(V d, V n, V m, int bytes) { chk(bytes, 0, 15); vvv(0x6E000000 | (uint32_t)bytes << 11, d, n, m); }
   void mov(V d, V n) { orr(d, n, n); }
   void mvn(V d, V n) { vv(0x6E205800, d, n); }
 
