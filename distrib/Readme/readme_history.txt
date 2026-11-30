@@ -9,30 +9,43 @@ For online documentation check https://avisynthplus.readthedocs.io/en/latest/
 Actual:
 https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/changelist377.html
 
-20261128 3.7.6.r50xx (pre 3.7.7)
+20261130 3.7.6.r50xx (pre 3.7.7)
 --------------------------------
-- Expr on x64 AVX-512 CPUs: AVX-512 (zmm) JIT code, 16 pixels per register: 1.6-2.3x faster (memory bound float: equal).
-- Expr on aarch64 (Linux, Windows on ARM64): NEON JIT code instead of the C interpreter: 4-9x faster for simple
-  expressions, 12-35x for relative pixel kernels (Raspberry Pi 5). Details: "Expr, aarch64" below.
-- SSRC no longer leaks memory on seeking (existed since 2003)
-- Frame cache: two filters reading the same clip a few frames apart are cached again, e.g. a ScriptClip switching
-  between a TDecimate and a ChangeFPS branch of one source (regression of 3.7.6, r5024 still slow after a few
-  switches). Details: "Frame cache sizing" and the bugfix below.
-- Prefetch right after a source read by two filters a few frames apart prefetches again (r5024: 8x slower than
-  3.7.6). Details: "Prefetch" below.
+TL;DR, the most important changes since r5024 (details below):
+- Expr, new JIT code generators:
+  - aarch64 (Linux, Windows on ARM64): NEON JIT instead of the C interpreter, for everything the x86 JIT handles;
+    4-9x faster for simple expressions, 12-35x for relative pixel kernels (Raspberry Pi 5). The math functions
+    give exactly the x86 AVX2 results. Details: "Expr, aarch64" below.
+  - x64 AVX-512 CPUs: AVX-512 (zmm) JIT code, 16 pixels per register: 1.6-2.3x faster (memory bound float: equal).
+- Audio filters no longer serialize Prefetch (MT_NICE_FILTER with a GetAudio lock instead of MT_SERIALIZED):
+  ResampleAudio, Normalize, GetChannel, ConvertToMono, MergeChannels, MixAudio, EnsureVBRMP3Sync (regression of
+  3.7.3), about 5.5x quicker after a Prefetch(8) video chain; the same for SSRC, SuperEQ, TimeStretch (4-6x),
+  ChangeFPS (up to 6x) and WriteFile/Compare (about 4x). SSRC, SuperEQ and TimeStretch keep a 4 second output
+  history: a second reader (an audio visualizer under Prefetch) gets the same samples without a restart (SuperEQ
+  80.5 s -> 12.7 s).
+  Srestore and other stateful runtime scripts: put Prefetch before them, see below.
+- Audio correctness:
+  - SSRC no longer leaks memory on seeking, and after a seek its audio is the same as a sequential read (it was
+    shifted by up to one input sample); no uninitialized reads (existed since 2003).
+  - SuperEQ after a seek, and SuperEQ and TimeStretch with two readers: the audio is bit-identical to a sequential
+    read (SuperEQ restarted on every request after the first seek, since 2003; TimeStretch differed in 94% of the
+    bytes with two readers).
+  - Loop, SelectRangeEvery: the audio follows the video when a frame is not a whole number of samples (29.97 fps
+    at 48000 Hz) and no longer depends on how it is requested; Dissolve with overlap 0: the last sample of the
+    first clip. ResampleAudio: undefined behaviour (overlapping memcpy) removed.
+  - Crash or wrong samples with two threads reading audio (an audio visualizer under Prefetch and the host): the
+    audio cache (since 3.7.3) and ConvertAudioToFloat and the other sample type conversions (since AviSynth+ MT).
+- Frame cache and Prefetch: two filters reading the same clip a few frames apart are cached again, e.g. a
+  ScriptClip switching between a TDecimate and a ChangeFPS branch of one source (regression of 3.7.6, r5024 still
+  slow after a few switches); Prefetch right after such a source prefetches again (r5024: 8x slower than 3.7.6).
+  Details: "Frame cache sizing", "Prefetch" and the bugfixes below.
 - Subtitle, Text and other in-place filters on 4:2:0/4:2:2/4:1:1 no longer copy the whole frame on every frame
   (regression of 3.7.6): a cache that is never hit shrinks to 0. Three Subtitles on 1080p YV12: 3.7.5 0.27 ms,
   3.7.6 0.79 ms, r5024 1.0 ms, now 0.30 ms per frame. Subtitle prepares its chroma mask rows once.
-- Loop: the audio follows the video when a frame is not a whole number of samples (29.97 fps at 48000 Hz), and no
-  longer depends on how it is requested. DeleteFrame with a repeated frame number deletes all the listed frames.
-  Dissolve with overlap 0: the last sample of the first clip no longer depends on the request. Details below.
-  SelectRangeEvery audio: the same, each selected range follows its frames, for any request size.
-- DeleteFrame, DuplicateFrame: a frame number outside the clip is ignored (it deleted/duplicated the last or first
-  frame).
-- ChangeFPS no longer makes Prefetch single threaded: a Prefetch(8) chain with ChangeFPS is up to 6x quicker.
-  The same for ResampleAudio, Normalize, GetChannel, ConvertToMono, MergeChannels, MixAudio, EnsureVBRMP3Sync after
-  the video filters (regression of 3.7.3), about 5.5x, and for WriteFile (WriteFileIf..) and Compare, about 4x.
-  Srestore and other stateful runtime scripts: put Prefetch before them, see below.
+- DeleteFrame with a repeated frame number deletes all the listed frames; DeleteFrame, DuplicateFrame: a frame
+  number outside the clip is ignored (it deleted/duplicated the last or first frame).
+- Expr, C path (aarch64 before the NEON JIT, optSSE2=false, asin/acos/atan): "pow 3" at the deepest point of an
+  expression wrote past the evaluation stack (crash or memory corruption), existed since 2017.
 
 20261123 3.7.6.r5024 (pre 3.7.7)
 --------------------------------

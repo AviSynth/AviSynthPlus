@@ -5,11 +5,24 @@ TL;DR
 ~~~~~
 The most important changes since 3.7.6; details in the sections below.
 
-- Frame cache and Prefetch: AvsPmod bookmarks are cached again (regression of 3.7.6), stepping back after playing
+- Expr, new JIT code: NEON on aarch64 (Linux, Windows on ARM64) instead of the C interpreter, 4-9x faster for
+  simple expressions and 12-35x for relative pixel kernels (Raspberry Pi 5), the math functions give exactly the
+  x86 AVX2 results; 
+- Expr, new JIT code: AVX-512 (zmm) on x64 AVX-512 CPUs, 1.6-2.3x faster than AVX2.
+- Audio filters no longer serialize ``Prefetch`` (``MT_NICE_FILTER`` with a ``GetAudio`` lock instead of
+  ``MT_SERIALIZED``): ResampleAudio, Normalize, GetChannel, ConvertToMono, MergeChannels, MixAudio,
+  EnsureVBRMP3Sync (regression of 3.7.3), SSRC, SuperEQ, TimeStretch, and ChangeFPS, WriteFile, Compare: 4-6x
+  quicker after a ``Prefetch(8)`` video chain. SSRC, SuperEQ and TimeStretch serve a second reader (an audio
+  visualizer under ``Prefetch``) from a 4 second output history, without a restart.
+- Audio correctness: SSRC no longer leaks memory on seeking (existed since 2003); SSRC and SuperEQ give the same
+  audio after a seek as a sequential read, SuperEQ and TimeStretch also with two readers; Loop, SelectRangeEvery
+  and Dissolve audio follow the video for any request size (29.97 fps at 48000 Hz); ``Tone()`` no longer depends on
+  the request size; crashes or wrong samples with two threads reading audio (audio cache, sample type
+  conversions) fixed.
+- Frame cache and Prefetch: AvsPmod bookmarks are cached again but even better (regression of 3.7.6), stepping back after playing
   no longer eats memory (#379), Prefetch follows any constant step (SelectEven, playing backward), random seeking is quicker,
   two filters reading one source a few frames apart (ScriptClip switching between a TDecimate and a ChangeFPS branch)
   are cached again (regression of 3.7.6); Subtitle and Text on 4:2:0/4:2:2 no longer copy the frame (3.7.6 regression).
-- SSRC no longer leaks memory on seeking (existed since 2003).
 - Non-ASCII names on a non-UTF-8 code page work again: autoload of ``.avsi`` files (#462), ``LoadPlugin`` from a
   folder like ``C:\Videók\`` (regressions of 3.7.6); ``ScriptDir``/``ScriptName`` were cut on CJK and UTF-8 code pages.
 - Crash fixes: conversions to 32 bit float (AVX2) on narrow clips, closing a script with ``Prefetch``, YUVA to RGB on
