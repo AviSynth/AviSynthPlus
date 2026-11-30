@@ -66,6 +66,13 @@ Additions, changes:
     sin, cos, pow, log                              Y8 8.1 -> 4.65   Y32 7.1 -> 4.5
     x y + 2 /                                       Y8 0.72 -> 0.45  Y32 1.61 -> 1.69 (memory bound, within noise)
     medium (mul, add, abs, max, min, div)           Y8 1.62 -> 1.0   Y32 1.60 -> 1.66 (within noise)
+  Opmask use vs vector masks (zmm, same machine, ms per frame): compares/and/or/?: Y8 0.90 -> 0.63,
+  xor/not 1.30 -> 0.91, sgn 0.73 -> 0.57, atan2 1.16 -> 1.06, pow/exp/log/tan 5.22 -> 4.99; Y32 memory bound,
+  within noise; Dogway's ex_edge("kirsch") Y8/Y16 -14..-18%.
+  Real filters, Dogway's ExTools (ms per frame, AVX2 -> AVX-512 with opmasks): ex_median 2.8 -> 1.2-1.4 (2.0-2.4x),
+  ex_boxblur(2), ex_expand(2), ex_smooth() 1.6-2.0 -> 1.0-1.2 for Y8/Y16 (1.55-1.7x), Y32 1.1-1.25x,
+  ex_edge sobel/kirsch 1.35-1.55x, ex_bilateral 14 -> 10 (1.35-1.45x). Relative pixels (5x5 box, 3x3 Sobel) in
+  every border mode (:c :m :r :k :w): 1.25-1.75x, the modes within a few % of each other.
   jitasm: EVEX encoding (xmm/ymm/zmm 0..31, opmask registers k0..k7, {k}{z} masking), zmm register allocation and
   32 vector registers; checked against ml64 (helper/expr_jit_check/evex_test, 4023 instruction forms).
 - Expr JIT internals: the single and dual register code paths (SSE2, AVX2) are one lane generic code; the last pixel
