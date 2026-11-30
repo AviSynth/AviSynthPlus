@@ -91,6 +91,8 @@ Additions, changes
 
 Build environment, Interface
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+- Fix: build failed with a current macOS SDK (libc++ of MacOSX 27.2): ``cache.cpp`` used ``free``/``realloc``
+  without including ``<cstdlib>``. Found with a Windows-hosted cross build for macOS arm64.
 - Fix: GCC build with LTO (link-time optimization) failed with "inlining failed in call to 'always_inline'
   ... target specific option mismatch" in the SSE4.1 Overlay/Layer mask row preparation (x86/x64).
   (`issue #531 <https://github.com/AviSynth/AviSynthPlus/issues/531>`_)

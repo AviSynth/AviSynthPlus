@@ -252,6 +252,10 @@ Build environment:
   has /EHsc, the targets add /EHa. The Visual Studio generator merges both into one project setting and hid it.
   /EHsc is removed from CMAKE_CXX_FLAGS after project() for MSVC-like compilers; all targets (core and plugins) keep
   /EHa only. Found with the CMake build of AVSMeter, which got the same two fixes.
+- Fix: the build failed with a current macOS SDK (MacOSX 27.2, its libc++ includes fewer headers transitively):
+  avs_core/core/cache.cpp called free and realloc (audio cache) without including <cstdlib>, it compiled only
+  because other headers happened to bring it in. Found with a Windows-hosted cross build for macOS arm64
+  (llvm-mingw clang, lld Mach-O, the SDK from Apple's Command Line Tools). Existed since 3.7.3 (audio cache).
 - Fix #531: GCC build with LTO (-flto) failed at link time on x86/x64 Linux:
   "inlining failed in call to 'always_inline' prepare_effective_mask_for_row_float_sse41: target specific
   option mismatch". The force-inlined SSE4.1 function, defined in another source file, was called from a

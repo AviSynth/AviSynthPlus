@@ -40,6 +40,7 @@
 #include <cassert>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib> // free, realloc (audio cache)
 
 #ifdef X86_32
 #include <mmintrin.h>
