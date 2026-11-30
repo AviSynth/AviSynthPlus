@@ -497,8 +497,13 @@ Documentation
   libraries, SoundTouch, the DirectShow base classes) built from pinned sources; version bump and tagging order.
 - New: :doc:`Cross-compiling for macOS on Windows <contributing/cross_macos>`: compile and link
   checks without a Mac, with llvm-mingw's clang, lld's Mach-O linker and Apple's SDK from the Command Line Tools
-  (downloaded with your own Apple ID; ``helpers\extract_macos_sdk.py`` extracts it). Toolchain file
-  ``avisynth-build-win\toolchains\clang-macos-arm64.cmake``.
+  (downloaded with your own Apple ID; ``helpers\extract_macos_sdk.py`` extracts it). Toolchain files
+  ``avisynth-build-win\toolchains\clang-macos-arm64.cmake`` and ``clang-macos-x86_64.cmake``.
+- New: ``build_release.bat`` builds macOS too (``BUILD_MACOS``): arm64 and x86_64 with the plugins
+  (TimeStretch with static SoundTouch, ImageSeq with the static DevIL chain: ``makesoundtouch.bat``,
+  ``makedevil.ps1 -Target macos-arm64 / macos-x86_64``), joined into a universal
+  ``..._macOS_10.15+_universal-filesonly.tar.xz`` in the layout of the official macOS packages
+  (``helpers\macho_lipo.py``, ``helpers\make_macos_package.py``).
 - :doc:`Resize <corefilters/resize>`: ``UserDefined2Resize`` links the external tool SincDownsizeCoeffs
   (by DTL), which computes ``b``, ``c`` and ``s`` from the downsize ratio and the overshoot of the source.
 

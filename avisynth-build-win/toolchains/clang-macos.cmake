@@ -60,6 +60,13 @@ set(CMAKE_CXX_COMPILER_TARGET ${_avs_target})
 set(CMAKE_AR     "${_avs_bin}/llvm-ar.exe"     CACHE FILEPATH "")
 set(CMAKE_RANLIB "${_avs_bin}/llvm-ranlib.exe" CACHE FILEPATH "")
 set(CMAKE_STRIP  "${_avs_bin}/llvm-strip.exe"  CACHE FILEPATH "")
+# install_name_tool: CMake's Darwin setup requires it once an assembler language is enabled (e.g. libjpeg-turbo's
+# NASM code), and cmake --install uses it. llvm-objcopy is llvm-install-name-tool when started under that name:
+# a hard link install_name_tool.exe next to ld64.lld (see the cross-compiling for macOS docs).
+get_filename_component(_avs_ld_dir "${AVS_MACOS_LD}" DIRECTORY)
+if(EXISTS "${_avs_ld_dir}/install_name_tool.exe")
+  set(CMAKE_INSTALL_NAME_TOOL "${_avs_ld_dir}/install_name_tool.exe" CACHE FILEPATH "")
+endif()
 
 set(CMAKE_OSX_SYSROOT "${AVS_MACOS_SDK}" CACHE PATH "")
 set(CMAKE_OSX_DEPLOYMENT_TARGET "${AVS_MACOS_MIN}" CACHE STRING "")
@@ -72,10 +79,17 @@ set(CMAKE_EXE_LINKER_FLAGS_INIT    "-fuse-ld=lld -B${_avs_ld_dir}/")
 set(CMAKE_SHARED_LINKER_FLAGS_INIT "-fuse-ld=lld -B${_avs_ld_dir}/")
 set(CMAKE_MODULE_LINKER_FLAGS_INIT "-fuse-ld=lld -B${_avs_ld_dir}/")
 
+# The install prefix is compiled into the core: the system plugin folder is
+# <prefix>/lib/avisynth (avisynth_conf.h). CMake's default on a Windows host would be
+# "C:/Program Files (x86)/AviSynth+"; /usr/local is what the macOS packages use.
+set(CMAKE_INSTALL_PREFIX "/usr/local" CACHE PATH "Install prefix on the Mac (plugin folder: <prefix>/lib/avisynth)")
+
 # install names: "@rpath/", not the "@rpath\" the generator writes on a Windows host
 set(CMAKE_USER_MAKE_RULES_OVERRIDE "${CMAKE_CURRENT_LIST_DIR}/clang-macos-rules.cmake")
 
-set(CMAKE_FIND_ROOT_PATH "${AVS_MACOS_SDK}")
+# libraries are searched only under these roots: the SDK, plus whatever is given on the command line
+# (-DCMAKE_FIND_ROOT_PATH=<prefix of the static dependencies>, e.g. the DevIL chain)
+list(APPEND CMAKE_FIND_ROOT_PATH "${AVS_MACOS_SDK}")
 set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
 set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
 set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)

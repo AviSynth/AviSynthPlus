@@ -171,6 +171,7 @@ folder is not changed). In PowerShell::
     $D = 'C:\avsplus_build_deps\macos-ld'
     New-Item -ItemType Directory $D
     New-Item -ItemType HardLink -Path "$D\ld64.lld.exe" -Target "$B\ld.lld.exe"
+    New-Item -ItemType HardLink -Path "$D\install_name_tool.exe" -Target "$B\llvm-objcopy.exe"
     foreach ($f in 'libLLVM-23.dll', 'libc++.dll', 'libunwind.dll') {
       New-Item -ItemType HardLink -Path "$D\$f" -Target "$B\$f"
     }
@@ -178,6 +179,11 @@ folder is not changed). In PowerShell::
 
 The DLL names follow the llvm-mingw version (``libLLVM-23.dll`` for LLVM 23); ``llvm-objdump -p
 ld.lld.exe`` lists them. Hard links need the same drive; with another drive copy the files.
+
+``install_name_tool.exe`` is the same trick: ``llvm-objcopy`` works as ``llvm-install-name-tool``
+when started under that name. CMake's Darwin setup requires it as soon as a project enables an
+assembler language (libjpeg-turbo's NASM code, in the DevIL chain), and ``cmake --install`` uses it.
+The toolchain picks it up from the folder of ``ld64.lld``.
 
 
 Configure and build
@@ -212,12 +218,75 @@ The toolchain files, in ``avisynth-build-win\toolchains``: ``clang-macos-arm64.c
 * ``llvm-ar``, ``llvm-ranlib``, ``llvm-strip`` of llvm-mingw.
 * Cache variables: ``AVS_LLVM_MINGW_ROOT``, ``AVS_MACOS_SDK``, ``AVS_MACOS_LD`` (the ``ld64.lld.exe``),
   ``AVS_MACOS_ARCH``, ``AVS_MACOS_MIN``.
+* ``CMAKE_INSTALL_PREFIX`` ``/usr/local``: the prefix is compiled into the core, its system plugin
+  folder is ``<prefix>/lib/avisynth``. CMake's default on a Windows host would be
+  ``C:/Program Files (x86)/AviSynth+``.
+* Libraries are searched only in the SDK and in the folders given with ``-DCMAKE_FIND_ROOT_PATH``
+  (the prefixes of the static dependencies).
 * ``clang-macos-rules.cmake`` (``CMAKE_USER_MAKE_RULES_OVERRIDE``): on a Windows host the Ninja generator
   writes the install name folder as a Windows path, so the library's own name (``LC_ID_DYLIB``) would
   be ``@rpath\libavisynth.14.dylib``. A program linked against it would look for that name on the Mac
   and not find it. The rule writes ``@rpath/`` literally.
 
 NEON is switched on by the build as for any aarch64 target (``Target is aarch64, turn NEON_SIMD ON``).
+
+
+Plugins and their dependencies
+------------------------------
+
+The bundled plugins that make sense on macOS: ConvertStacked and Shibatch (no dependencies),
+TimeStretch (SoundTouch) and ImageSeq (DevIL). DirectShowSource and VDubFilter are Windows only. Both
+dependencies are built from source here, statically, for each architecture:
+
+* SoundTouch: ``avisynth-build-win\helpers\makesoundtouch.bat`` builds the macOS arm64 and x86_64
+  libraries too, when the SDK exists: ``C:\avsplus_build_deps\macos-arm64``, ``macos-x86_64``.
+* DevIL and its image libraries (zlib-ng, xz, libjpeg-turbo, libpng, jbigkit, libdeflate, lerc, zstd,
+  libtiff, libsquish, JasPer): ``avisynth-build-win\helpers\makedevil.ps1 -Target macos-arm64`` and
+  ``-Target macos-x86_64``, from the same pinned sources as the Windows builds:
+  ``C:\avsplus_build_deps\devil-macos-arm64``, ``devil-macos-x86_64``. ImageSeq then contains DevIL,
+  as in the official macOS package: no library outside macOS is needed. Two macOS specific settings:
+  libsquish without its SSE2 code on arm64 (its CMake file adds ``-msse2`` for every non-Windows
+  target), and libjpeg-turbo's x86 SIMD code needs NASM (without it on ``PATH`` it is built without
+  SIMD).
+
+A plugin build passes the static libraries as for the Windows ARM64 build, e.g. for ImageSeq
+``-DIL_LIBRARIES=<the whole chain>``, ``-DILU_LIBRARIES``, ``-DIL_INCLUDE_DIR``,
+``-DCMAKE_CXX_FLAGS=-DIL_STATIC_LIB``; ``build_release.bat`` below does all of it.
+
+
+The macOS package in build_release.bat
+--------------------------------------
+
+``avisynth-build-win\build_release.bat`` builds macOS next to the Windows variants (switch
+``BUILD_MACOS``, on by default; skipped with a warning when the SDK, ``ld64.lld`` or Python is
+missing). Only the macOS step::
+
+    set BUILD_XP=0& set BUILD_CLANG=0& set BUILD_V145=0& set BUILD_WIN7=0& set BUILD_ARM64=0
+    call avisynth-build-win\build_release.bat
+
+It builds arm64 and x86_64 (``bld_macos_arm64``, ``bld_macos_x86_64``), with TimeStretch and ImageSeq
+when their dependencies exist for both, then ``helpers\make_macos_package.py`` writes
+``AviSynthPlus_<build>_macOS_10.15+_universal-filesonly.tar.xz`` into the build's folder, in the
+layout of the official macOS packages::
+
+    usr/local/lib/libavisynth.3.7.6.dylib          universal (x86_64 + arm64)
+    usr/local/lib/libavisynth.14.dylib -> libavisynth.3.7.6.dylib
+    usr/local/lib/libavisynth.dylib    -> libavisynth.14.dylib
+    usr/local/lib/avisynth/lib*.dylib              the plugins, universal
+    usr/local/lib/pkgconfig/avisynth.pc
+    usr/local/include/avisynth/...                 avs/arch.h chooses arm64 or x86_64 by the compiler
+    usr/local/share/doc/avisynth/examples/c_loader/...
+    gpl.txt, lgpl_for_used_libs.txt, OFL.TXT
+
+* Universal files without ``lipo``: ``helpers\macho_lipo.py`` writes the fat header and puts the two
+  files after it unchanged (x86_64 at 4 KB, arm64 at 16 KB alignment, as Apple's ``lipo``); their ad
+  hoc signatures stay valid. ``python -I macho_lipo.py -info <file>`` lists the slices.
+* A ``.tar.xz``, not a folder: the library links are symlinks, which a Windows folder cannot hold
+  reliably. Python's ``tarfile`` writes them.
+* "10.15+": the x86_64 half runs on macOS 10.15 and later; the arm64 half on 11.0 and later, which is
+  every Apple silicon Mac.
+* Not made here: the ``.pkg`` installer (Apple's ``pkgbuild``/``productbuild``), signing with a
+  Developer ID and notarization. On a Mac, the ``.tar.xz`` contents go into ``pkgbuild --root``.
 
 
 Universal binaries
@@ -263,9 +332,9 @@ Limits and notes
 * Compile and link only; nothing is run. On a Mac the same code builds natively, see :doc:`posix`.
 * lld signs the output ad hoc (``LC_CODE_SIGNATURE``), as macOS on Apple silicon requires. A release
   package still needs Apple's signing and notarization.
-* Tried: the core with ``ENABLE_PLUGINS=OFF``, arm64 and x86_64 (27.2 SDK, llvm-mingw 20261020 with
-  LLVM 23.1.4). Not tried: the bundled plugins, ``cmake --install`` (llvm-mingw has no
-  ``install_name_tool``).
+* Tried: the core and the plugins (ConvertStacked, Shibatch, TimeStretch, ImageSeq), arm64 and
+  x86_64, and the universal package (27.2 SDK, llvm-mingw 20261020 with LLVM 23.1.4). Not run on a
+  Mac yet.
 * The warnings of such a build (``sprintf`` deprecated in the macOS SDK, ``M_PI`` redefined) are known;
   a new warning or error is worth a look.
 

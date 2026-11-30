@@ -8,7 +8,7 @@ rem  Produces a set of developer binary builds for testing and
 rem  distribution to beta testers.  This is NOT an official
 rem  release (no installer, no compiled HTML docs).
 rem
-rem  Up to 9 configurations are built in sequence:
+rem  Up to 11 configurations are built in sequence:
 rem    1. v141_xp  Win32  -- Windows XP 32-bit (SSE2, v141_xp toolset)   [optional]
 rem    2. v141_xp  x64    -- Windows XP 64-bit (v141_xp toolset)        [optional]
 rem    3. ClangCL  Win32  -- 32-bit, Clang/LLVM front-end
@@ -18,6 +18,8 @@ rem    6. v145     x64    -- 64-bit, current MSVC (VS 2026 native)
 rem    7. v143     x64    -- 64-bit, Win7-compat MSVC (VS 2022 toolset)
 rem    8. v143     Win32  -- 32-bit, Win7-compat MSVC (VS 2022 toolset)
 rem    9. MinGW    ARM64  -- Windows on ARM64 (aarch64), cross-compiled
+rem   10. macOS    arm64  -- Apple silicon, cross-compiled            [needs Apple's SDK]
+rem   11. macOS    x86_64 -- Intel Macs; 10+11 are joined into a universal .tar.xz package
 rem
 rem  The two v141_xp builds (and their folder/dependency setup) are
 rem  controlled by the BUILD_XP switch below.  The v141_xp toolset is
@@ -48,6 +50,7 @@ rem    BUILD_CLANG  the two ClangCL builds
 rem    BUILD_V145   the two v145 (current MSVC) builds
 rem    BUILD_WIN7   the two v143 (Windows 7) builds
 rem    BUILD_ARM64  the MinGW ARM64 (aarch64) build
+rem    BUILD_MACOS  the two macOS builds and the universal package
 rem  Only the variants that are switched on get their destination folder,
 rem  their dependency checks and a build slot.
 rem
@@ -68,6 +71,16 @@ rem  warning -- unless the switch was set explicitly, in which case the
 rem  missing toolchain is an error.
 set _OVR_BUILD_ARM64=%BUILD_ARM64%
 if not defined BUILD_ARM64 set "BUILD_ARM64=1"
+
+rem  The macOS build: arm64 and x86_64, cross-compiled with the clang of
+rem  llvm-mingw against Apple's SDK, joined into one universal package
+rem  (a .tar.xz in the layout of the official macOS packages).  On by
+rem  default like ARM64; skipped with a warning when the SDK or the Mach-O
+rem  linker is missing, an error when the switch was set explicitly.
+rem  See "Cross-compiling for macOS on Windows" in the docs
+rem  (contributing\cross_macos.rst) for the SDK and the linker.
+set _OVR_BUILD_MACOS=%BUILD_MACOS%
+if not defined BUILD_MACOS set "BUILD_MACOS=1"
 
 rem  Build identification
 rem  -----------------------------------------------------------------------
@@ -259,6 +272,28 @@ if defined LLVM_MINGW_VER (
     echo   WARNING: skipping the ARM64 variant -- no llvm-mingw toolchain.
 )
 
+rem  macOS: llvm-mingw's clang (checked above), Apple's SDK, lld as
+rem  ld64.lld, Python (packaging) and Ninja.
+if not defined MACOS_SDK set "MACOS_SDK=C:\avsplus_build_deps\MacOSX27.2.sdk"
+if not defined MACOS_LD  set "MACOS_LD=C:\avsplus_build_deps\macos-ld\ld64.lld.exe"
+set "MACOS_MISSING="
+if not exist "%LLVM_MINGW_ROOT%\bin\clang++.exe" set "MACOS_MISSING=llvm-mingw clang at %LLVM_MINGW_ROOT%"
+if not exist "%MACOS_SDK%\SDKSettings.json"      set "MACOS_MISSING=Apple SDK at %MACOS_SDK%"
+if not exist "%MACOS_LD%"                        set "MACOS_MISSING=Mach-O linker at %MACOS_LD%"
+set "PYTHON_EXE="
+for %%N in (python.exe) do if not defined PYTHON_EXE set "PYTHON_EXE=%%~$PATH:N"
+if not defined PYTHON_EXE set "MACOS_MISSING=python.exe on PATH"
+if "%BUILD_MACOS%"=="1" if defined MACOS_MISSING (
+    if defined _OVR_BUILD_MACOS (
+        echo ERROR: BUILD_MACOS was set explicitly, but this is missing: !MACOS_MISSING!
+        echo        See contributing\cross_macos.rst in the docs, or unset BUILD_MACOS.
+        goto :fatal_exit
+    )
+    set "BUILD_MACOS=0"
+    echo   WARNING: skipping the macOS variant -- missing: !MACOS_MISSING!
+)
+if "%BUILD_MACOS%"=="1" echo   macOS SDK: %MACOS_SDK%
+
 rem  Plugin dependency paths
 rem  -----------------------------------------------------------------------
 rem  These point to pre-built MSVC-compatible (static or import) libraries.
@@ -284,6 +319,11 @@ set DEPS_V143_X86=C:\avsplus_build_deps\v143-x86-32
 set DEPS_V143_X64=C:\avsplus_build_deps\v143-x86-64
 rem  aarch64 (Windows on ARM64) SoundTouch, built with the MinGW toolchain
 set DEPS_ARM64=C:\avsplus_build_deps\mingw-arm64
+rem  macOS SoundTouch (helpers\makesoundtouch.bat): <prefix>-arm64, <prefix>-x86_64
+set DEPS_MACOS=C:\avsplus_build_deps\macos
+rem  macOS DevIL chain, static (helpers\makedevil.ps1 -Target macos-arm64 / macos-x86_64):
+rem  C:\avsplus_build_deps\devil-macos-arm64, devil-macos-x86_64
+set DEVIL_MACOS=C:\avsplus_build_deps\devil-macos
 
 rem  Paths
 rem  SOURCE_ROOT: the repo root, derived as the parent of this script's own
@@ -364,6 +404,9 @@ set BLD_V145_X64=%BUILD_ROOT%\bld_v145_x64
 set BLD_WIN7_X64=%BUILD_ROOT%\bld_win7_x64
 set BLD_WIN7_X86=%BUILD_ROOT%\bld_win7_x86
 set BLD_ARM64=%BUILD_ROOT%\bld_lm_arm64
+set BLD_MACOS=%BUILD_ROOT%\bld_macos
+rem  oldest macOS of the universal package: the x86_64 half (the arm64 half: 11.0, the first on Apple silicon)
+set MACOS_PKG_NAME=AviSynthPlus_%BUILD_NAME%_macOS_10.15+_universal-filesonly
 
 rem  Build counter / total (for the "[BUILD n/N]" progress messages)
 rem  -- counts only the variants that are switched on
@@ -373,6 +416,7 @@ if "%BUILD_CLANG%"=="1" set /a TOTAL_BUILDS+=2
 if "%BUILD_V145%"=="1"  set /a TOTAL_BUILDS+=2
 if "%BUILD_WIN7%"=="1"  set /a TOTAL_BUILDS+=2
 if "%BUILD_ARM64%"=="1" set /a TOTAL_BUILDS+=1
+if "%BUILD_MACOS%"=="1" set /a TOTAL_BUILDS+=2
 set BUILDNUM=0
 
 rem ============================================================
@@ -1002,6 +1046,108 @@ rem  statically (see "C++ runtime of the ARM64 build" in the llvm-mingw
 rem  section at the top of this file).
 
 :after_build_arm64
+
+
+rem ============================================================
+rem  BUILD  macOS  arm64 + x86_64  (universal package)
+rem
+rem  Cross-compiled here with the clang of llvm-mingw, lld's Mach-O
+rem  flavour (ld64.lld) and Apple's MacOSX.sdk; see "Cross-compiling
+rem  for macOS on Windows" (contributing\cross_macos.rst).  Compiled and
+rem  linked only: nothing can be run here.
+rem
+rem  Two builds, one per architecture (the SIMD code is chosen per build:
+rem  NEON for arm64, SSE2..AVX-512 for x86_64), then
+rem  helpers\make_macos_package.py joins every library into a universal
+rem  one (helpers\macho_lipo.py, the slices unchanged) and writes
+rem    %DEST%\%MACOS_PKG_NAME%.tar.xz
+rem  in the layout of the official macOS packages: usr/local/lib with the
+rem  libavisynth links, lib/avisynth (the plugin folder compiled into the
+rem  core: the toolchain sets the install prefix /usr/local), include,
+rem  pkgconfig.  A .tar.xz, not a folder: the library links are symlinks.
+rem  The .pkg installer (pkgbuild), Apple's signing and notarization need
+rem  a Mac; lld signs the arm64 code ad hoc, which is enough to run it.
+rem
+rem  Plugins: ConvertStacked, Shibatch; TimeStretch when the macOS
+rem  SoundTouch builds exist (helpers\makesoundtouch.bat), ImageSeq when
+rem  the static DevIL chains exist (helpers\makedevil.ps1 -Target
+rem  macos-arm64 and macos-x86_64; DevIL then is part of ImageSeq, like in
+rem  the official package).  Each only when it is there for both
+rem  architectures: a universal library needs both halves.
+rem ============================================================
+if "%BUILD_MACOS%"=="1" goto :build_macos
+echo.
+echo [SKIP] macOS -- BUILD_MACOS=0, skipping...
+goto :after_build_macos
+
+:build_macos
+set NINJA_EXE=
+for %%N in (ninja.exe) do if not defined NINJA_EXE set "NINJA_EXE=%%~$PATH:N"
+if not defined NINJA_EXE (
+    echo ERROR: ninja.exe not found on PATH -- it is needed for the macOS build.
+    echo        Install it with "pip install ninja" or set BUILD_MACOS=0.
+    goto :fatal_exit
+)
+set MAC_TIMESTRETCH=off
+if exist "%DEPS_MACOS%-arm64\lib\libSoundTouch.a" if exist "%DEPS_MACOS%-x86_64\lib\libSoundTouch.a" set MAC_TIMESTRETCH=on
+set MAC_IMAGESEQ=off
+if exist "%DEVIL_MACOS%-arm64\lib\libIL.a" if exist "%DEVIL_MACOS%-x86_64\lib\libIL.a" set MAC_IMAGESEQ=on
+if "%MAC_TIMESTRETCH%"=="off" echo   macOS: no TimeStretch -- run helpers\makesoundtouch.bat for the macOS SoundTouch builds
+if "%MAC_IMAGESEQ%"=="off" echo   macOS: no ImageSeq -- run helpers\makedevil.ps1 -Target macos-arm64 and -Target macos-x86_64
+
+call :macos_one arm64
+if errorlevel 1 goto :fatal_exit
+call :macos_one x86_64
+if errorlevel 1 goto :fatal_exit
+
+echo   Packaging %MACOS_PKG_NAME%.tar.xz...
+"%PYTHON_EXE%" -I "%~dp0helpers\make_macos_package.py" ^
+  --source "%SOURCE_ROOT%" ^
+  --arm64 "%BLD_MACOS%_arm64" --x86_64 "%BLD_MACOS%_x86_64" ^
+  --top "%MACOS_PKG_NAME%" ^
+  --out "%DEST%\%MACOS_PKG_NAME%.tar.xz"
+if errorlevel 1 ( echo ERROR: macOS packaging failed & goto :fatal_exit )
+goto :after_build_macos
+
+rem  One macOS architecture: %1 = arm64 or x86_64
+:macos_one
+set /a BUILDNUM+=1
+echo.
+echo [BUILD %BUILDNUM%/%TOTAL_BUILDS%] macOS %1 -- cross-compiled, llvm-mingw clang %LLVM_MINGW_VER%...
+set "MAC_BLD=%BLD_MACOS%_%1"
+if exist "%MAC_BLD%" rmdir /s /q "%MAC_BLD%" 2>nul
+set "MAC_ST_ARGS="
+if "%MAC_TIMESTRETCH%"=="on" set "MAC_ST_ARGS=-DSOUNDTOUCH_LINK_LIBRARIES=%DEPS_MACOS%-%1\lib\libSoundTouch.a -DSOUNDTOUCH_INCLUDE_DIRS=%DEPS_MACOS%-%1\include\soundtouch"
+set "MAC_IL_ARGS="
+if "%MAC_IMAGESEQ%"=="off" goto :macos_cfg
+rem  the whole static chain, in link order (the same list as the ARM64 release build)
+set "MAC_DP=%DEVIL_MACOS%-%1"
+set "MAC_DP=%MAC_DP:\=/%"
+set "MAC_IL="
+for %%L in (libIL libjpeg libpng16 libtiff libsquish libjasper libz liblzma libjbig libdeflate libLerc libzstd) do (
+    if defined MAC_IL (set "MAC_IL=!MAC_IL!;%MAC_DP%/lib/%%L.a") else (set "MAC_IL=%MAC_DP%/lib/%%L.a")
+)
+set MAC_IL_ARGS="-DIL_LIBRARIES=%MAC_IL%" "-DILU_LIBRARIES=%MAC_DP%/lib/libILU.a" "-DIL_INCLUDE_DIR=%MAC_DP%/include/IL" "-DCMAKE_CXX_FLAGS=-DIL_STATIC_LIB"
+:macos_cfg
+cmake -S "%SOURCE_ROOT%" -B "%MAC_BLD%" ^
+  -G Ninja ^
+  -DCMAKE_TOOLCHAIN_FILE="%~dp0toolchains\clang-macos-%1.cmake" ^
+  -DAVS_LLVM_MINGW_ROOT="%LLVM_MINGW_ROOT%" ^
+  -DAVS_MACOS_SDK="%MACOS_SDK%" ^
+  -DAVS_MACOS_LD="%MACOS_LD%" ^
+  -DCMAKE_MAKE_PROGRAM="%NINJA_EXE%" ^
+  -DCMAKE_BUILD_TYPE=Release ^
+  -DENABLE_PLUGINS:bool=on ^
+  -DBUILD_DIRECTSHOWSOURCE:bool=off ^
+  -DBUILD_VDUBFILTER:bool=off ^
+  -DBUILD_IMAGESEQ:bool=%MAC_IMAGESEQ% ^
+  -DBUILD_TIMESTRETCH:bool=%MAC_TIMESTRETCH% %MAC_ST_ARGS% %MAC_IL_ARGS%
+if errorlevel 1 ( echo ERROR: CMake configure failed for macOS %1 & exit /b 1 )
+cmake --build "%MAC_BLD%" --parallel %BUILD_JOBS%
+if errorlevel 1 ( echo ERROR: Build failed for macOS %1 & exit /b 1 )
+exit /b 0
+
+:after_build_macos
 
 
 rem ============================================================

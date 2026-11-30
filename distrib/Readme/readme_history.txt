@@ -266,6 +266,18 @@ Build environment:
   flags, cannot be compiled in one pass; build each architecture in its own folder and join them with
   lipo -create. (The 3.7.5 universal package was built in one pass without any SIMD code, both halves C only.)
   Existed since 3.7.6 (NEON switched on automatically).
+- New: macOS cross build on Windows (docs: contributing/cross_macos.rst): llvm-mingw clang, lld as ld64.lld,
+  Apple's MacOSX.sdk from the Command Line Tools (helpers/extract_macos_sdk.py). Toolchains
+  clang-macos-arm64.cmake / clang-macos-x86_64.cmake (clang-macos.cmake): install prefix /usr/local (compiled in
+  as the system plugin folder), install names "@rpath/" (the Ninja generator on Windows wrote "@rpath\"),
+  install_name_tool = llvm-objcopy under that name.
+  build_release.bat (BUILD_MACOS): arm64 and x86_64 builds with ConvertStacked, Shibatch, TimeStretch (static
+  SoundTouch, makesoundtouch.bat) and ImageSeq (static DevIL chain, makedevil.ps1 -Target macos-arm64 /
+  macos-x86_64), joined into AviSynthPlus_<build>_macOS_10.15+_universal-filesonly.tar.xz, the layout of the
+  official macOS packages (usr/local/lib with the libavisynth links, lib/avisynth, include, pkgconfig).
+  Universal files with helpers/macho_lipo.py (no lipo on Windows; the slices unchanged, their ad hoc
+  signatures valid), the archive with helpers/make_macos_package.py. Compiled and linked only, not run on a
+  Mac yet; the .pkg installer, signing and notarization need a Mac.
 - Fix #531: GCC build with LTO (-flto) failed at link time on x86/x64 Linux:
   "inlining failed in call to 'always_inline' prepare_effective_mask_for_row_float_sse41: target specific
   option mismatch". The force-inlined SSE4.1 function, defined in another source file, was called from a
