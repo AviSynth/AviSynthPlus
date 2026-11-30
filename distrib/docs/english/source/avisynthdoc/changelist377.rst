@@ -405,6 +405,9 @@ loop. Most need an unusual parameter or input.
   or many channels, when one frame's audio was above about 1 MB: e.g. 5.1 48 kHz at fps 0.5 (2 s per image), or
   5.1 96 kHz at 1 fps. Existed since classic AviSynth.
 - Fix: ``ChangeFPS(0)`` crashed (integer division by zero), now an error. Existed since classic AviSynth.
+- Fix: Expr, C code path: ``pow`` with exponent 3 at the deepest point of an expression (e.g. ``"x 3 pow"``)
+  wrote past the end of the evaluation stack (crash or memory corruption). The C path runs on non-x86 CPUs,
+  with ``optSSE2=false``, and for expressions using ``asin``, ``acos`` or ``atan``. Existed since AviSynth+ r2542.
 
 Undefined behaviour, NaN or degenerated parameters, cosmetics
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

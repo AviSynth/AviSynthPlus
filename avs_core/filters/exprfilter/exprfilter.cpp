@@ -6543,11 +6543,13 @@ Exprfilter::Exprfilter(const std::vector<PClip>& _child_array, const std::vector
       const int planewidth = d.vi.width >> d.vi.GetPlaneWidthSubsampling(plane_enum);
       const int planeheight = d.vi.height >> d.vi.GetPlaneHeightSubsampling(plane_enum);
       const bool chroma = (plane_enum == PLANAR_U || plane_enum == PLANAR_V);
-      d.maxStackSize = std::max(parseExpression(expr[i], d.ops[i], d.frameprops[i], vi_array, &d.vi, getStoreOp(&d.vi), d.numInputs, planewidth, planeheight, chroma,
+      const size_t parsedStackSize = parseExpression(expr[i], d.ops[i], d.frameprops[i], vi_array, &d.vi, getStoreOp(&d.vi), d.numInputs, planewidth, planeheight, chroma,
         autoconv_full_scale, autoconv_conv_int && !plane_is_converted[i], autoconv_conv_float && !plane_is_converted[i],
         clamp_float_i, shift_float && !plane_is_converted[i], d.lutmode,
-        env), d.maxStackSize);
+        env);
       foldConstants(d.ops[i], env);
+      // one more than parsed: foldConstants turns "pow 3" into "dup dup * *" (C paths size their stack by this)
+      d.maxStackSize = std::max(parsedStackSize + 1, d.maxStackSize);
 
       // optimize constant store, change operation to "fill"
       if (d.plane[i] == poProcess && d.ops[i].size() == 2 && d.ops[i][0].op == opLoadConst) {

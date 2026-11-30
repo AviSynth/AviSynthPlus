@@ -735,6 +735,12 @@ Bugfixes, crash or hang on unusual parameters or input:
   Existed since classic AviSynth.
 - Fix: ChangeFPS(0) (numerator 0) crashed with an integer division by zero (linear=true, the default); now an
   error, as a 0 denominator. Existed since classic AviSynth.
+- Fix: Expr, C code path: stack overflow with "pow 3". The optimizer replaces "x 3 pow" by "x dup dup * *",
+  which needs one stack element more than the parser counted; the C paths (vector and single pixel) allocate
+  their stack by the parsed count and wrote past its end when the pow was at the deepest point of the
+  expression: crash or silent memory corruption (found with "x 128 - 3 pow 0.001 *", segmentation fault on
+  aarch64). The C path is used on non-x86 CPUs, with optSSE2=false, and when an expression contains asin,
+  acos or atan; the x86 JIT was not affected. Existed since AviSynth+ r2542 (2017, pow optimization).
 
 Bugfixes, undefined behaviour, NaN parameters, cosmetics:
   Undefined behaviour (UB): an operation whose result the C++ standard leaves open, e.g. a NaN converted to an
