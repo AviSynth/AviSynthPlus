@@ -107,6 +107,9 @@ Additions, changes:
   and % give exactly the bits of the x86 AVX2 JIT (ported instruction by instruction, FMA only where x86 uses it),
   also for NaN, infinity and zero. Checked on the Raspberry Pi 5 (GCC 14, Clang 19): 34166 comparisons with the C
   path (math within 3.3e-5 of libm), 1196 math case hashes equal to x86 AVX2.
+  Windows on ARM64 (llvm-mingw build, Windows 11 26H2 under QEMU): the same 1196 hashes equal to x86 AVX2, the
+  1686 hashes of all test expressions equal to the Raspberry Pi 5 (but asin, which is C on both, from a different
+  C library), the relative pixel comparisons with C without a difference.
   Relative pixels: one inside-the-row test per pixel group; an 8/16 bit source row read at several offsets is
   loaded and converted once per group, the offsets are taken from it with ext (shared source rows).
   Raspberry Pi 5, 1920x1080, one thread, ms per frame, C -> NEON:
