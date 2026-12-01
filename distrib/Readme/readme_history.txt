@@ -44,7 +44,7 @@ TL;DR, the most important changes since r5024 (details below):
   3.7.6 0.79 ms, r5024 1.0 ms, now 0.30 ms per frame. Subtitle prepares its chroma mask rows once.
 - DeleteFrame with a repeated frame number deletes all the listed frames; DeleteFrame, DuplicateFrame: a frame
   number outside the clip is ignored (it deleted/duplicated the last or first frame).
-- Expr, C path (aarch64 before the NEON JIT, optSSE2=false, asin/acos/atan): "pow 3" at the deepest point of an
+- Expr, C path (aarch64 before the NEON JIT, opt=1, asin/acos/atan): "pow 3" at the deepest point of an
   expression wrote past the evaluation stack (crash or memory corruption), existed since 2017.
 
 20261123 3.7.6.r5024 (pre 3.7.7)
@@ -101,7 +101,7 @@ Additions, changes:
   sx/sy, frameno/time/width/height, relative pixels in every border mode at any offset (no C fallback for far
   mirror/wrap offsets), the LUT mode, exp, log, pow, sin, cos, tan, atan2 and %. Two 128 bit registers (8 pixels)
   per stack element, one with optSingleMode=true, or automatically when an expression needs more than the 32
-  registers; asin, acos, atan and the half float formats stay on the C path, as on x86. optSSE2=false or
+  registers; asin, acos, atan and the half float formats stay on the C path, as on x86. opt=1 or
   SetMaxCPU("none") gives the C code.
   Output: the same as the aarch64 C code for everything but the math functions; exp, log, pow, sin, cos, tan, atan2
   and % give exactly the bits of the x86 AVX2 JIT (ported instruction by instruction, FMA only where x86 uses it),
@@ -125,6 +125,22 @@ Additions, changes:
     ex_kirsch, ex_median                   260-383 -> 11.4-18.2
     ex_boxblur, ex_expand, ex_smooth       108-141 -> 5.6-10.0
   All 55 scripts of the x86 benchmark set got NEON code on every plane.
+- Expr: new int parameter "opt", the highest code path the JIT may use, for tests and speed comparisons. The
+  numbering is the one of MaskTools2's opt, with AVX-512 added:
+    0  auto, the best code for the CPU (default)
+    1  C, no JIT (optVectorC chooses the C variant)
+    2  SSE2 JIT code; round, floor, ceil, trunc need SSE4.1, such an expression runs in C
+    3  SSE2 JIT code with SSE4.1 instructions
+    4  AVX: the same as 3, Expr has no AVX-only code
+    5  AVX2 JIT code (the same as SetMaxCPU("avx2") for this filter)
+    6  AVX-512 JIT code (zmm)
+  aarch64: 1 is C, any other value the NEON JIT. It can only lower the level: the CPU and SetMaxCPU stay the limit.
+  Other values are an error.
+  It replaces the bool debug parameters optAvx2 and optSSE2, which are removed (naming them is an error now):
+  optSSE2=false -> opt=1, optAvx2=false -> opt=3. A scan of 1131 scripts of a large plugin and script collection
+  found neither of them named, nor used by position (after the string parameters a positional value only
+  gets through after Undefined()). optSingleMode and optVectorC stay.
+  Checked: the 3183 x 7 case Expr corpus gives the same output with opt as with the old switches.
 - Expr JIT internals: the single and dual register code paths (SSE2, AVX2) are one lane generic code; the last pixel
   group of a row is right-aligned (overlapping the previous one) instead of a masked partial group; unaligned input
   and output access. JIT output identical.

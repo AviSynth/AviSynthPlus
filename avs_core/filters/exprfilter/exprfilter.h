@@ -227,10 +227,11 @@ private:
   std::vector<std::string> expressions;
   VideoInfo vi;
   ExprData d;
-  const bool optAvx2; // disable avx2 path
+  const bool optAvx2; // AVX2 (and AVX-512) JIT allowed
   const bool optSingleMode; // generate asm code using only one XMM/YMM register set instead of two
-  const bool optSSE2; // disable simd path
+  const bool optSSE2; // SIMD JIT allowed (SSE on x86, NEON on aarch64)
   const bool optVectorC; // if non-SIMD C path, then this goes to a vectorization friendly implementation
+  const int cpuFlags; // the CPU flags the JIT may use: env->GetCPUFlags() capped by the opt parameter
 
   // scale_inputs related settings
   const std::string scale_inputs;
@@ -248,7 +249,8 @@ private:
   void calculate_lut(IScriptEnvironment *env);
 public:
   Exprfilter(const std::vector<PClip>& _child_array, const std::vector<std::string>& _expr_array, const char *_newformat, const bool _optAvx2,
-    const bool _optSingleMode2, const bool _optSSE2, const bool _optVectorC, const std::string _scale_inputs, const int _clamp_float, const int _lutmode, IScriptEnvironment *env);
+    const bool _optSingleMode2, const bool _optSSE2, const bool _optVectorC, const std::string _scale_inputs, const int _clamp_float, const int _lutmode,
+    const int _cpuFlags, IScriptEnvironment *env);
   void processFrame(int plane, int w, int h, int pixels_per_iter, float framecount, float relative_time, int numInputs,
     uint8_t*& dstp, int dst_stride,
     std::vector<const uint8_t*>& srcp, std::vector<int>& src_stride, std::vector<intptr_t>& ptroffsets, std::vector<const uint8_t*>& srcp_orig);

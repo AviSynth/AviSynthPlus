@@ -3491,7 +3491,7 @@ generated epilog example (new):
 ********************************************************************/
 
 extern const AVSFunction Exprfilter_filters[] = {
-  { "Expr", BUILTIN_FUNC_PREFIX, "c+s+[format]s[optAvx2]b[optSingleMode]b[optSSE2]b[scale_inputs]s[clamp_float]b[clamp_float_UV]b[lut]i[optVectorC]b", Exprfilter::Create },
+  { "Expr", BUILTIN_FUNC_PREFIX, "c+s+[format]s[optSingleMode]b[scale_inputs]s[clamp_float]b[clamp_float_UV]b[lut]i[optVectorC]b[opt]i", Exprfilter::Create },
   { 0 }
 };
 
@@ -3564,37 +3564,9 @@ AVSValue __cdecl Exprfilter::Create(AVSValue args, void* , IScriptEnvironment* e
   }
   next_paramindex++;
 
-#ifdef VS_TARGET_CPU_X86
-  // test parameter for avx2-less mode even with avx2 available
-#ifdef TEST_AVX2_CODEGEN_IN_AVX
-  bool optAvx2 = !!(env->GetCPUFlags() & CPUF_AVX);
-#else
-  bool optAvx2 = !!(env->GetCPUFlags() & CPUF_AVX2);
-#endif
-  bool optSSE2 = !!(env->GetCPUFlags() & CPUF_SSE2);
-#elif defined(EXPR_JIT_A64)
-  bool optAvx2 = false;
-  bool optSSE2 = !!(env->GetCPUFlags() & CPUF_ARM_NEON); // AArch64: optSSE2 switches the SIMD JIT
-#else
-  bool optAvx2 = false;
-  bool optSSE2 = false;
-#endif
-
-  if (args[next_paramindex].Defined()) {
-    if (optAvx2) // disable only
-      optAvx2 = args[next_paramindex].AsBool();
-  }
-  next_paramindex++;
-
   bool optSingleMode = false;
   if (args[next_paramindex].Defined()) {
     optSingleMode = args[next_paramindex].AsBool();
-  }
-  next_paramindex++;
-
-  if (args[next_paramindex].Defined()) {
-    if (optSSE2) // disable only
-      optSSE2 = args[next_paramindex].AsBool();
   }
   next_paramindex++;
 
@@ -3623,8 +3595,41 @@ AVSValue __cdecl Exprfilter::Create(AVSValue args, void* , IScriptEnvironment* e
   next_paramindex++;
 
   const bool optVectorC = args[next_paramindex].AsBool(true);
+  next_paramindex++;
 
-  return new Exprfilter(children, expressions, newformat, optAvx2, optSingleMode, optSSE2, optVectorC, scale_inputs, clamp_float_i, lutmode, env);
+  // opt: the highest code path, capped by the CPU (and SetMaxCPU). Numbering as in MaskTools, plus AVX-512.
+  // x86: 0 auto, 1 C, 2 SSE2, 3 SSE4.1, 4 AVX (no AVX-only code: as 3), 5 AVX2, 6 AVX-512.
+  // aarch64: 1 C, any other value NEON.
+  const int opt = args[next_paramindex].AsInt(0);
+  if (opt < 0 || opt > 6)
+    env->ThrowError("Expr: opt must be 0 (auto), 1 (C), 2 (SSE2), 3 (SSE4.1), 4 (AVX), 5 (AVX2) or 6 (AVX-512)");
+  int cpuFlags = env->GetCPUFlags();
+  if (opt == 1)
+    cpuFlags = 0;
+  else if (opt == 2)
+    cpuFlags &= ~(int)(CPUF_SSE3 | CPUF_SSSE3 | CPUF_SSE4_1 | CPUF_SSE4_2 | CPUF_AVX | CPUF_AVX2 | CPUF_FMA3 | CPUF_AVX512_BASE_ALL);
+  else if (opt == 3 || opt == 4)
+    cpuFlags &= ~(int)(CPUF_AVX2 | CPUF_FMA3 | CPUF_AVX512_BASE_ALL);
+  else if (opt == 5)
+    cpuFlags &= ~(int)CPUF_AVX512_BASE_ALL;
+
+#ifdef VS_TARGET_CPU_X86
+  // test parameter for avx2-less mode even with avx2 available
+#ifdef TEST_AVX2_CODEGEN_IN_AVX
+  const bool optAvx2 = !!(cpuFlags & CPUF_AVX);
+#else
+  const bool optAvx2 = !!(cpuFlags & CPUF_AVX2);
+#endif
+  const bool optSSE2 = !!(cpuFlags & CPUF_SSE2);
+#elif defined(EXPR_JIT_A64)
+  const bool optAvx2 = false;
+  const bool optSSE2 = !!(cpuFlags & CPUF_ARM_NEON); // AArch64: the SIMD (NEON) JIT
+#else
+  const bool optAvx2 = false;
+  const bool optSSE2 = false;
+#endif
+
+  return new Exprfilter(children, expressions, newformat, optAvx2, optSingleMode, optSSE2, optVectorC, scale_inputs, clamp_float_i, lutmode, cpuFlags, env);
 
 }
 
@@ -6344,9 +6349,10 @@ static void foldConstants(std::vector<ExprOp> &ops, IScriptEnvironment* env) {
 }
 
 Exprfilter::Exprfilter(const std::vector<PClip>& _child_array, const std::vector<std::string>& _expr_array, const char *_newformat, const bool _optAvx2,
-  const bool _optSingleMode, const bool _optSSE2, const bool _optVectorC, const std::string _scale_inputs, const int _clamp_float_i, const int _lutmode, IScriptEnvironment *env) :
+  const bool _optSingleMode, const bool _optSSE2, const bool _optVectorC, const std::string _scale_inputs, const int _clamp_float_i, const int _lutmode,
+  const int _cpuFlags, IScriptEnvironment *env) :
   children(_child_array), expressions(_expr_array), optAvx2(_optAvx2), optSingleMode(_optSingleMode), optSSE2(_optSSE2),
-  optVectorC(_optVectorC), scale_inputs(_scale_inputs), clamp_float_i(_clamp_float_i), lutmode(_lutmode) {
+  optVectorC(_optVectorC), cpuFlags(_cpuFlags), scale_inputs(_scale_inputs), clamp_float_i(_clamp_float_i), lutmode(_lutmode) {
 
   vi = children[0]->GetVideoInfo();
   d.vi = vi;
@@ -6645,7 +6651,7 @@ Exprfilter::Exprfilter(const std::vector<PClip>& _child_array, const std::vector
         }
         // round, trunc, ceil: minimum of SSE4.1
         if (op == opRound || op == opFloor || op == opCeil || op == opTrunc ) {
-          if (!(env->GetCPUFlags() & CPUF_SSE4_1)) // required minimum (_mm_round_ps...)
+          if (!(cpuFlags & CPUF_SSE4_1)) // required minimum (_mm_round_ps...)
             d.planeOptSSE2[i] = false;
           // no break: later ops (relative load, asin/acos/atan) must be checked as well
         }
@@ -6671,19 +6677,19 @@ Exprfilter::Exprfilter(const std::vector<PClip>& _child_array, const std::vector
         if (optAvx2 && d.planeOptAvx2[i]) {
 
           // avx2
-          ExprEvalAvx2 ExprObj(d.ops[i], d.numInputs, env->GetCPUFlags(), planewidth_real_or_lut, planeheight, optSingleMode);
+          ExprEvalAvx2 ExprObj(d.ops[i], d.numInputs, cpuFlags, planewidth_real_or_lut, planeheight, optSingleMode);
           int lanes32 = 0; // lanes of the 32 register code: 0 = as the 16 register code
 #ifdef AVS_EXPR_JIT_DUMP
           // test builds: AVS_EXPR_LANES=4 forces 4 lanes in the 32 register code (and selects it)
           const char* forcelanes = getenv("AVS_EXPR_LANES");
-          const bool force4 = forcelanes && atoi(forcelanes) == 4 && (env->GetCPUFlags() & CPUF_AVX512_BASE);
+          const bool force4 = forcelanes && atoi(forcelanes) == 4 && (cpuFlags & CPUF_AVX512_BASE);
           if (force4) lanes32 = 4;
           // test builds: AVS_EXPR_ZMM=0 keeps ymm on AVX-512 (16 or 32 registers, see below)
           const char* forcezmm = getenv("AVS_EXPR_ZMM");
-          const bool zmm = !(forcezmm && atoi(forcezmm) == 0) && !force4 && (env->GetCPUFlags() & CPUF_AVX512_BASE);
+          const bool zmm = !(forcezmm && atoi(forcezmm) == 0) && !force4 && (cpuFlags & CPUF_AVX512_BASE);
 #else
           const bool force4 = false;
-          const bool zmm = (env->GetCPUFlags() & CPUF_AVX512_BASE) != 0;
+          const bool zmm = (cpuFlags & CPUF_AVX512_BASE) != 0;
 #endif
 #ifdef JITASM64
           // AVX-512 (F, CD, BW, DQ, VL; SetMaxCPU("avx2") disables it): zmm code, 16 pixels per register, 32 registers.
@@ -6694,8 +6700,8 @@ Exprfilter::Exprfilter(const std::vector<PClip>& _child_array, const std::vector
           // allocator add register moves, also when no register above 15 is needed. Both change the instruction count;
           // the code size would count the longer EVEX encoding too.
           std::unique_ptr<ExprEvalAvx2> ExprObj32;
-          if (env->GetCPUFlags() & CPUF_AVX512_BASE) {
-            ExprObj32 = std::make_unique<ExprEvalAvx2>(d.ops[i], d.numInputs, env->GetCPUFlags(), planewidth_real_or_lut, planeheight, optSingleMode, lanes32);
+          if (cpuFlags & CPUF_AVX512_BASE) {
+            ExprObj32 = std::make_unique<ExprEvalAvx2>(d.ops[i], d.numInputs, cpuFlags, planewidth_real_or_lut, planeheight, optSingleMode, lanes32);
             ExprObj32->vec_regs32_ = true;
             ExprObj32->zmm_ = zmm;
             if (zmm && lanes32 == 0) ExprObj32->lanes = optSingleMode ? 1 : 2; // zmm: 1 or 2 lanes
@@ -6719,7 +6725,7 @@ Exprfilter::Exprfilter(const std::vector<PClip>& _child_array, const std::vector
         }
         else if (optSSE2 && d.planeOptSSE2[i]) {
           // sse2, sse4
-          ExprEval ExprObj(d.ops[i], d.numInputs, env->GetCPUFlags(), planewidth_real_or_lut, planeheight, optSingleMode);
+          ExprEval ExprObj(d.ops[i], d.numInputs, cpuFlags, planewidth_real_or_lut, planeheight, optSingleMode);
           if (ExprObj.GetCode() && ExprObj.GetCodeSize()) {
 #ifdef AVS_EXPR_JIT_DUMP
             exprJitDump("sse", i, planewidth_real_or_lut, planeheight, optSingleMode, ExprObj.GetCode(), ExprObj.GetCodeSize(), logexpconst);

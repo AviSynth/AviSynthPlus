@@ -45,8 +45,12 @@ Additions, changes
 - Expr, aarch64 (Linux, Windows on ARM64; macOS untested): NEON JIT code instead of the C interpreter, for everything the x86 JIT
   handles (``asin``, ``acos``, ``atan`` stay in C). Same output as the C code; the math functions (``exp``, ``log``,
   ``pow``, ``sin``, ``cos``, ``tan``, ``atan2``, ``%``) give exactly the x86 AVX2 results. Raspberry Pi 5, 1920x1080:
-  4-9x faster for simple expressions, 12-35x for relative pixel kernels. ``optSSE2=false`` or ``SetMaxCPU("none")``
+  4-9x faster for simple expressions, 12-35x for relative pixel kernels. ``opt=1`` or ``SetMaxCPU("none")``
   gives the C code.
+- Expr: new int parameter ``opt``, the highest code path for tests and speed comparisons, as in MaskTools2:
+  0 auto (default), 1 C, 2 SSE2, 3 SSE4.1, 4 AVX (as 3), 5 AVX2, 6 AVX-512; aarch64: 1 C, any other value NEON. It
+  replaces the debug parameters ``optAvx2`` and ``optSSE2``, which are removed (naming them is an error now):
+  ``optSSE2=false`` -> ``opt=1``, ``optAvx2=false`` -> ``opt=3``. ``optSingleMode`` and ``optVectorC`` stay.
 - Overlay, Layer, Subtitle, Text: chroma of subsampled formats: low-pass filter kernels instead of point samples.
   ``top_left`` on 4:2:0 (3x3), 4:2:2 and 4:4:0: ``[1 2 1]``. 4:1:1 and 4:1:0: ``[1 2 3 4 3 2 1]/16`` (co-sited) and
   ``[1 3 5 7 7 5 3 1]/32`` (centred) per axis, also instead of the centred box; 4:1:0 ``left``, ``bottom_left``,
@@ -430,7 +434,8 @@ loop. Most need an unusual parameter or input.
 - Fix: ``ChangeFPS(0)`` crashed (integer division by zero), now an error. Existed since classic AviSynth.
 - Fix: Expr, C code path: ``pow`` with exponent 3 at the deepest point of an expression (e.g. ``"x 3 pow"``)
   wrote past the end of the evaluation stack (crash or memory corruption). The C path runs on non-x86 CPUs,
-  with ``optSSE2=false``, and for expressions using ``asin``, ``acos`` or ``atan``. Existed since AviSynth+ r2542.
+  with ``opt=1`` (formerly ``optSSE2=false``), and for expressions using ``asin``, ``acos`` or ``atan``. Existed
+  since AviSynth+ r2542.
 
 Undefined behaviour, NaN or degenerated parameters, cosmetics
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

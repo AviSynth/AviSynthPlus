@@ -11,9 +11,9 @@ Syntax and Parameters
 ::
 
     Expr (clip clip[, ...], string exp[, ...],
-          string "format", bool "optAvx2", bool "optSingleMode", bool "optSSE2",
-          string "scale_inputs", bool "clamp_float", bool "clamp_float_UV", 
-          int "lut", int "optVectorC")
+          string "format", bool "optSingleMode",
+          string "scale_inputs", bool "clamp_float", bool "clamp_float_UV",
+          int "lut", bool "optVectorC", int "opt")
 
 .. describe:: clip
 
@@ -47,19 +47,6 @@ Syntax and Parameters
 
     Default: ""
 
-.. describe:: optAvx2
-
-    Enables or disables `AVX2`_ code generation if available. Do nothing if AVX2
-    is not supported in AviSynth. False disables AVX2.
-
-    On x64 CPUs with AVX-512 (``SetMaxCPU`` level ``avx512base``) the code uses
-    the 512 bit ZMM registers instead: 16 pixels per register, 32 registers. The
-    output is the same as the AVX2 code; it is 1.6-2.3 times faster at 1920x1080,
-    except for memory bound 32 bit float expressions (about the same).
-    ``SetMaxCPU("avx2")`` gives the AVX2 code, ``optAvx2=false`` the SSE2 code.
-
-    Default: auto
-
 .. describe:: optSingleMode
 
     If true, generate assembly code using only one XMM/YMM register set
@@ -81,17 +68,6 @@ Syntax and Parameters
       even that does not fit.
 
     Default: false
-
-.. describe:: optSSE2
-
-    Enables or disables `SSE2`_ code generation when in non-AVX2 mode. Setting
-    ``optSSE2=false`` and ``optAVX2=false`` forces expression processing in a
-    slower interpreted way (C language, see also ``optVectorC``). False disables SSE2.
-
-    On aarch64 (Linux, Windows on ARM64; macOS untested) it switches the NEON JIT: ``optSSE2=false``
-    or ``SetMaxCPU("none")`` gives the C code.
-
-    Default: auto
 
 .. describe:: scale_inputs
 
@@ -203,7 +179,7 @@ Syntax and Parameters
     - architectures without a JIT compiler (other than x86/x64 and, since 3.7.7, aarch64)
     - expression contains atan, asin, acos, which are not implemented in JIT.
       (and ``tan`` before 3.7.4), 
-    - JIT is intentionally disabled with optSSE2=False (or ``SetMaxCPU("none")``)
+    - JIT is intentionally disabled with ``opt=1`` (or ``SetMaxCPU("none")``)
     
     Enables or disables a compiler friendly (more easily vectorizable) C code.
     The source is written in such a ways that compilers can easily turn it into
@@ -220,6 +196,43 @@ Syntax and Parameters
     (which can be tested with optVectorC=False).
 
     Default: True
+
+.. describe:: opt
+
+    The highest code path the JIT compiler may use, for tests and speed comparisons. It can
+    only lower the level: the CPU and ``SetMaxCPU`` still set the limit. The numbering is the
+    one of the MaskTools2 ``opt`` parameter, with AVX-512 added. Since 3.7.7; it replaces
+    the earlier ``optAvx2`` and ``optSSE2``.
+
+        +--------+-----------------------------------------------------------------+
+        | Value  | x86 / x64                                                       |
+        +========+=================================================================+
+        | ``0``  | auto: the best code for the CPU (default)                       |
+        +--------+-----------------------------------------------------------------+
+        | ``1``  | C, no JIT (see ``optVectorC``)                                  |
+        +--------+-----------------------------------------------------------------+
+        | ``2``  | `SSE2`_ JIT code. ``round``, ``floor``, ``ceil``, ``trunc``     |
+        |        | need SSE4.1: such an expression runs in C                       |
+        +--------+-----------------------------------------------------------------+
+        | ``3``  | SSE2 JIT code with SSE4.1 instructions                          |
+        +--------+-----------------------------------------------------------------+
+        | ``4``  | AVX: as ``3`` (Expr has no AVX-only code)                       |
+        +--------+-----------------------------------------------------------------+
+        | ``5``  | `AVX2`_ JIT code (256 bit YMM registers)                        |
+        +--------+-----------------------------------------------------------------+
+        | ``6``  | AVX-512 JIT code (x64, ``SetMaxCPU`` level ``avx512base``):     |
+        |        | 512 bit ZMM registers, 16 pixels per register, 32 registers.    |
+        |        | Same output as the AVX2 code, 1.6-2.3 times faster at 1920x1080 |
+        |        | except for memory bound 32 bit float expressions (about equal)  |
+        +--------+-----------------------------------------------------------------+
+
+    On aarch64 (Linux, Windows on ARM64; macOS untested): ``1`` gives the C code, any other value
+    the NEON JIT code.
+
+    Other values are an error. ``opt=5`` gives the same code as ``SetMaxCPU("avx2")``, ``opt=1``
+    the same as ``SetMaxCPU("none")``, for this filter only.
+
+    Default: 0
 
 Expressions
 -----------
