@@ -215,6 +215,12 @@ The toolchain files, in ``avisynth-build-win\toolchains``: ``clang-macos-arm64.c
 * Linker flags ``-fuse-ld=lld -B<folder of ld64.lld>``: with ``-fuse-ld=lld`` the driver passes the
   options lld needs (``-platform_version``, ``-arch``). ``--ld-path`` alone does not work: the driver
   then assumes an old Apple ``ld64`` and lld stops with "must specify -platform_version".
+* ``-stdlib++-isystem <SDK>/usr/include/c++/v1``: the C++ library headers of the SDK. For an Apple
+  target clang prefers the libc++ headers next to itself (``<llvm-mingw>/include/c++/v1``), which are
+  configured for mingw and have no Apple availability markup. With those, the build calls
+  ``libc++.dylib`` functions that only newer macOS versions have (e.g. ``std::__hash_memory``,
+  libc++ 21), and such a call jumps to address 0. See
+  `The typical error: the C++ library headers of the wrong platform`_.
 * ``llvm-ar``, ``llvm-ranlib``, ``llvm-strip`` of llvm-mingw.
 * Cache variables: ``AVS_LLVM_MINGW_ROOT``, ``AVS_MACOS_SDK``, ``AVS_MACOS_LD`` (the ``ld64.lld.exe``),
   ``AVS_MACOS_ARCH``, ``AVS_MACOS_MIN``.
@@ -371,6 +377,47 @@ A program against the library, e.g. the Expr test tool of ``helper/expr_jit_chec
       -fuse-ld=lld -B C:/avsplus_build_deps/macos-ld/ -o expr_cmp
 
 
+The typical error: the C++ library headers of the wrong platform
+----------------------------------------------------------------
+
+This is the trap of this cross build, and it does not show up until the program runs on a Mac.
+
+**What happens.** For an Apple target, clang takes the libc++ headers next to its own binary
+(``<llvm-mingw>/include/c++/v1``) before the SDK's (``<SDK>/usr/include/c++/v1``). llvm-mingw
+ships its own libc++ for Windows, so its headers are found first. They are newer (libc++ 23 in
+llvm-mingw 20261020; libc++ 22 in the 27.2 SDK) and configured for mingw.
+
+**Why it breaks.** On macOS, libc++ is part of the operating system: a program runs with the
+``libc++.1.dylib`` of the macOS it runs on, not a copy shipped with it. Apple's SDK headers know
+which macOS version first had each libc++ function (availability markup). For an older deployment
+target they use inline code instead of a newer library function. llvm-mingw's headers lack that
+markup and take the newest library for granted. The Windows counterpart is a program built with a
+new MSVC toolset running with an older VC++ redistributable. There, though, the loader refuses to
+start it ("entry point not found").
+
+**How it shows.** The library loads, the plugins autoload, and the first call to the missing function
+crashes with ``Segmentation fault: 11``, ``EXC_BAD_ACCESS (code=1, address=0x0)`` at frame
+``0x0000000000000000``, called from inlined libc++ code (``std::hash``, ``unordered_map``,
+``std::string``). In r5089 it was ``std::__hash_memory`` (in the dylib since libc++ 21, not in
+macOS 15): every ``std::hash`` of a pointer called it, and the first ``unordered_map<IClip*, ...>``
+insert in ``ScriptEnvironment::Invoke`` crashed at the first ``BlankClip``. Both slices had it, and
+the build itself gave no warning.
+
+**The fix.** The toolchain file passes ``-stdlib++-isystem <SDK>/usr/include/c++/v1``, which replaces
+clang's default C++ header folder. Every library that goes into the package is built with it,
+including the static dependencies (DevIL chain, SoundTouch). After a toolchain change, rebuild them
+too (``makedevil.ps1 -Clean``, ``makesoundtouch.bat``).
+
+**How to check without a Mac.**
+
+* The libc++ version is in the ABI tag of the inline functions. Their mangled names end in
+  ``B<length><letters><version>``, e.g. ``B9nqe230104`` for libc++ 23.1.4. All tags in a dylib must
+  match ``_LIBCPP_VERSION`` in ``<SDK>/usr/include/c++/v1/__config`` (220106 for the 27.2 SDK).
+* ``llvm-objdump --macho --bind --lazy-bind <dylib>`` lists the imports. ``__hash_memory`` among
+  the ``libc++`` ones is the known sign.
+* The check stage of ``make_release`` does both and stops the release.
+
+
 Limits and notes
 ----------------
 
@@ -389,6 +436,11 @@ Troubleshooting
 
 ``ld64.lld: error: must specify -platform_version`` / ``missing or unsupported -arch arm64``
   The driver did not know that the linker is lld: use ``-fuse-ld=lld -B<folder>``, not ``--ld-path``.
+
+Segmentation fault on the Mac, ``EXC_BAD_ACCESS`` at address 0 in a libc++ function (``std::hash``, ``unordered_map``)
+  Built with llvm-mingw's libc++ headers instead of the SDK's: the call goes to a ``libc++.dylib``
+  function that this macOS version does not have. The toolchain file passes
+  ``-stdlib++-isystem <SDK>/usr/include/c++/v1``. Rebuild the static dependencies too.
 
 ``ld64.lld.exe`` does nothing, exit code 127
   A DLL is missing next to it (``libLLVM-23.dll``, ``libc++.dll``, ``libunwind.dll``).

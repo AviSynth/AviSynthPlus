@@ -72,6 +72,15 @@ set(CMAKE_OSX_SYSROOT "${AVS_MACOS_SDK}" CACHE PATH "")
 set(CMAKE_OSX_DEPLOYMENT_TARGET "${AVS_MACOS_MIN}" CACHE STRING "")
 set(CMAKE_OSX_ARCHITECTURES "${AVS_MACOS_ARCH}" CACHE STRING "")
 
+# The C++ library headers of the SDK, not the ones next to clang: on Apple targets clang prefers
+# <clang>/../include/c++/v1, which is llvm-mingw's libc++ (configured for mingw, without Apple's
+# availability markup). Those headers call libc++.dylib functions that older macOS lacks
+# (std::__hash_memory, LLVM 21): every std::hash of a pointer jumped to address 0 on macOS 15.
+# The SDK headers fall back to inline code for the deployment target.
+# A compile option, not CMAKE_CXX_FLAGS(_INIT): a -DCMAKE_CXX_FLAGS=... on the command line (make_release
+# passes one) would drop it. Joined form, one argument: CMake de-duplicates compile options one by one.
+add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:-stdlib++-isystem${AVS_MACOS_SDK}/usr/include/c++/v1>")
+
 # -fuse-ld=lld: the driver passes the lld style options (-platform_version, -arch); -B: it finds
 # ld64.lld in that folder (--ld-path alone would make it assume an old ld64)
 get_filename_component(_avs_ld_dir "${AVS_MACOS_LD}" DIRECTORY)

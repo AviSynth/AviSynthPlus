@@ -264,6 +264,7 @@ if ($Stages -contains 'check') {
       # toolchain works around), the target CPU and macOS version, an ad hoc signature on arm64 (required there), and the
       # plugin folder compiled into the core
       $cpuWant = if ($Cfg[$v].arch -eq 'arm64') { 'ARM64' } else { 'X86_64' }
+      $SdkLibcxx = [regex]::Match((Get-Content -Raw "$MacSdk\usr\include\c++\v1\__config"), 'define _LIBCPP_VERSION (\d+)').Groups[1].Value
       foreach ($lib in $all) {
         if (-not (Test-Path $lib)) { $problems += "$v`: missing $lib"; continue }
         $leaf = Split-Path $lib -Leaf
@@ -278,6 +279,16 @@ if ($Stages -contains 'check') {
         $mh = & $Objdump --macho --private-header $lib | Out-String   # the Mach header: magic, cputype, ...
         if ($mh -notmatch "MH_MAGIC_64\s+$cpuWant\s") { $problems += "$v`: $leaf is not $cpuWant code" }
         if ($Cfg[$v].arch -eq 'arm64' -and $hdr -notmatch 'LC_CODE_SIGNATURE') { $problems += "$v`: $leaf has no code signature (arm64 needs one)" }
+        # compiled with the SDK's libc++ headers, not llvm-mingw's: the abi tags of the inline functions carry the
+        # libc++ version; llvm-mingw's headers call libc++.dylib functions older macOS lacks (std::__hash_memory:
+        # a call to address 0 on macOS 15)
+        # (mangled as B<length><letters><version>, e.g. B9nqe230104 for libc++ 23.1.4)
+        $tags = [regex]::Matches([IO.File]::ReadAllText($lib, [Text.Encoding]::ASCII), 'B\d{1,2}[a-z]{1,4}(\d{6})') |
+          ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique
+        $foreign = $tags | Where-Object { $_ -ne $SdkLibcxx }
+        if ($foreign) { $problems += "$v`: $leaf compiled with libc++ headers $($foreign -join ', '), not the SDK's $SdkLibcxx" }
+        $binds = & $Objdump --macho --bind --lazy-bind $lib | Out-String
+        if ($binds -match '__hash_memory') { $problems += "$v`: $leaf imports std::__hash_memory (not in libc++ of older macOS)" }
       }
       if ((Test-Path $f.core) -and -not (Select-String -Path $f.core -Pattern '/usr/local/lib/avisynth' -SimpleMatch -Quiet)) {
         $problems += "$v`: the core does not hold the plugin folder /usr/local/lib/avisynth"
