@@ -421,12 +421,16 @@ too (``makedevil.ps1 -Clean``, ``makesoundtouch.bat``).
 Limits and notes
 ----------------
 
-* Compile and link only; nothing is run. On a Mac the same code builds natively, see :doc:`posix`.
+* The cross build itself runs nothing: the output needs macOS. On a Mac the same code builds natively, see
+  :doc:`posix`. The packages were tested on GitHub's macOS runners, from a throwaway branch of a fork
+  that held only a workflow, the packages and a C API test program: install with Apple's
+  ``installer``, then check the core, plugin autoload, Expr JIT == C, ImageSeq and TimeStretch.
 * lld signs the output ad hoc (``LC_CODE_SIGNATURE``), as macOS on Apple silicon requires. A release
   package still needs Apple's signing and notarization.
 * Tried: the core and the plugins (ConvertStacked, Shibatch, TimeStretch, ImageSeq), arm64 and
-  x86_64, and the universal package (27.2 SDK, llvm-mingw 20261020 with LLVM 23.1.4). Not run on a
-  Mac yet.
+  x86_64, and the universal package (27.2 SDK, llvm-mingw 20261020 with LLVM 23.1.4). Run on
+  macOS 15.7: Apple silicon (natively, and the x86_64 slice under Rosetta 2) and Intel (i7-8700B),
+  all checks passed, including the Expr NEON JIT on Apple silicon.
 * The warnings of such a build (``sprintf`` deprecated in the macOS SDK, ``M_PI`` redefined) are known;
   a new warning or error is worth a look.
 

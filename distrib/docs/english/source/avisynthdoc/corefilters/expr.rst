@@ -226,7 +226,7 @@ Syntax and Parameters
         |        | except for memory bound 32 bit float expressions (about equal)  |
         +--------+-----------------------------------------------------------------+
 
-    On aarch64 (Linux, Windows on ARM64; macOS untested): ``1`` gives the C code, any other value
+    On aarch64 (Linux, Windows on ARM64, macOS): ``1`` gives the C code, any other value
     the NEON JIT code.
 
     Other values are an error. ``opt=5`` gives the same code as ``SetMaxCPU("avx2")``, ``opt=1``
@@ -852,7 +852,7 @@ parameters.
 The `JIT compiler`_ in **Expr** (SSE2 version adapted from `VapourSynth`_) turns the
 expression calculation into realtime assembly code which is much faster and
 basically bit depth independent. x86/x64: SSE2, AVX2 and AVX-512 code; aarch64
-(Linux, Windows on ARM64; macOS untested; since 3.7.7): NEON code, about 4-9 times the speed of the
+(Linux, Windows on ARM64, macOS; since 3.7.7): NEON code, about 4-9 times the speed of the
 C code for simple expressions (3 times with ``pow``, ``exp``, ``log``, ``tan``) and
 12-35 times for relative pixel kernels (Raspberry
 Pi 5, 1920x1080).
@@ -946,7 +946,7 @@ Changelog
 | 3.7.7           || x64, AVX-512 CPUs: AVX-512 (ZMM) code, 16 pixels per    |
 |                 |  register, 32 registers. Same output, 1.6-2.3x faster    |
 |                 |  (memory bound float: about the same).                   |
-|                 || aarch64 (Linux, Windows on ARM64; macOS untested): NEON |
+|                 || aarch64 (Linux, Windows on ARM64, macOS): NEON          |
 |                 |  JIT, everything the x86 JIT handles. Same output as C;  |
 |                 |  math functions give the x86 AVX2 results. Raspberry Pi  |
 |                 |  5, 1920x1080: simple expressions 4-9x, relative pixel   |

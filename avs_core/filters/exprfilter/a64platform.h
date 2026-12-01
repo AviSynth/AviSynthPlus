@@ -109,7 +109,7 @@ inline void* makeExecutable(const void* code, size_t bytes) {
   // and off per thread with pthread_jit_write_protect_np. Under the hardened runtime the host
   // needs the com.apple.security.cs.allow-jit entitlement, else mmap fails: C path.
   // macOS on arm64 is 11.0 or later: the functions are always there.
-  // Not tested yet (no macOS machine).
+  // Tested on GitHub's macOS 15 runners (Apple silicon): JIT == C.
   if (!pthread_jit_write_protect_supported_np())
     return nullptr;
   void* p = mmap(nullptr, bytes, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_ANON | MAP_PRIVATE | MAP_JIT, -1, 0);
