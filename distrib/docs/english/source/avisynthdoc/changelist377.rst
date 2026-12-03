@@ -315,6 +315,8 @@ Bugs in normal use
   before them. Now ``MT_NICE_FILTER``, locking only the expressions, log file and running totals. Frames come out
   in order under Prefetch, before and now; the log lines are the same, their order under Prefetch varies as before.
   1280x720 Expr chain, ``Prefetch(8)``: 7 -> 1.8 ms per frame. Existed since 3.6.0 (WriteFile), 3.4.0 (Compare).
+- Fix: WriteFileEnd ignored ``local``: it always used ``local=true``, the given value went to the internal flush
+  setting. Existed since 3.6.0.
 
 Accuracy: rounding, limited range levels
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

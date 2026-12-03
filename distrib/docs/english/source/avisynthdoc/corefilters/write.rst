@@ -32,13 +32,13 @@ Syntax and Parameters
 
 ::
 
-    WriteFile (clip, string filename, string expression1 [, string expression2 [, ...]], bool "append", bool "flush")
+    WriteFile (clip, string filename, string expression1 [, string expression2 [, ...]], bool "append", bool "flush", bool "local")
 
-    WriteFileIf (clip, string filename, string expression1 [, string expression2 [, ...]], bool "append", bool "flush")
+    WriteFileIf (clip, string filename, string expression1 [, string expression2 [, ...]], bool "append", bool "flush", bool "local")
 
-    WriteFileStart (clip, string filename, string expression1 [, string expression2 [, ...]], bool "append")
+    WriteFileStart (clip, string filename, string expression1 [, string expression2 [, ...]], bool "append", bool "local")
 
-    WriteFileEnd (clip, string filename, string expression1 [, string expression2 [, ...]], bool "append"*)
+    WriteFileEnd (clip, string filename, string expression1 [, string expression2 [, ...]], bool "append", bool "local")
 
 .. describe:: clip
 
@@ -83,6 +83,16 @@ Syntax and Parameters
       and always *true* (no user option) for **WriteFileStart** and
       **WriteFileEnd**.
     * Note that flushing after every frame may be significantly slower.
+
+.. describe:: local
+
+    As in :ref:`ScriptClip`: when *true*, the expressions are evaluated in a
+    new variable scope, ``last`` and ``current_frame`` are set there; when
+    *false*, they are set in the script's own scope and restored afterwards.
+
+    Default: *true* when the expressions are function objects, else *false*.
+    (Before 3.7.7 **WriteFileEnd** ignored this parameter and always used
+    *true*.)
 
 
 Examples
@@ -183,7 +193,9 @@ Changelog
 +----------------+------------------------------------------------------------+
 | Version        | Changes                                                    |
 +================+============================================================+
-| AviSynth+ 3.7.7| Fix: the video before WriteFile is no longer serialized    |
+| AviSynth+ 3.7.7| Fix: **WriteFileEnd** ignored "local".                     |
+|                | Documented "local".                                        |
+|                | Fix: the video before WriteFile is no longer serialized    |
 |                | under Prefetch (``MT_NICE_FILTER``, only the expressions   |
 |                | and the file are locked).                                  |
 +----------------+------------------------------------------------------------+

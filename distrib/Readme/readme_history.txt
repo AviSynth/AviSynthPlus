@@ -701,6 +701,9 @@ Bugfixes, bugs in normal use:
     Compare(c, c.Invert(), "", "log.txt")               6.2-7.4 -> 1.8-1.9
     Compare(c, c.Invert(), show_graph=true)            11.0     -> 5.5 (drawing the text stays locked)
   Existed since 3.6.0 (WriteFile), 3.4.0 (Compare).
+- Fix: WriteFileEnd ignored its "local" parameter: Create_End passed the arguments in the wrong order, local went to
+  the flush flag and local was always true. Now local works (default false, as for WriteFileStart) and flush is
+  always true, as documented. Existed since 3.6.0.
 
 Bugfixes, accuracy: rounding, limited range levels:
   Output changes by a rounding step; the values now match ConvertBits and the other paths.

@@ -869,7 +869,7 @@ AVSValue __cdecl Write::Create_End(AVSValue args, void*, IScriptEnvironment* env
   */
   // Avisynth compatibility: false, Neo: also false as of 2020.03.28
 
-  return new Write(args[0].AsClip(), args[1].AsString(EMPTY), args[2], -2, args[3].AsBool(true), args[4].AsBool(runtime_local_default), true, env);
+  return new Write(args[0].AsClip(), args[1].AsString(EMPTY), args[2], -2, args[3].AsBool(true), true, args[4].AsBool(runtime_local_default), env);
 }
 
 
