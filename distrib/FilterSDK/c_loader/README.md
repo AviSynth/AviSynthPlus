@@ -6,7 +6,7 @@ Loads AviSynth (`AviSynth.dll`, `libavisynth.so`, `libavisynth.dylib`) at run ti
 - Functions missing from an older AviSynth get a fallback where one is possible (e.g. `avs_is_444` is
   `avs_is_yv24` on classic AviSynth 2.6, the V11 `AVS_Value` functions work on older versions); the others
   are NULL.
-- It tells the interface version of the loaded AviSynth (`has_at_least_v9` ... `has_at_least_v14_1`) and
+- It tells the interface version of the loaded AviSynth (`has_at_least_v9` ... `has_at_least_v14_2`) and
   whether the caller gets 64 bit values (`has_64bit_values`).
 - Hosts: it creates the script environment with the highest version both sides know.
 - Plugins: non-owning binding resolves the already-loaded core without retaining a library reference.

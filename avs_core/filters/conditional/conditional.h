@@ -50,6 +50,7 @@ private:
   AVSValue script;
   const int num_args;
   PClip *child_array;
+  bool script_utf8; // made in a UTF-8 script: the text is parsed as one at GetFrame
   const bool show;
   bool local;
   int child_devs;
@@ -81,6 +82,7 @@ private:
   Eval evaluator;
   AVSValue eval1;
   AVSValue eval2;
+  bool script_utf8; // made in a UTF-8 script: the texts are parsed as one at GetFrame
   bool show;
   bool local;
   int child_devs;
@@ -97,6 +99,7 @@ public:
 
 private:
   AVSValue script;
+  bool script_utf8; // made in a UTF-8 script: the text is parsed as one at GetFrame
   bool show;
   bool only_eval;
   bool eval_after;

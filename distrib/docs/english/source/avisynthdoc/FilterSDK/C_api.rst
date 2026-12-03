@@ -326,6 +326,9 @@ plugin-environment detection. Both variants expose the same released milestones 
 | ``has_at_least_v14_1``| ``_Range`` is the stored frame property, ``_ColorRange`` its alias (0 and  |
 |                       | 1 swapped). Before, AviSynth knew only ``_ColorRange``                     |
 +-----------------------+----------------------------------------------------------------------------+
+| ``has_at_least_v14_2``| a UTF-8 BOM marks a UTF-8 script (``Import``, ``Eval`` text, see           |
+|                       | :ref:`syntax-script-encoding`). Older versions refuse the BOM              |
++-----------------------+----------------------------------------------------------------------------+
 | ``has_frame_props``   | version >= 9 and all V8/V9 frame property functions present: one check is  |
 |                       | enough before using them. False on Win32 3.6.x - 3.7.1, see below.         |
 |                       | Later fixes still depend on the version: ``avs_prop_get_data(_size)``      |

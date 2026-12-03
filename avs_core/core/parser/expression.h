@@ -382,13 +382,14 @@ private:
 class ExpVariableReference : public Expression
 {
 public:
-  ExpVariableReference(const char* _name) : name(_name) {}
+  ExpVariableReference(const char* _name, bool _utf8 = false) : name(_name), utf8(_utf8) {}
   virtual AVSValue Evaluate(IScriptEnvironment* env);
 
   virtual const char* GetLvalue() { return name; }
 
 private:
   const char* const name;
+  const bool utf8; // written in a UTF-8 script: an argless function call gets utf8=true (Invoke_)
 };
 
 
@@ -423,7 +424,7 @@ class ExpFunctionCall : public Expression
 {
 public:
   ExpFunctionCall( const char* _name, const PExpression& _func, PExpression* _arg_exprs,
-                   const char** _arg_expr_names, int _arg_expr_count, bool _oop_notation );
+                   const char** _arg_expr_names, int _arg_expr_count, bool _oop_notation, bool _utf8 = false );
   ~ExpFunctionCall(void);
 
   virtual AVSValue Evaluate(IScriptEnvironment* env);
@@ -435,6 +436,7 @@ private:
   const char** arg_expr_names;
   const int arg_expr_count;
   const bool oop_notation;
+  const bool utf8; // written in a UTF-8 script: unfilled [utf8]b parameters get true (Invoke_)
 };
 
 

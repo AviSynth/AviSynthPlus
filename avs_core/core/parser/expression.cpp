@@ -589,11 +589,13 @@ AVSValue ExpVariableReference::Evaluate(IScriptEnvironment* env)
     // Swap order to match ::Call below -- Gavino Jan 2010
 
     // next look for an argless function
-    if (!env->InvokeTry(&result, name, AVSValue(0,0)))
+    // (internal Invoke_, same as InvokeTry, but it passes on whether this script is UTF-8)
+    InternalEnvironment* env2 = static_cast<InternalEnvironment*>(env);
+    if (!env2->Invoke_(&result, AVSValue(), name, nullptr, AVSValue(0, 0), nullptr, utf8 ? 1 : 0))
     {
       // finally look for a single-arg function taking implicit "last"
       AVSValue last;
-      if (!env->GetVarTry("last", &last) || !env->InvokeTry(&result, name, last))
+      if (!env->GetVarTry("last", &last) || !env2->Invoke_(&result, AVSValue(), name, nullptr, last, nullptr, utf8 ? 1 : 0))
       {
         // and we are giving a last chance, the variable may exist here after the avsi autoload mechanism
         if (env->GetVarTry(name, &result)) {
@@ -638,8 +640,8 @@ AVSValue ExpGlobalAssignment::Evaluate(IScriptEnvironment* env)
 
 
 ExpFunctionCall::ExpFunctionCall( const char* _name, const PExpression& _func, PExpression* _arg_exprs,
-                   const char** _arg_expr_names, int _arg_expr_count, bool _oop_notation )
-  : name(_name), func(_func), arg_expr_count(_arg_expr_count), oop_notation(_oop_notation)
+                   const char** _arg_expr_names, int _arg_expr_count, bool _oop_notation, bool _utf8 )
+  : name(_name), func(_func), arg_expr_count(_arg_expr_count), oop_notation(_oop_notation), utf8(_utf8)
 {
   arg_exprs = new PExpression[arg_expr_count];
   arg_expr_names = new const char*[arg_expr_count];
@@ -692,7 +694,7 @@ AVSValue ExpFunctionCall::Evaluate(IScriptEnvironment* env)
     // first give args with implicite_last as a separate parameter
     // and w/o implicit_last in the args array
     if (env2->Invoke_(&result, implicit_last,
-      real_name, real_func, AVSValue(args.data() + 1, arg_expr_count), arg_expr_names))
+      real_name, real_func, AVSValue(args.data() + 1, arg_expr_count), arg_expr_names, utf8 ? 1 : 0))
       return result;
   }
   catch (const IScriptEnvironment::NotFound&) {
@@ -714,7 +716,7 @@ AVSValue ExpFunctionCall::Evaluate(IScriptEnvironment* env)
       arg_expr_names2[0] = nullptr;
       // with impicite_last inside the array
       if (env2->Invoke_(&result, AVSValue(),
-        real_name, real_func, AVSValue(args.data(), arg_expr_count + 1), arg_expr_names2.data()))
+        real_name, real_func, AVSValue(args.data(), arg_expr_count + 1), arg_expr_names2.data(), utf8 ? 1 : 0))
         return result;
     }
     catch (const IScriptEnvironment::NotFound&) {}

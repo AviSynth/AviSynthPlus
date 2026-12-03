@@ -49,6 +49,8 @@ int main(int argc, char** argv)
 
   if (lib->has_at_least_v14_1)
     printf("_Range is the stored range property, _ColorRange its alias\n");
+  if (lib->has_at_least_v14_2)
+    printf("a UTF-8 BOM marks a UTF-8 script (Import, Eval)\n");
 
   lib->avs_delete_script_environment(env);
   avs_free_library(lib);

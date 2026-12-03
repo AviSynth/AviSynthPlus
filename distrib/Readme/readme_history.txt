@@ -142,6 +142,42 @@ Additions, changes:
   found neither of them named, nor used by position (after the string parameters a positional value only
   gets through after Undefined()). optSingleMode and optVectorC stay.
   Checked: the 3183 x 7 case Expr corpus gives the same output with opt as with the old switches.
+- UTF-8 scripts with BOM: a script file or text that starts with a UTF-8 BOM (EF BB BF) is a UTF-8 script.
+  Before, Import refused it on Windows ("UTF-8 source files with BOM are not supported, re-save script with ANSI
+  or UTF8 w/o BOM encoding!"); on Linux/macOS, and in Eval on every OS, the BOM was a syntax error (non-ASCII byte
+  0xEF). Now:
+  - Import and Eval accept the BOM (only at the very start of the text) and skip it. This also covers a host that
+    passes the script text to Eval (C++ Invoke, C avs_invoke): a script editor can put a BOM in front of the UTF-8
+    text instead of converting it to ANSI, where characters outside the code page are lost.
+  - In a UTF-8 script, a call of a function with an optional bool "utf8" parameter that the script did not pass
+    gets utf8=true. Core: Import, Exist, LoadPlugin (LoadCPlugin, Load_Stdcall_Plugin), AviSource, AVIFileSource,
+    OpenDMLSource, SegmentedAVISource, WAVSource, MessageClip, Subtitle, Text, AddAutoloadDir, ListAutoloadDirs,
+    ListAutoloadedFunctions, DumpFilterGraph; plugins that declare one (DirectShowSource, ffms2, VSFilterMod; for
+    them it means the same: the file name or text is UTF-8), and script functions with a bool "utf8" parameter.
+    An explicit utf8=false wins.
+  - ScriptName(), ScriptFile(), ScriptDir() return the UTF-8 form there (as ScriptNameUtf8() etc.), so
+    ScriptDir() + "clip.avi" stays one encoding.
+  - The flag belongs to the text where a call is written: functions defined in a UTF-8 .avsi keep it wherever they
+    are called from. Text evaluated from a UTF-8 script inherits it: Eval("..."), Assert("..."), and ScriptClip,
+    FrameEvaluate, ConditionalFilter, ConditionalSelect and WriteFile expressions, also at frame time and under
+    Prefetch (the filters store the flag; MT_MULTI_INSTANCE copies get it as well). A plugin that wraps a core
+    filter through env->Invoke (GRunT's ScriptClip) passes it on. Import: each file is decided by its own BOM.
+  - A plugin function called from a UTF-8 script that calls another function through env->Invoke passes the
+    utf8=true on: the called function's unfilled "utf8" parameter gets true as well. Example: GRunT (often in
+    plugins64+) replaces WriteFile; a plain WriteFile(...) call with implicit last finds GRunT's, which calls the
+    core WriteFile with the script's file name. Hosts calling from outside a script get no injection.
+  - Scripts without BOM: unchanged (Windows: strings are ANSI unless a function gets utf8=true). Linux/macOS: only
+    the BOM is new, everything is UTF-8 there already.
+  - Import refuses UTF-16 and UTF-32 files with a clear message on every OS (Linux/macOS: before, a syntax error;
+    UTF-32 BE: before, an empty script, silently).
+  Strings stay byte strings (StrLen etc. count bytes). Plugins without a utf8 parameter get the UTF-8 bytes; on
+  Windows those that read names as ANSI fail with non-ASCII characters, as with a UTF-8 script without BOM.
+  Tested on Windows (code page 1250, CJK folder and file names) through the C API (Import, Eval,
+  nested Eval/Assert, per-file Import both ways, ScriptDir, bare function names, AddAutoloadDir/ListAutoloadDirs,
+  ScriptClip with and without Prefetch with GRunT loaded, FrameEvaluate, ConditionalSelect, WriteFile expressions,
+  Subtitle text, script function utf8 parameter, explicit utf8=false, error line after the BOM, BOM in the middle,
+  UTF-16/32 files): 31 cases. Linux x64 (WSL, GCC): BOM Eval/Import, UTF-16 error, error line.
+  Docs: https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/syntax/syntax.html#syntax-script-encoding
 - Expr JIT internals: the single and dual register code paths (SSE2, AVX2) are one lane generic code; the last pixel
   group of a row is right-aligned (overlapping the previous one) instead of a masked partial group; unaligned input
   and output access. JIT output identical.
@@ -327,6 +363,10 @@ Build environment:
 - Interface version 14.1: AVISYNTHPLUS_INTERFACE_BUGFIX_VERSION = 1 (avisynth.h, avisynth_c.h), no API change.
   It marks the _Range / _ColorRange alias, so a plugin can check whether the AviSynth it runs on understands
   _Range (before, only _ColorRange): AEP_INTERFACE_VERSION > 14, or 14 with AEP_INTERFACE_BUGFIX >= 1.
+- Interface version 14.2: AVISYNTHPLUS_INTERFACE_BUGFIX_VERSION = 2, no API change. It marks UTF-8 scripts with
+  BOM, so a host can check before it puts a BOM in front of the text it passes to Eval (older versions refuse it):
+  AEP_INTERFACE_VERSION > 14, or 14 with AEP_INTERFACE_BUGFIX >= 2. C API loader: new has_at_least_v14_2.
+  See https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/FilterSDK/FilterSDK.html#what-s-new-in-the-api-v14
 - C API loader moved from the installed headers to the FilterSDK/c_loader samples.
   Copy the chosen loader and avisynth_c_loader_common.h into your project.
   CMake location: share/doc/avisynth/examples/c_loader.
@@ -935,6 +975,16 @@ Documentation:
   source, https://github.com/DTL2020/SincDownsizeCoeffs/releases), which computes b, c and s for different use
   cases. Input: a mode (1 to 4), the downsize ratio and the overshoot of the source in percent, measured on the
   source upsampled with SincResize to 2x or more. Doom9: https://forum.doom9.org/showthread.php?p=2052516#post2052516
+- New: "Script encoding (UTF-8 with BOM)" in the syntax page: what a BOM script changes, before/after tables,
+  notes for hosts and plugin authors.
+  https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/syntax/syntax.html#syntax-script-encoding
+- Updated for UTF-8 scripts with BOM:
+  Import: https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/corefilters/import.html
+  Eval, Import: https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/syntax/syntax_internal_functions_control.html
+  ScriptName, ScriptFile, ScriptDir (and the Utf8 variants, now documented):
+    https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/syntax/syntax_internal_functions_script.html
+  API V14.2: https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/FilterSDK/FilterSDK.html#what-s-new-in-the-api-v14
+  C API loader has_at_least_v14_2: https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/FilterSDK/C_api.html
 
 20261025 3.7.6.r4909
 --------------------

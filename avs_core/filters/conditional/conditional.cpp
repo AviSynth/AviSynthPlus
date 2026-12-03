@@ -113,7 +113,8 @@ ConditionalSelect::ConditionalSelect(PClip _child, AVSValue _script,
                                      int _num_args, PClip *_child_array,
                                      bool _show, bool _local, IScriptEnvironment* env) :
   GenericVideoFilter(_child), script(_script),
-  num_args(_num_args), child_array(_child_array), show(_show), local(_local) {
+  num_args(_num_args), child_array(_child_array),
+  script_utf8(GetAndRevealCamouflagedEnv(env)->GetScriptUtf8()), show(_show), local(_local) {
 
   child_devs = DEV_TYPE_ANY;
   for (int i=0; i<num_args; i++) {
@@ -187,7 +188,7 @@ PVideoFrame __stdcall ConditionalSelect::GetFrame(int n, IScriptEnvironment* env
 
   try {
     if (script.IsString()) {
-      ScriptParser parser(env, script.AsString(), "[Conditional Select, Expression]");
+      ScriptParser parser(env, script.AsString(), "[Conditional Select, Expression]", script_utf8);
       PExpression exp = parser.Parse();
       result = exp->Evaluate(env);
     }
@@ -297,7 +298,8 @@ ConditionalFilter::ConditionalFilter(PClip _child, PClip _source1, PClip _source
                                      AVSValue  _condition1, AVSValue  _evaluator, AVSValue  _condition2,
                                      bool _show, bool _local, IScriptEnvironment* env) :
   GenericVideoFilter(_child), source1(_source1), source2(_source2),
-  eval1(_condition1), eval2(_condition2), show(_show), local(_local) {
+  eval1(_condition1), eval2(_condition2),
+  script_utf8(GetAndRevealCamouflagedEnv(env)->GetScriptUtf8()), show(_show), local(_local) {
 
     evaluator = NONE;
 
@@ -406,11 +408,11 @@ PVideoFrame __stdcall ConditionalFilter::GetFrame(int n, IScriptEnvironment* env
   AVSValue e2_result;
   try {
     if (eval1.IsString()) {
-      ScriptParser parser(env, eval1.AsString(), "[Conditional Filter, Expresion 1]");
+      ScriptParser parser(env, eval1.AsString(), "[Conditional Filter, Expresion 1]", script_utf8);
       PExpression exp = parser.Parse();
       e1_result = exp->Evaluate(env);
 
-      ScriptParser parser2(env, eval2.AsString(), "[Conditional Filter, Expression 2]");
+      ScriptParser parser2(env, eval2.AsString(), "[Conditional Filter, Expression 2]", script_utf8);
       exp = parser2.Parse();
       e2_result = exp->Evaluate(env);
     }
@@ -585,7 +587,8 @@ AVSValue __cdecl ConditionalFilter::Create(AVSValue args, void* user_data, IScri
  **************************/
 
 ScriptClip::ScriptClip(PClip _child, AVSValue  _script, bool _show, bool _only_eval, bool _eval_after_frame, bool _local, IScriptEnvironment* env) :
-  GenericVideoFilter(_child), script(_script), show(_show), only_eval(_only_eval), eval_after(_eval_after_frame), local(_local) {
+  GenericVideoFilter(_child), script(_script), script_utf8(GetAndRevealCamouflagedEnv(env)->GetScriptUtf8()),
+  show(_show), only_eval(_only_eval), eval_after(_eval_after_frame), local(_local) {
   AVS_UNUSED(env);
 }
 
@@ -646,7 +649,7 @@ PVideoFrame __stdcall ScriptClip::GetFrame(int n, IScriptEnvironment* env_)
 
   try {
     if (script.IsString()) {
-      ScriptParser parser(env, script.AsString(), "[ScriptClip]");
+      ScriptParser parser(env, script.AsString(), "[ScriptClip]", script_utf8);
       PExpression exp = parser.Parse();
       result = exp->Evaluate(env);
     }

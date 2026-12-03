@@ -89,6 +89,8 @@ private:
   bool append;
   bool local;
 
+  bool script_utf8; // made in a UTF-8 script: the expressions are evaluated as one
+
   std::string filename; // absolute path
   int arrsize;
   struct exp_res {
@@ -99,6 +101,7 @@ private:
   std::mutex write_mutex; // MT_NICE_FILTER: arglist and the file one frame at a time, the child frame unlocked
 
   bool DoEval(IScriptEnvironment* env);
+  AVSValue EvalText(IScriptEnvironment* env, const AVSValue& expr);
   void FileOut(IScriptEnvironment* env, const char* mode);
 
 public:

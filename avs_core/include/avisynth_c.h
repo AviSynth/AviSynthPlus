@@ -157,6 +157,9 @@
 //              degenerate frame rates (no 64 bit overflow of the intermediate product), as the C++ API
 //              VideoInfo::AudioSamplesFromFrames / FramesFromAudioSamples are in the core. These are inline
 //              functions: a plugin gets the fix when it is rebuilt with this header.
+// 20261203 V14.2 Scripts: a UTF-8 BOM at the start of a script (Import, Eval, also avs_invoke "Eval" text) marks
+//              it as UTF-8: the BOM is skipped, and in such a script an optional [utf8]b parameter that the
+//              script did not pass gets true. No API change.
 
 // Notes.
 // Choose either method:
@@ -220,7 +223,7 @@
 enum {
   AVISYNTH_INTERFACE_CLASSIC_VERSION = 6,
   AVISYNTH_INTERFACE_VERSION = 14,
-  AVISYNTHPLUS_INTERFACE_BUGFIX_VERSION = 1 // reset to zero whenever the normal interface version bumps
+  AVISYNTHPLUS_INTERFACE_BUGFIX_VERSION = 2 // reset to zero whenever the normal interface version bumps
 };
 #endif
 

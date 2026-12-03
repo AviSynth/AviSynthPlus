@@ -1,10 +1,12 @@
 #include "FilterConstructor.h"
 #include "avisynth.h"
+#include "InternalEnvironment.h"
 
 FilterConstructor::FilterConstructor(IScriptEnvironment2 * env,
   IScriptEnvironment_Avs25* env25,
   IScriptEnvironment_AvsPreV11C* envPreV11C,
-  const Function *func, std::vector<AVSValue>* argStorage, std::vector<AVSValue>* ctorArgs) :
+  const Function *func, std::vector<AVSValue>* argStorage, std::vector<AVSValue>* ctorArgs,
+  InternalEnvironment* flagEnv, bool scriptUtf8) :
   Env(env),
   Env25(env25),
   EnvPreV11C(envPreV11C),
@@ -17,6 +19,8 @@ FilterConstructor::FilterConstructor(IScriptEnvironment2 * env,
   ArgStorage(*argStorage),
   CtorArgs(*ctorArgs)
 #endif
+  , FlagEnv(flagEnv)
+  , ScriptUtf8(scriptUtf8)
 {
 }
 
@@ -71,6 +75,7 @@ AVSValue FilterConstructor::InstantiateFilter() const
   // Calls the plugin's instance creator, which is usually Filter_Create(AVSValue args, void *user_data, IScriptEnvironment *env)
   // or create_c_filter
   AVSValue funcArgs(CtorArgs.data(), (int)CtorArgs.size());
+  ScriptUtf8Scope script_utf8_scope(FlagEnv->GetScriptUtf8(), ScriptUtf8);
   if (Func->isPluginAvs25 || Func->isPluginPreV11C)
     ArgsTo32bit(funcArgs, Func->isPluginPreV11C);
 

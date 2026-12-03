@@ -535,6 +535,19 @@ What's new in the API V14
           See :doc:`frame properties <../syntax/syntax_internal_functions_frame_properties>`.
         - ``avisynth_c_loader.h``: new ``has_at_least_v14_1`` field.
 
+- V14.2 (bugfix version 2, 3.7.7), C and C++ API, no API change:
+        - Scripts: a UTF-8 BOM at the start of the script text marks a UTF-8 script, in ``Import`` and in ``Eval``,
+          also in the text a host passes to ``Invoke("Eval", ...)``. The BOM is skipped. Within such a script an
+          optional ``[utf8]b`` parameter that the script did not pass gets ``true``: declare one in your plugin if
+          it takes file names or text, and convert with it. See
+          :ref:`script encoding <syntax-script-encoding>`. Older versions refuse the BOM, so a host checks
+          the version before it puts one in front of the text.
+        - ``env->Invoke`` from a plugin while it runs in a call from a UTF-8 script: an unfilled ``[utf8]b``
+          parameter of the invoked function gets ``true`` as well, so a wrapper that passes the script's
+          strings on stays transparent. Pass ``utf8=false`` for an ANSI string of your own (e.g. a path got
+          from an ANSI Windows API). A host calling from outside a script gets no such default.
+        - ``avisynth_c_loader.h``: new ``has_at_least_v14_2`` field.
+
 
 Some history
 ------------

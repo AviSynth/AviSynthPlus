@@ -13,6 +13,11 @@ It works exactly like :ref:`Eval <syntax_internal_functions_control_eval>`, exce
 *   The values of ScriptName, ScriptFile and ScriptDir are set to the current (imported) script;
 *   The current working directory (CWD) is set to the current (imported) script.
 *   ``utf8`` if true, assumes filename(s) are UTF8, else (default), assume ANSI. 
+    Inside a UTF-8 script (one with BOM) the default is true.
+
+A file that starts with a UTF-8 BOM is a UTF-8 script (3.7.7; before, Windows refused it). Each imported file
+is decided by its own BOM. UTF-16 and UTF-32 files are refused. See
+:ref:`script encoding <syntax-script-encoding>`.
 
 Functions, variables and loaded plugins declared inside the imported script are made available to the 
 parent script. Import's return value can be assigned to a variable of the parent script; this is most

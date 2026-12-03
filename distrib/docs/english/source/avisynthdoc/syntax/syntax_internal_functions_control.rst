@@ -80,6 +80,9 @@ with the line number in expression where the error occurred.
 
 Variables in your calling script are available within expression; global variables are not required. 
 
+A text that starts with a UTF-8 BOM is a UTF-8 script (3.7.7); a text written in a UTF-8 script is evaluated as
+one as well. See :ref:`script encoding <syntax-script-encoding>`.
+
 Note: Eval can return the result of any valid expression; usually a clip, but also a string, boolean etc. 
 
 You can use Eval to construct and evaluate expressions dynamically inside your scripts, based on variable input data. 
@@ -194,6 +197,11 @@ It works exactly like Eval above, except
 *   The values of ScriptName, ScriptFile and ScriptDir are set to the current (imported) script;
 *   The current working directory (CWD) is set to the current (imported) script.
 *   ``utf8`` if true, assumes filename(s) are UTF8, else (default), assume ANSI. 
+    Inside a UTF-8 script (one with BOM) the default is true.
+
+A file that starts with a UTF-8 BOM is a UTF-8 script (3.7.7; before, Windows refused it). Each imported file
+is decided by its own BOM. UTF-16 and UTF-32 files are refused. See
+:ref:`script encoding <syntax-script-encoding>`.
 
 Functions, variables and loaded plugins declared inside the imported script are made available to the 
 parent script. Import's return value can be assigned to a variable of the parent script; this is most

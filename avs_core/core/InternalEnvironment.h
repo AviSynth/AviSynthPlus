@@ -350,8 +350,16 @@ public:
   virtual void __stdcall SetDeviceOpt(DeviceOpt mode, int val) = 0;
 
   virtual void __stdcall UpdateFunctionExports(const char* funcName, const char* funcParams, const char *exportVar) = 0;
+  // script_utf8: 1 = the call is written in a UTF-8 script (one that starts with a BOM): unfilled [utf8]b
+  // parameters get true. 0 = written in a script without BOM. Both set the per-thread flag
+  // (GetScriptUtf8) for the duration of the call; parsers made during the call inherit it.
+  // SCRIPT_UTF8_KEEP (the public Invoke versions, plugin calls): the flag stays as it is, and unfilled [utf8]b
+  // parameters get true while it is set, so a plugin that wraps a core filter (GRunT's ScriptClip, WriteFile)
+  // passes it on. Hosts calling from outside a script: the flag is false.
+  enum { SCRIPT_UTF8_KEEP = -1 };
   virtual bool __stdcall Invoke_(AVSValue *result, const AVSValue& implicit_last,
-    const char* name, const Function *f, const AVSValue& args, const char* const* arg_names) = 0;
+    const char* name, const Function *f, const AVSValue& args, const char* const* arg_names,
+    int script_utf8 = SCRIPT_UTF8_KEEP) = 0;
 
   virtual InternalEnvironment* __stdcall NewThreadScriptEnvironment(int thread_id) = 0;
 
@@ -359,7 +367,19 @@ public:
 	virtual int __stdcall GetThreadId() = 0;
 	virtual int& __stdcall GetFrameRecursiveCount() = 0;
 	virtual int& __stdcall GetSuppressThreadCount() = 0;
+	virtual bool& __stdcall GetScriptUtf8() = 0; // see Invoke_
 	virtual FilterGraphNode*& GetCurrentGraphNode() = 0;
+};
+
+// Sets the per-thread "called from a UTF-8 script" flag (GetScriptUtf8) for the duration of a call.
+class ScriptUtf8Scope {
+  bool& flag;
+  const bool saved;
+public:
+  ScriptUtf8Scope(bool& flag, bool value) : flag(flag), saved(flag) { flag = value; }
+  ~ScriptUtf8Scope() { flag = saved; }
+  ScriptUtf8Scope(const ScriptUtf8Scope&) = delete;
+  ScriptUtf8Scope& operator=(const ScriptUtf8Scope&) = delete;
 };
 
 struct InternalEnvironmentDeleter {

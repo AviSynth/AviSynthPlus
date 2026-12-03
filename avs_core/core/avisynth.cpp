@@ -905,7 +905,7 @@ public:
   /* INeoEnv */
   bool Invoke_(AVSValue *result, const AVSValue& implicit_last,
     const char* name, const Function *f, const AVSValue& args, const char* const* arg_names,
-    InternalEnvironment* env_thread, bool is_runtime);
+    InternalEnvironment* env_thread, bool is_runtime, int script_utf8 = InternalEnvironment::SCRIPT_UTF8_KEEP);
 
   PDevice GetDevice(AvsDeviceType device_type, int device_index) const;
   int SetMemoryMax(AvsDeviceType type, int index, int mem);
@@ -1354,6 +1354,10 @@ struct ScriptEnvironmentTLS
   // to prevent submitting job to threadpool
   int suppressThreadCount;
 
+  // True while a function called from a UTF-8 script runs (see ScriptEnvironment::Invoke_).
+  // A ScriptParser made during that call without a BOM of its own inherits it.
+  bool scriptUtf8;
+
   FilterGraphNode* currentGraphNode;
   volatile long refcount;
 
@@ -1367,6 +1371,7 @@ struct ScriptEnvironmentTLS
     , ImportDepth(0)
     , getFrameRecursiveCount(0)
     , suppressThreadCount(0)
+    , scriptUtf8(false)
     , currentGraphNode(nullptr)
     , refcount(1)
   {
@@ -2021,9 +2026,10 @@ public:
 
   // King of all Invoke versions: no-throw Invoke + implicit last + funtion name + function definition
   bool __stdcall Invoke_(AVSValue *result, const AVSValue& implicit_last,
-    const char* name, const Function *f, const AVSValue& args, const char* const* arg_names)
+    const char* name, const Function *f, const AVSValue& args, const char* const* arg_names,
+    int script_utf8)
   {
-    return core->Invoke_(result, implicit_last, name, f, args, arg_names, this, IsRuntime());
+    return core->Invoke_(result, implicit_last, name, f, args, arg_names, this, IsRuntime(), script_utf8);
   }
 
   bool __stdcall MakeWritable(PVideoFrame* pvf)
@@ -2453,6 +2459,10 @@ public:
 
   int& __stdcall GetSuppressThreadCount() {
     return DISPATCH(suppressThreadCount);
+  }
+
+  bool& __stdcall GetScriptUtf8() {
+    return DISPATCH(scriptUtf8);
   }
 
   FilterGraphNode*& GetCurrentGraphNode() {
@@ -5213,9 +5223,30 @@ static void ListArguments2(const char* name, const AVSValue* args, int& level, b
 }
 #endif
 
+// Index of the optional "[utf8]b" parameter in a signature (name case-insensitive, a single bool),
+// counted the same way as the named argument step of Invoke_; -1 if there is none.
+static int FindUtf8BoolParam(const char* param_types)
+{
+  int index = 0;
+  for (const char* p = param_types; *p; ++p) {
+    if (*p == '*' || *p == '+')
+      continue;
+    if (*p == '[') {
+      const char* q = strchr(p + 1, ']');
+      if (!q) break;
+      if (q - (p + 1) == 4 && !_strnicmp(p + 1, "utf8", 4) && q[1] == 'b' && q[2] != '*' && q[2] != '+')
+        return index;
+      p = q + 1; // the type character
+      if (!*p) break;
+    }
+    index++;
+  }
+  return -1;
+}
+
 bool ScriptEnvironment::Invoke_(AVSValue *result, const AVSValue& implicit_last,
   const char* name, const Function *f, const AVSValue& args, const char* const* arg_names,
-  InternalEnvironment* env_thread, bool is_runtime)
+  InternalEnvironment* env_thread, bool is_runtime, int script_utf8)
 {
 
   const int args_names_count = (arg_names && args.IsArray()) ? args.ArraySize() : 0;
@@ -5565,6 +5596,23 @@ bool ScriptEnvironment::Invoke_(AVSValue *result, const AVSValue& implicit_last,
 
   std::vector<AVSValue>(args3).shrink_to_fit();
 
+  // Step #5: a call written in a UTF-8 script (one that starts with a BOM): an optional [utf8]b
+  // parameter that the script did not pass gets true. Core and plugin functions read their
+  // strings (file names, text) as UTF-8 then. An explicit utf8=false still wins.
+  // Public Invoke calls (plugins) made during such a call get it as well: a wrapper (e.g. GRunT's
+  // WriteFile, which shadows the core one) passes the script's strings on. Hosts calling from outside
+  // a script (flag false) get no injection.
+  // Parsers made during the call (Eval, ScriptClip...) inherit the flag; public Invoke calls keep the
+  // current one (top level: false).
+  const bool call_utf8 = script_utf8 == InternalEnvironment::SCRIPT_UTF8_KEEP ? env_thread->GetScriptUtf8() : script_utf8 != 0;
+  if (call_utf8) {
+    const int utf8_index = FindUtf8BoolParam(f->param_types);
+    if (utf8_index >= 0 && utf8_index < (int)args3.size()
+      && !args3_really_filled[utf8_index] && !args3[utf8_index].Defined())
+      args3[utf8_index] = true;
+  }
+  ScriptUtf8Scope script_utf8_scope(env_thread->GetScriptUtf8(), call_utf8);
+
   // end of parameter matching and parsing
 
   if(is_runtime) {
@@ -5731,7 +5779,8 @@ bool ScriptEnvironment::Invoke_(AVSValue *result, const AVSValue& implicit_last,
   auto call_envPreV11C = f->isPluginPreV11C ? threadEnv.get()->GetEnvPreV11C() : nullptr;
   // ... and we're finally ready to make the call
   std::unique_ptr<const FilterConstructor> funcCtor =
-    std::make_unique<const FilterConstructor>(call_env, call_env25, call_envPreV11C, f, &args2, &args3);
+    std::make_unique<const FilterConstructor>(call_env, call_env25, call_envPreV11C, f, &args2, &args3,
+      threadEnv.get(), call_utf8);
   _RPT1(0, "ScriptEnvironment::Invoke after funcCtor make unique %s\r\n", name);
 
   // args2 and args3 are not valid after this point anymore

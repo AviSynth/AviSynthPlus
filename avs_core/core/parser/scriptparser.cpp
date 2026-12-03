@@ -42,8 +42,25 @@
  *******************************/
 
 
+bool ScriptParser::HasUtf8Bom(const char* code)
+{
+  const unsigned char* q = reinterpret_cast<const unsigned char*>(code);
+  return q && q[0] == 0xEF && q[1] == 0xBB && q[2] == 0xBF;
+}
+
+// The BOM is accepted only at the very start; elsewhere it stays a tokenizer error (non-ASCII character).
+static const char* SkipUtf8Bom(const char* code)
+{
+  return ScriptParser::HasUtf8Bom(code) ? code + 3 : code;
+}
+
 ScriptParser::ScriptParser(IScriptEnvironment* _env, const char* _code, const char* _filename)
-   : env(static_cast<IScriptEnvironment2*>(_env)), tokenizer(_code, _env), code(_code), filename(_filename), loopDepth(0) {}
+  : ScriptParser(_env, _code, _filename, static_cast<InternalEnvironment*>(_env)->GetScriptUtf8()) {}
+
+ScriptParser::ScriptParser(IScriptEnvironment* _env, const char* _code, const char* _filename, bool caller_utf8)
+   : env(static_cast<IScriptEnvironment2*>(_env))
+   , utf8(HasUtf8Bom(_code) || caller_utf8)
+   , tokenizer(SkipUtf8Bom(_code), _env), code(SkipUtf8Bom(_code)), filename(_filename), loopDepth(0) {}
 
 PExpression ScriptParser::Parse(void)
 {
@@ -802,7 +819,7 @@ PExpression ScriptParser::ParseCall(PExpression left, PExpression context, bool 
     // we have to set this true for array definitions x = [2,3] or else an
     // implicite "last" will be passed on by ExpFunctionCall::Evaluate
     const bool oop_notation_aka_disable_implicite_last = !!context || isArraySpecifier;
-    left = new ExpFunctionCall(name, left, args, arg_names, i, oop_notation_aka_disable_implicite_last);
+    left = new ExpFunctionCall(name, left, args, arg_names, i, oop_notation_aka_disable_implicite_last, utf8);
   }
 
   if (tokenizer.IsOperator('(')) {
@@ -821,7 +838,7 @@ PExpression ScriptParser::ParseAtom(void)
   else if (tokenizer.IsIdentifier()) {
     const char* name = tokenizer.AsIdentifier();
     tokenizer.NextToken();
-    return new ExpVariableReference(name);
+    return new ExpVariableReference(name, utf8);
   }
   else if (tokenizer.IsInt()) {
     int result = tokenizer.AsInt();

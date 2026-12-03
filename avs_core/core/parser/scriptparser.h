@@ -53,14 +53,23 @@ class ScriptParser
 {
 public:
   ScriptParser(IScriptEnvironment* _env, const char* _code, const char* _filename);
+  // For text parsed later, outside the call that gave it (ScriptClip at GetFrame): the caller stored
+  // the flag (InternalEnvironment::GetScriptUtf8) when it was made, and passes it here.
+  ScriptParser(IScriptEnvironment* _env, const char* _code, const char* _filename, bool caller_utf8);
 
   PExpression Parse(void);
+
+  // A UTF-8 script: the text starts with a UTF-8 BOM (skipped), or, without a BOM, the parser is made
+  // during a call from a UTF-8 script (e.g. Eval("...") or ScriptClip("...") written in one).
+  bool IsUtf8() const { return utf8; }
+  static bool HasUtf8Bom(const char* code);
 
   enum {max_args=1024};
   // fixme: consider using vectors
 
 private:
   IScriptEnvironment2* const env;
+  const bool utf8;
   Tokenizer tokenizer;
   const char* const code;
   const char* const filename;

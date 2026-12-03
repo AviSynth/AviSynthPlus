@@ -308,6 +308,106 @@ last commands of script.
 --------
 
 
+.. _syntax-script-encoding:
+
+Script encoding (UTF-8 with BOM)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Since AviSynth+ 3.7.7 (interface version 14.2) a script file or a script text that starts with a UTF-8 BOM
+(the bytes ``EF BB BF``, "UTF-8 with BOM" or "UTF-8 with signature" in editors) is a **UTF-8 script**.
+Before, ``Import`` refused such a file on Windows ("UTF-8 source files with BOM are not supported"), and on
+Linux/macOS, and in ``Eval`` everywhere, the BOM gave a syntax error.
+
+How it works:
+
++---------------------------------+------------------------------------------------------------------------+
+| What                            | In a UTF-8 script (BOM)                                                |
++=================================+========================================================================+
+| the BOM                         | skipped. Only at the very start of the text; anywhere else it is a     |
+|                                 | syntax error, as before                                                |
++---------------------------------+------------------------------------------------------------------------+
+| a function or filter with an    | gets ``utf8=true`` when the script does not pass it: ``Import``,       |
+| optional ``bool utf8``          | ``Exist``, ``LoadPlugin``, ``AviSource``, ``WAVSource``, ``Subtitle``, |
+| parameter                       | ``Text``, ``MessageClip``, ``AddAutoloadDir``, ``ListAutoloadDirs``... |
+|                                 | and plugins that declare one (e.g. ffms2, VSFilterMod). An explicit    |
+|                                 | ``utf8=false`` still wins                                              |
++---------------------------------+------------------------------------------------------------------------+
+| a plugin function that calls    | the called function gets ``utf8=true`` as well: e.g. GRunT's           |
+| another function                | ``WriteFile``, which replaces the core one and calls it, passes the    |
+|                                 | script's strings on                                                    |
++---------------------------------+------------------------------------------------------------------------+
+| ``ScriptName()``,               | return the UTF-8 form, the same as ``ScriptNameUtf8()``,               |
+| ``ScriptFile()``,               | ``ScriptFileUtf8()``, ``ScriptDirUtf8()``                              |
+| ``ScriptDir()``                 |                                                                        |
++---------------------------------+------------------------------------------------------------------------+
+| ``Eval("...")``,                | the text is evaluated as UTF-8 as well (it comes from the UTF-8        |
+| ``Assert("...")``,              | script); for the runtime filters also when the text is evaluated       |
+| ``ScriptClip("...")``,          | later, at frame time                                                   |
+| ``FrameEvaluate``,              |                                                                        |
+| ``ConditionalFilter``,          |                                                                        |
+| ``ConditionalSelect``,          |                                                                        |
+| ``WriteFile`` expressions       |                                                                        |
++---------------------------------+------------------------------------------------------------------------+
+| functions defined in the script | keep it: a function from a UTF-8 .avsi is UTF-8 wherever it is called  |
+|                                 | from, and the other way round                                          |
++---------------------------------+------------------------------------------------------------------------+
+| ``Import`` of another file      | each file is decided by its own BOM: a file without BOM imported from  |
+|                                 | a UTF-8 script is not UTF-8                                            |
++---------------------------------+------------------------------------------------------------------------+
+| a script function with a        | gets ``true`` too, like a plugin's ``utf8`` parameter                  |
+| ``bool "utf8"`` parameter       |                                                                        |
++---------------------------------+------------------------------------------------------------------------+
+
+Example: a Windows system with code page 1250 (Central European), and a folder name with characters
+outside it. The script, ``D:\視頻\clip.avs``, saved as UTF-8 with BOM::
+
+    AviSource("D:\視頻\clip.avi")                # utf8=true implied: opens the file
+    Subtitle("Ünnep – 祝日")                     # shows the text, no utf8=true needed
+    Import(ScriptDir() + "lib.avsi")             # ScriptDir() is UTF-8 here
+
++------------------------------+----------------------------------+--------------------------------+
+| Script line                  | saved as UTF-8 *without* BOM     | saved as UTF-8 *with* BOM      |
+|                              | (or before 3.7.7)                | (3.7.7)                        |
++==============================+==================================+================================+
+| the ``AviSource`` line       | file not found (the UTF-8        | opens the file                 |
+|                              | bytes are read as ANSI)          |                                |
++------------------------------+----------------------------------+--------------------------------+
+| the ``Subtitle`` line        | garbage characters, unless       | the text                       |
+|                              | ``utf8=true`` is given           |                                |
++------------------------------+----------------------------------+--------------------------------+
+| the ``Import`` line          | the folder name is ANSI, the     | imports lib.avsi               |
+|                              | non-ASCII characters are lost    |                                |
++------------------------------+----------------------------------+--------------------------------+
+| the whole file, before 3.7.7 | as above                         | Windows: "Import: UTF-8        |
+|                              |                                  | source files with BOM are      |
+|                              |                                  | not supported", Linux:         |
+|                              |                                  | syntax error (byte 0xEF)       |
++------------------------------+----------------------------------+--------------------------------+
+
+Notes:
+
+- Scripts without BOM work exactly as before: on Windows their strings are taken as ANSI (the system code
+  page) unless a function gets ``utf8=true``. On Linux and macOS everything is UTF-8 already, there only the
+  BOM is new.
+- On Windows, a program started with the UTF-8 code page (an application manifest with
+  ``activeCodePage`` UTF-8, or the "Beta: Use Unicode UTF-8 for worldwide language support" setting) works
+  with UTF-8 everywhere, with or without BOM.
+- Strings are still byte strings: ``StrLen``, ``MidStr``, ``FindStr``, ``LCase``/``UCase`` count and change
+  bytes, not characters; a non-ASCII character takes 2 to 4 bytes in UTF-8.
+- Plugins without a ``utf8`` parameter get the UTF-8 bytes of the strings. Those that read file names or text
+  as ANSI (Windows) fail with non-ASCII characters, as with a UTF-8 script without BOM before.
+- Functions without a ``utf8`` parameter open their files with ANSI names on Windows (e.g. ``WriteFile``). In a
+  UTF-8 script they fail with any non-ASCII name, even one in the code page: ``WriteFile(ScriptDir() + "log.txt",
+  ...)`` in a folder named ``Képek`` fails, because ``ScriptDir()`` is UTF-8 there.
+- Functions keep the encoding of the file they were written in. A function from an autoloaded .avsi without
+  BOM, e.g. ``function MySrc(string f) { AviSource(f) }``, called from a UTF-8 script with a UTF-8 path, calls
+  ``AviSource`` without ``utf8=true``: the file is not found. Save the .avsi as UTF-8 with BOM as well, or
+  give the function a ``bool "utf8"`` parameter and pass it on: ``AviSource(f, utf8=Default(utf8, false))``.
+- UTF-16 and UTF-32 script files are still refused by ``Import``.
+- Hosts that pass the script text to ``Eval`` (e.g. a script editor) can put a BOM in front of a UTF-8 text,
+  instead of converting it to ANSI. Older AviSynth versions refuse the BOM: check the interface version
+  (14.2 or above) first.
+
 Variables
 ~~~~~~~~~
 
@@ -317,7 +417,8 @@ and underscores (_), but no other characters. The name cannot start with a
 digit.
 
 You may use characters from your language system codepage (locale) in strings
-and file names (ANSI 8 bit, utf8, but not a 16 bit Unicode).
+and file names (ANSI 8 bit, utf8, but not a 16 bit Unicode). For UTF-8 scripts see
+:ref:`script encoding <syntax-script-encoding>`.
 
 The following types of variables can be used:
 

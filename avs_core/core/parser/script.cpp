@@ -538,7 +538,7 @@ AVSValue AssertEval(AVSValue args, void*, IScriptEnvironment* env)
 {
   const char* pred = args[0].AsString();
   AVSValue eval_args[] = { args[0].AsString(), "asserted expression" };
-  AVSValue val = env->Invoke("Eval", AVSValue(eval_args, 2));
+  AVSValue val = env->Invoke("Eval", AVSValue(eval_args, 2)); // a UTF-8 script's flag stays (inherited)
   if (!val.IsBool())
     env->ThrowError("Assert: expression did not evaluate to true or false: \"%s\"", pred);
   if (!val.AsBool())
@@ -575,6 +575,19 @@ AVSValue EvalOop(AVSValue args, void*, IScriptEnvironment* env)
   }
   env->SetVar("last", prev_last);            // Restore implicit last
   return result;
+}
+
+// Import: a UTF-8 BOM is fine (Eval skips it and treats the script as UTF-8); UTF-16 and UTF-32
+// files are refused with a hint (they would stop at the first zero byte or fail in the tokenizer).
+static void CheckScriptEncoding(const char* data, size_t size, const char* script_name, IScriptEnvironment* env)
+{
+  const unsigned char* q = reinterpret_cast<const unsigned char*>(data);
+  const bool utf32 = size >= 4 &&
+    ((q[0] == 0xFF && q[1] == 0xFE && q[2] == 0 && q[3] == 0) || (q[0] == 0 && q[1] == 0 && q[2] == 0xFE && q[3] == 0xFF));
+  const bool utf16 = size >= 2 && ((q[0] == 0xFF && q[1] == 0xFE) || (q[0] == 0xFE && q[1] == 0xFF));
+  if (utf32 || utf16)
+    env->ThrowError("Import: %s source files are not supported, "
+      "re-save the script as UTF-8 (with or without BOM) or ANSI: \"%s\"", utf32 ? "UTF-32" : "UTF-16", script_name);
 }
 
 AVSValue Import(AVSValue args, void*, IScriptEnvironment* env)
@@ -688,19 +701,6 @@ AVSValue Import(AVSValue args, void*, IScriptEnvironment* env)
     if (!status)
       env->ThrowError("Import: unable to read \"%s\"", script_name);
 
-    // Give poor Unicode users a hint they need to use ANSI encoding import"
-    if (size >= 2) {
-      unsigned char* q = reinterpret_cast<unsigned char*>(buf.data());
-
-      if ((q[0] == 0xFF && q[1] == 0xFE) || (q[0] == 0xFE && q[1] == 0xFF))
-        env->ThrowError("Import: Unicode source files are not supported, "
-          "re-save script with ANSI or UTF8 w/o BOM encoding! : \"%s\"", script_name);
-
-      if (q[0] == 0xEF && q[1] == 0xBB && q[2] == 0xBF)
-        env->ThrowError("Import: UTF-8 source files with BOM are not supported, "
-          "re-save script with ANSI or UTF8 w/o BOM encoding! : \"%s\"", script_name);
-    }
-
 #else // adapted from AvxSynth
     std::string file_part = fs::path(script_name).filename().string();
     std::string full_path = fs::path(script_name).remove_filename();
@@ -742,8 +742,16 @@ AVSValue Import(AVSValue args, void*, IScriptEnvironment* env)
 #endif
 
     buf[size] = 0;
+
+    // A UTF-8 BOM marks a UTF-8 script: Eval recognizes and skips it. UTF-16/32 cannot be parsed.
+    CheckScriptEncoding(buf.data(), size, script_name, env);
+
     AVSValue eval_args[] = { buf.data(), script_name };
-    result = env->Invoke("Eval", AVSValue(eval_args, 2));
+    {
+      // each file is decided by its own BOM, not by the script that imports it
+      ScriptUtf8Scope file_scope(envi->GetScriptUtf8(), false);
+      result = env->Invoke("Eval", AVSValue(eval_args, 2));
+    }
     //env->ThrowError("Import: test %s size %d\n", buf.data(), (int)size);
   }
 
@@ -759,9 +767,15 @@ AVSValue Import(AVSValue args, void*, IScriptEnvironment* env)
 }
 
 
-AVSValue ScriptName(AVSValue args, void*, IScriptEnvironment* env) { return env->GetVarDef("$ScriptName$"); }
-AVSValue ScriptFile(AVSValue args, void*, IScriptEnvironment* env) { return env->GetVarDef("$ScriptFile$"); }
-AVSValue ScriptDir (AVSValue args, void*, IScriptEnvironment* env) { return env->GetVarDef("$ScriptDir$" ); }
+// In a UTF-8 script (BOM) these return the UTF-8 form, like ScriptNameUtf8() etc.: the script's own strings are
+// UTF-8 and its file name parameters get utf8=true, so ScriptDir() + "file.avi" must be UTF-8 as well.
+static bool CalledFromUtf8Script(IScriptEnvironment* env)
+{
+  return static_cast<InternalEnvironment*>(env)->GetScriptUtf8();
+}
+AVSValue ScriptName(AVSValue args, void*, IScriptEnvironment* env) { return env->GetVarDef(CalledFromUtf8Script(env) ? "$ScriptNameUtf8$" : "$ScriptName$"); }
+AVSValue ScriptFile(AVSValue args, void*, IScriptEnvironment* env) { return env->GetVarDef(CalledFromUtf8Script(env) ? "$ScriptFileUtf8$" : "$ScriptFile$"); }
+AVSValue ScriptDir (AVSValue args, void*, IScriptEnvironment* env) { return env->GetVarDef(CalledFromUtf8Script(env) ? "$ScriptDirUtf8$" : "$ScriptDir$" ); }
 AVSValue ScriptNameUtf8(AVSValue args, void*, IScriptEnvironment* env) { return env->GetVarDef("$ScriptNameUtf8$"); }
 AVSValue ScriptFileUtf8(AVSValue args, void*, IScriptEnvironment* env) { return env->GetVarDef("$ScriptFileUtf8$"); }
 AVSValue ScriptDirUtf8(AVSValue args, void*, IScriptEnvironment* env) { return env->GetVarDef("$ScriptDirUtf8$"); }

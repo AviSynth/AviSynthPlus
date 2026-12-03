@@ -610,7 +610,8 @@ static const char WplusT[] = "w+t";
 
 
 Write::Write(PClip _child, const char* _filename, AVSValue args, int _linecheck, bool _append, bool _flush, bool _local, IScriptEnvironment* env_) :
-  GenericVideoFilter(_child), linecheck(_linecheck), flush(_flush), append(_append), local(_local), arglist(0)
+  GenericVideoFilter(_child), linecheck(_linecheck), flush(_flush), append(_append), local(_local),
+  script_utf8(GetAndRevealCamouflagedEnv(env_)->GetScriptUtf8()), arglist(0)
 {
   InternalEnvironment* IEnv = GetAndRevealCamouflagedEnv(env_);
   IScriptEnvironment* env = static_cast<IScriptEnvironment*>(IEnv);
@@ -760,6 +761,14 @@ void Write::FileOut(IScriptEnvironment* env, const char* mode) {
   }
 }
 
+// Eval with the UTF-8 script flag stored at construction (GetFrame runs outside the call that made us)
+AVSValue Write::EvalText(IScriptEnvironment* env, const AVSValue& expr) {
+  AVSValue result;
+  if (!GetAndRevealCamouflagedEnv(env)->Invoke_(&result, AVSValue(), "Eval", nullptr, expr, nullptr, script_utf8 ? 1 : 0))
+    env->ThrowError("Write: Eval not found");
+  return result;
+}
+
 bool Write::DoEval( IScriptEnvironment* env) {
   bool keep_this_line = true;
   int i;
@@ -776,7 +785,7 @@ bool Write::DoEval( IScriptEnvironment* env) {
         }
         else {
           expr = expr.AsString(EMPTY);
-          result = env->Invoke("Eval", expr);
+          result = EvalText(env, expr);
         }
         if (!result.AsBool(true)) {
           keep_this_line = false;
@@ -792,7 +801,7 @@ bool Write::DoEval( IScriptEnvironment* env) {
         }
         else {
           expr = expr.AsString(EMPTY);
-          result = env->Invoke("Eval", expr);
+          result = EvalText(env, expr);
         }
         result = env->Invoke("string",result);	//convert all results to a string
         arglist[i].string = result.AsString(EMPTY);

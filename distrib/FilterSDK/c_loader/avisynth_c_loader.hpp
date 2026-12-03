@@ -128,7 +128,7 @@
 //
 // Interface versions: V3: classic 2.5; V6: classic 2.6 and AviSynth+ through 3.5.0; V7: 3.5.1;
 // V8: 3.6.x/3.7.0; V9: 3.7.1/3.7.2; V10: 3.7.3; V11: 3.7.4; V11.1: 3.7.5;
-// V14: 3.7.6; V14.1: 3.7.7. "AVS+" in the function list means all AviSynth+ versions.
+// V14: 3.7.6; V14.1, V14.2: 3.7.7. "AVS+" in the function list means all AviSynth+ versions.
 
 #ifndef AVISYNTH_C_LOADER_HPP
 #define AVISYNTH_C_LOADER_HPP
@@ -186,6 +186,7 @@ struct LibraryData {
                                    // (NULL error pointer, avs_prop_get_clip), AVS_MT_NICE_FILTER error reporting
   bool has_at_least_v14_1 = false; // 3.7.7: frame properties: _Range is the stored key, _ColorRange its alias
                                    // (0 and 1 swapped). Before, AviSynth knew only _ColorRange
+  bool has_at_least_v14_2 = false; // 3.7.7: a UTF-8 BOM marks a UTF-8 script (Import, Eval text); older versions refuse it
 
   // This caller gets 64 bit AVS_Value types: double and long (int64) values are kept, not converted
   // to float and 32 bit int.
@@ -346,6 +347,7 @@ public:
     has_at_least_v11_1 = at_least(11, 1);
     has_at_least_v14 = at_least(14);
     has_at_least_v14_1 = at_least(14, 1);
+    has_at_least_v14_2 = at_least(14, 2);
 #define AVSC_LOADER_FRAME_PROP_PRESENT(name) && name != nullptr
     has_frame_props = has_at_least_v9 AVSC_LOADER_FRAME_PROP_FUNCTIONS(AVSC_LOADER_FRAME_PROP_PRESENT);
 #undef AVSC_LOADER_FRAME_PROP_PRESENT

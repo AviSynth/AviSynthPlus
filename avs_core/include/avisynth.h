@@ -70,6 +70,9 @@
 //               C API V14 additions in parallel (see avisynth_c.h)
 // 20261109  V14.1 Frame properties: _Range is the stored key (ITU-T H.273: 0 limited, 1 full), _ColorRange is its
 //               older name with 0 and 1 swapped, an alias of the same key. No API change.
+// 20261203  V14.2 Scripts: a UTF-8 BOM at the start of a script (Import, Eval, also a host's Eval text) marks it
+//               as UTF-8: the BOM is skipped, and in such a script an optional [utf8]b parameter that the
+//               script did not pass gets true (core and plugin functions alike). No API change.
 
 // http://avisynth.nl
 
@@ -141,7 +144,7 @@ enum AvsVersion {
   AVISYNTH_CLASSIC_INTERFACE_VERSION_26BETA = 5,
   AVISYNTH_CLASSIC_INTERFACE_VERSION = 6,
   AVISYNTH_INTERFACE_VERSION = 14,
-  AVISYNTHPLUS_INTERFACE_BUGFIX_VERSION = 1 // reset to zero whenever the normal interface version bumps
+  AVISYNTHPLUS_INTERFACE_BUGFIX_VERSION = 2 // reset to zero whenever the normal interface version bumps
 };
 
 /* Compiler-specific crap */

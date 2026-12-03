@@ -45,6 +45,8 @@ int main(int argc, char** argv)
 
   if (lib.has_at_least_v14_1)
     std::printf("_Range is the stored range property, _ColorRange its alias\n");
+  if (lib.has_at_least_v14_2)
+    std::printf("a UTF-8 BOM marks a UTF-8 script (Import, Eval)\n");
 
   lib.avs_delete_script_environment(env); // before lib goes out of scope
   return 0;
