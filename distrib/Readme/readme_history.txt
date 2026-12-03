@@ -1001,6 +1001,9 @@ Optimizations:
   values in all planes, 8 matrices, 16 bit to 8-16 bit and float).
 
 Documentation:
+- LoadVFAPIPlugin (VFAPI/TMPGEnc import plugins, e.g. QTReader) is marked as removed everywhere: it is not part of
+  AviSynth+ (the VFAPIFilter plugin was split off and its build disabled when the plugin management was rewritten).
+  syntax.rst, syntax_plugins.rst, syntax_sections.rst, importing_media.rst, faq_loading_clips.rst, faq.rst.
 - New: contributing/release_full_build.rst, the full Windows release build (make_release.bat): installers,
   files-only pack, PDB files and checksums in one run, dependencies from pinned sources, version bump and tagging order.
 - Resize, UserDefined2Resize: link to the external command line tool SincDownsizeCoeffs by DTL (MIT license, C++17

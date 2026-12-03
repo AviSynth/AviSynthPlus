@@ -782,7 +782,8 @@ muxing and demuxing MPEG-1/2 TS and PVA files.
     If you still want to import a tpr-file into an AVS-file, there are two
     possibilities:
 
-- The TMPGEnc plugin is contained in the VFAPI Plugin zip file (ends
+- Classic AviSynth only (``LoadVFAPIPlugin`` is removed, not part of AviSynth+):
+  the TMPGEnc plugin is contained in the VFAPI Plugin zip file (ends
   with -vfp.zip) which can be download from Dooms site. (This method
   doesn't always work, some encoders like CCE SP can't read them.)
 
@@ -811,7 +812,8 @@ muxing and demuxing MPEG-1/2 TS and PVA files.
 
     DirectShowSource("d:\filename.mov")
 
-    or if that doesn't work download a plugin (can be found in Dooms download section):
+    or in classic AviSynth only (LoadVFAPIPlugin is removed, not part of AviSynth+)
+    download a plugin (can be found in Dooms download section):
 
     LoadVFAPIPlugin("C:\QTReader\QTReader.vfp", "QTReader")
     QTReader("C:\quicktime.mov")

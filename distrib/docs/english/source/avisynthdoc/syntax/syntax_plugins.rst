@@ -73,7 +73,7 @@ LoadVFAPIPlugin (removed, not part of AviSynth+)
 
     LoadVFAPIPlugin ("filename", "filtername")
 
-This allows you to use VFAPI plugins (TMPGEnc import plugins).
+This allowed classic AviSynth to use VFAPI plugins (TMPGEnc import plugins).
 
 
 LoadCPlugin

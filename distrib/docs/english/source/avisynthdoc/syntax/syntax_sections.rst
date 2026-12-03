@@ -4,8 +4,8 @@ AviSynth Syntax
 
 -   :doc:`The full Avisynth Syntax <syntax_the_full_grammar>` - The official reference documentation.
 -   :doc:`AviSynth Syntax <syntax_ref>` - The (old) official reference documentation.
--   :doc:`Plugins <syntax_plugins>` - How to load plugins (AviSynth, VirtualDub, VFAPI and
-    C-plugins), autoloading and name-precedence.
+-   :doc:`Plugins <syntax_plugins>` - How to load plugins (AviSynth, VirtualDub and
+    C-plugins; VFAPI: removed), autoloading and name-precedence.
 -   :doc:`Script variables <syntax_script_variables>` - How to declare and use them in scripts.
 -   :doc:`Operators <syntax_operators>` - Available operators and relative precedence.
 -   :doc:`User defined script functions <syntax_userdefined_scriptfunctions>` - How to define and use them in

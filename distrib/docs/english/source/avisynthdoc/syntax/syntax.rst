@@ -1117,9 +1117,9 @@ its buffers and/or updates its internal variables.
 
 --------
 
-``LoadVFAPIPlugin("filename", "filtername")``
+``LoadVFAPIPlugin("filename", "filtername")`` (removed, not part of AviSynth+)
 
-This allows you to use VFAPI plugins (TMPGEnc import plugins).
+This allowed classic AviSynth to use VFAPI plugins (TMPGEnc import plugins).
 
 
 --------

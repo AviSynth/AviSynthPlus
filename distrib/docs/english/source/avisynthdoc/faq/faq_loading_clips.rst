@@ -162,6 +162,7 @@ very recent and able to open many quicktime formats (with the possibility to
 open them as YUY2), but you need to install QuickTime player in order to be
 able to use this plugin. The latter one is very old, no installation of a
 player is required in order to be able to open quicktime formats in AviSynth.
+QTReader is a VFAPI plugin: it does not work in AviSynth+ (see below).
 
 QTSource:
 
@@ -183,6 +184,9 @@ audio and video.
     QTInput("FileName.mov", color=2, dither=1, raw="v210")
 
 QTReader:
+
+**Removed:** VFAPI plugins (``LoadVFAPIPlugin``) are not supported by AviSynth+; QTReader works only in
+classic AviSynth. Use QTSource, or a general source filter (e.g. LSMASHSource, FFMS2).
 
 If that doesn't work, or you don't have QuickTime, download the QTReader
 plugin (can be found in Dooms download section):

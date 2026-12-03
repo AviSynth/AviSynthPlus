@@ -524,6 +524,10 @@ Optimizations
 
 Documentation
 ~~~~~~~~~~~~~
+- ``LoadVFAPIPlugin`` (VFAPI/TMPGEnc import plugins, e.g. QTReader) is marked as removed everywhere: it is not part of
+  AviSynth+. :doc:`Syntax <syntax/syntax>`, :doc:`Plugins <syntax/syntax_plugins>`,
+  :doc:`Importing media <advancedtopics/importing_media>`, :doc:`Loading clips FAQ <faq/faq_loading_clips>`,
+  :doc:`FAQ <faq/faq>`.
 - New: :doc:`Full Windows release build (make_release.bat) <contributing/release_full_build>`: the release
   installers, files-only pack, PDB files and checksums in one run, with all dependencies (DevIL and its image
   libraries, SoundTouch, the DirectShow base classes) built from pinned sources; version bump and tagging order.
