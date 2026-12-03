@@ -38,6 +38,7 @@
 #include <cstdio>
 #include <new>
 #include <stddef.h>
+#include <string>
 #include <vector>
 
 /********************************************************************
@@ -1667,14 +1668,44 @@ VDXFilterDefinition *VDcall FilterModAdd(VDXFilterModule *fm, VDXFilterDefinitio
   return fd;
 }
 
+// File names in messages are UTF-8 (as in Import, AviSource): an ANSI name is converted
+static std::string MsgNameUtf8(const char* name, bool utf8) {
+  if (utf8)
+    return name;
+  const int wn = MultiByteToWideChar(AreFileApisANSI() ? CP_ACP : CP_OEMCP, 0, name, -1, NULL, 0);
+  if (wn <= 0)
+    return name;
+  std::vector<wchar_t> w(wn);
+  MultiByteToWideChar(AreFileApisANSI() ? CP_ACP : CP_OEMCP, 0, name, -1, w.data(), wn);
+  const int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), -1, NULL, 0, NULL, NULL);
+  if (n <= 0)
+    return name;
+  std::vector<char> out(n);
+  WideCharToMultiByte(CP_UTF8, 0, w.data(), -1, out.data(), n, NULL, NULL);
+  return out.data();
+}
+
 AVSValue __cdecl LoadVirtualdubPlugin(AVSValue args, void*, IScriptEnvironment* env) {
   const char* const szModule = args[0].AsString();
   const char* const avisynth_function_name = args[1].AsString();
   const int preroll = args[2].AsInt(0);
+  const bool utf8 = args[3].AsBool(false); // szModule is UTF-8
 
-  HMODULE hmodule = LoadLibrary(szModule);
+  HMODULE hmodule;
+  if (utf8) {
+    const int n = MultiByteToWideChar(CP_UTF8, 0, szModule, -1, NULL, 0);
+    std::vector<wchar_t> w(n > 0 ? n : 1, L'\0');
+    if (n > 0)
+      MultiByteToWideChar(CP_UTF8, 0, szModule, -1, w.data(), n);
+    hmodule = LoadLibraryW(w.data());
+  }
+  else
+    hmodule = LoadLibraryA(szModule);
   if (!hmodule)
-    env->ThrowError("LoadVirtualdubPlugin: Error opening \"%s\", error=0x%x", szModule, GetLastError());
+  {
+    const DWORD err = GetLastError();
+    env->ThrowError("LoadVirtualdubPlugin: Error opening \"%s\", error=0x%x", MsgNameUtf8(szModule, utf8).c_str(), err);
+  }
 
   VDXFilterModuleInitProc initProc   = (VDXFilterModuleInitProc  )GetProcAddress(hmodule, "VirtualdubFilterModuleInit2");
   VDXFilterModuleDeinitProc deinitProc = (VDXFilterModuleDeinitProc)GetProcAddress(hmodule, "VirtualdubFilterModuleDeinit");
@@ -1683,7 +1714,7 @@ AVSValue __cdecl LoadVirtualdubPlugin(AVSValue args, void*, IScriptEnvironment* 
 
   if (!initProc || !deinitProc) {
     FreeLibrary(hmodule);
-    env->ThrowError("LoadVirtualdubPlugin: Module \"%s\" does not contain VirtualDub filters.", szModule);
+    env->ThrowError("LoadVirtualdubPlugin: Module \"%s\" does not contain VirtualDub filters.", MsgNameUtf8(szModule, utf8).c_str());
   }
 
   VDXFilterModule* loaded_modules = 0;
@@ -1764,10 +1795,10 @@ AVSValue __cdecl LoadVirtualdubPlugin(AVSValue args, void*, IScriptEnvironment* 
     FreeLibrary(hmodule);
     delete fm;
     switch (errorNo) {
-    case 1: env->ThrowError("LoadVirtualdubPlugin (mod): Error initializing module \"%s\"", szModule);
+    case 1: env->ThrowError("LoadVirtualdubPlugin (mod): Error initializing module \"%s\"", MsgNameUtf8(szModule, utf8).c_str());
     case 2: env->ThrowError("LoadVirtualdubPlugin (mod): This filter uses too new of a filter interface!"
       "You'll need to upgrade to a newer version of Avisynth VirtualDub plugin to use this filter \"%s\"", szModule);
-    case 3: env->ThrowError("LoadVirtualdubPlugin: Error initializing module \"%s\"", szModule);
+    case 3: env->ThrowError("LoadVirtualdubPlugin: Error initializing module \"%s\"", MsgNameUtf8(szModule, utf8).c_str());
     }
   }
 
@@ -1785,7 +1816,7 @@ extern "C" __declspec(dllexport) const char* __stdcall AvisynthPluginInit3(IScri
 	AVS_linkage = vectors;
 
   // clip, base filename, start, end, image format/extension, info
-  env->AddFunction("LoadVirtualdubPlugin", "ss[preroll]i", LoadVirtualdubPlugin, 0);
+  env->AddFunction("LoadVirtualdubPlugin", "ss[preroll]i[utf8]b", LoadVirtualdubPlugin, 0);
 
   return "`LoadVirtualdubPlugin' Allows to load and use filters written for VirtualDub.";
 }

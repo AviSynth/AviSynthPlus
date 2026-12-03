@@ -12,7 +12,7 @@ Syntax and Parameters
 ::
 
     ConditionalReader (clip, string filename, string variablename, bool "show",
-                       string "condvarsuffix", bool "local")
+                       string "condvarsuffix", bool "local", bool "utf8")
 
 .. describe:: clip
 
@@ -64,11 +64,32 @@ Syntax and Parameters
 
     Default: ""
 
+.. describe:: local
+
+    As in :ref:`ScriptClip`: when *true*, the variable is set in a new
+    variable scope for the filters before ConditionalReader; when *false*, it
+    is a global variable.
+
+    Default: *false*
+
+.. describe:: utf8
+
+    *true*: ``filename`` is UTF-8 (Windows). *false*: it is ANSI (the system
+    code page), as before 3.7.7. On Linux and macOS file names are taken as
+    they are. In a :ref:`UTF-8 script (BOM) <syntax-script-encoding>` it is
+    *true* when not given.
+
+    The file content is not converted: *string* values are passed on as their
+    bytes.
+
+    Default: *false*
+
 
 File format
 -----------
 
-* The file is plain text.
+* The file is plain text. A UTF-8 BOM at its start is skipped (since 3.7.7;
+  before, it made the first line unreadable: "Type was not defined").
 
   * It is not case sensitive.
   * Each line stands alone.
@@ -371,6 +392,12 @@ Changelog
 +----------------+----------------------------------+
 | Version        | Changes                          |
 +================+==================================+
+| Avisynth 3.7.7 | Added "utf8" (file name in       |
+|                | UTF-8; true by default in a      |
+|                | UTF-8 script with BOM).          |
+|                | A UTF-8 BOM at the start of the  |
+|                | file is skipped.                 |
++----------------+----------------------------------+
 | Avisynth 3.7.6 | float type: 64-bit double values |
 |                | (were 32-bit float)              |
 |                | float type: ``.`` decimal point  |

@@ -166,6 +166,28 @@ Additions, changes:
     utf8=true on: the called function's unfilled "utf8" parameter gets true as well. Example: GRunT (often in
     plugins64+) replaces WriteFile; a plain WriteFile(...) call with implicit last finds GRunT's, which calls the
     core WriteFile with the script's file name. Hosts calling from outside a script get no injection.
+  - New "utf8" parameter (last parameter, default false: unchanged for existing scripts) for every core function
+    and bundled plugin that takes a file or folder name and had none: WriteFile, WriteFileIf, WriteFileStart,
+    WriteFileEnd, ConditionalReader, Compare (logfile), SetLogParams, SetWorkingDir, ImageWriter, ImageReader,
+    ImageSource, ImageSourceAnim, SuperEQ (preset file), LoadVirtualdubPlugin. The name is UTF-8 (Windows: the
+    wide API: GetFullPathNameW, _wfopen, SetCurrentDirectoryW, LoadLibraryW). True by default in a UTF-8 script,
+    so WriteFile(ScriptDir() + "log.txt", ...) works there for any folder name; before, a BOM script failed there
+    even with a folder name inside the code page, as ScriptDir() is UTF-8 in it. DirectShowSource applies its
+    existing utf8 to the logfile name too. The file content is not converted: WriteFile writes the string bytes,
+    ConditionalReader reads them back the same way. ConditionalReader skips a UTF-8 BOM at the start of its file
+    (an editor may save one; before: "Type was not defined").
+    ImageSeq: DevIL takes ANSI names only (ILstring is char). A UTF-8 name that the code page holds is converted
+    and goes the old way; otherwise ImageSeq reads the file and gives it to DevIL in memory (ilLoadL, type from the
+    extension, else from the content), or DevIL saves to memory (ilSaveL) and ImageSeq writes the file; no FILE*
+    crosses into DevIL.dll. Types h, pal and mng cannot be saved this way. The internal EBMP reader/writer opens
+    wide names directly. Messages on the frame (info=true) use ApplyMessageEx with utf8 (interface V12 cores).
+    Checked: no other core function or bundled plugin opens a name given by the script with an ANSI API.
+    Error messages: the file name in them is UTF-8, also when it was given in ANSI (utf8=false: converted), as Import
+    and AviSource did already: WriteFile, ConditionalReader, SetLogParams, ImageSeq (also the info=true texts on the
+    frame: ApplyMessageEx with utf8 on interface V12 cores, else converted to ANSI), LoadVirtualdubPlugin, and
+    DirectShowSource (file, GRF and logfile names; its ANSI system error text is converted too). Before, an ANSI
+    name went into the message as it was.
+    VFAPIFilter (LoadVFAPIPlugin) is not built and was left as it is.
   - Scripts without BOM: unchanged (Windows: strings are ANSI unless a function gets utf8=true). Linux/macOS: only
     the BOM is new, everything is UTF-8 there already.
   - Import refuses UTF-16 and UTF-32 files with a clear message on every OS (Linux/macOS: before, a syntax error;
@@ -174,9 +196,16 @@ Additions, changes:
   Windows those that read names as ANSI fail with non-ASCII characters, as with a UTF-8 script without BOM.
   Tested on Windows (code page 1250, CJK folder and file names) through the C API (Import, Eval,
   nested Eval/Assert, per-file Import both ways, ScriptDir, bare function names, AddAutoloadDir/ListAutoloadDirs,
-  ScriptClip with and without Prefetch with GRunT loaded, FrameEvaluate, ConditionalSelect, WriteFile expressions,
+  ScriptClip with and without Prefetch with GRunT loaded, FrameEvaluate, ConditionalSelect, WriteFile,
   Subtitle text, script function utf8 parameter, explicit utf8=false, error line after the BOM, BOM in the middle,
-  UTF-16/32 files): 31 cases. Linux x64 (WSL, GCC): BOM Eval/Import, UTF-16 error, error line.
+  UTF-16/32 files; WriteFile/WriteFileStart/WriteFileEnd to a CJK path and ConditionalReader reading it back,
+  WriteFile(ScriptDir() + name) in a CJK and in a code page folder, with and without BOM, through GRunT's
+  WriteFile; ConditionalReader file with BOM): 41 cases. utf8 parameters (BOM script, CJK and code page folder,
+  and without BOM as before): ImageWriter png/ebmp/jpg/raw, ImageSource png/ebmp/jpg back (pixel values checked),
+  static image, missing file message, SetLogParams + LogMsg, SetWorkingDir + relative Exist, Compare logfile,
+  SuperEQ preset (applied: about 10x quieter), LoadVirtualdubPlugin opening the module, DirectShowSource logfile:
+  50 cases. Linux x64 (WSL, GCC): BOM Eval/Import, UTF-16 error, error line; ImageSeq compiles with MSVC, MinGW
+  GCC, llvm-mingw clang and Linux GCC.
   Docs: https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/syntax/syntax.html#syntax-script-encoding
 - Expr JIT internals: the single and dual register code paths (SSE2, AVX2) are one lane generic code; the last pixel
   group of a row is right-aligned (overlapping the previous one) instead of a masked partial group; unaligned input
@@ -988,6 +1017,15 @@ Documentation:
     https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/syntax/syntax_internal_functions_script.html
   API V14.2: https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/FilterSDK/FilterSDK.html#what-s-new-in-the-api-v14
   C API loader has_at_least_v14_2: https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/FilterSDK/C_api.html
+  WriteFile (utf8, and local, documented now):
+    https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/corefilters/write.html
+  ConditionalReader (utf8, local): https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/corefilters/conditionalreader.html
+  utf8 parameter: https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/corefilters/compare.html
+    https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/syntax/syntax_internal_functions_debug.html (SetLogParams)
+    https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/corefilters/imagewriter.html
+    https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/corefilters/imagesource.html
+    https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/corefilters/supereq.html
+    https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/corefilters/directshowsource.html (logfile)
 
 20261025 3.7.6.r4909
 --------------------

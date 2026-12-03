@@ -62,6 +62,17 @@ Additions, changes
   its own BOM. A plugin function called from it that calls another function (e.g. GRunT's ``WriteFile``, which
   replaces the core one) passes the ``utf8=true`` on. Scripts without BOM: unchanged. UTF-16/32 files are refused
   with a clear message on every OS. See :ref:`script encoding <syntax-script-encoding>`.
+- New ``utf8`` parameter for every core function and bundled plugin that takes a file or folder name and had none:
+  :doc:`WriteFile, WriteFileIf, WriteFileStart, WriteFileEnd <corefilters/write>`,
+  :doc:`ConditionalReader <corefilters/conditionalreader>`, :doc:`Compare <corefilters/compare>` (``logfile``),
+  :doc:`SetLogParams <syntax/syntax_internal_functions_debug>`, ``SetWorkingDir``,
+  :doc:`ImageWriter <corefilters/imagewriter>`, :doc:`ImageReader, ImageSource, ImageSourceAnim <corefilters/imagesource>`,
+  :doc:`SuperEQ <corefilters/supereq>` (preset file), ``LoadVirtualdubPlugin``. The name is UTF-8 (Windows); ``true``
+  by default in a UTF-8 script with BOM, so e.g. ``WriteFile(ScriptDir() + "log.txt", ...)`` works there.
+  :doc:`DirectShowSource <corefilters/directshowsource>` applies its ``utf8`` to the ``logfile`` too. ImageSeq: DevIL
+  takes ANSI names only, a name outside the code page is read and written by ImageSeq and given to DevIL in memory.
+  ConditionalReader skips a UTF-8 BOM at the start of its file. File names in the error messages of these functions
+  (and of DirectShowSource) are UTF-8 now, also when the name was given in ANSI, as in ``Import`` and ``AviSource``.
 - Overlay, Layer, Subtitle, Text: chroma of subsampled formats: low-pass filter kernels instead of point samples.
   ``top_left`` on 4:2:0 (3x3), 4:2:2 and 4:4:0: ``[1 2 1]``. 4:1:1 and 4:1:0: ``[1 2 3 4 3 2 1]/16`` (co-sited) and
   ``[1 3 5 7 7 5 3 1]/32`` (centred) per axis, also instead of the centred box; 4:1:0 ``left``, ``bottom_left``,
@@ -540,7 +551,11 @@ Documentation
   :doc:`Import <corefilters/import>`, :doc:`Eval and Import <syntax/syntax_internal_functions_control>`,
   :doc:`ScriptName, ScriptFile, ScriptDir <syntax/syntax_internal_functions_script>` (the ``Utf8`` variants are
   documented now), :doc:`API V14.2 <FilterSDK/FilterSDK>` and the :doc:`C API loader <FilterSDK/C_api>`
-  (``has_at_least_v14_2``).
+  (``has_at_least_v14_2``), :doc:`WriteFile <corefilters/write>` (``utf8``, and ``local``, documented now),
+  :doc:`ConditionalReader <corefilters/conditionalreader>` (``utf8``, ``local``), the ``utf8`` parameter of
+  :doc:`Compare <corefilters/compare>`, :doc:`SetLogParams <syntax/syntax_internal_functions_debug>`,
+  :doc:`ImageWriter <corefilters/imagewriter>`, :doc:`ImageSource <corefilters/imagesource>`,
+  :doc:`SuperEQ <corefilters/supereq>` and :doc:`DirectShowSource <corefilters/directshowsource>` (``logfile``).
 
 Please report bugs at `github AviSynthPlus page`_ - or - `Doom9's AviSynth+
 forum`_

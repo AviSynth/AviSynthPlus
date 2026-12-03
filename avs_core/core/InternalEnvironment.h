@@ -248,7 +248,7 @@ public:
   virtual MtMode __stdcall GetFilterMTMode(const Function* filter, bool* is_forced) const = 0; // If filter is "", gets the default MT mode
   virtual ClipDataStore* __stdcall ClipData(IClip *clip) = 0;
   virtual MtMode __stdcall GetDefaultMtMode() const = 0;
-  virtual void __stdcall SetLogParams(const char *target, int level) = 0;
+  virtual void __stdcall SetLogParams(const char *target, int level, bool utf8) = 0; // utf8: target file name (Windows)
   virtual void LogMsg(int level, const char* fmt, ...) = 0;
   virtual void __stdcall LogMsg_valist(int level, const char* fmt, va_list va) = 0;
   virtual void LogMsgOnce(const OneTimeLogTicket &ticket, int level, const char* fmt, ...) = 0;

@@ -257,7 +257,7 @@ extern const AVSFunction Script_functions[] = {
   { "Assert", BUILTIN_FUNC_PREFIX, "s", AssertEval },
 
   { "SetMemoryMax", BUILTIN_FUNC_PREFIX, "[]i[type]i[index]i", SetMemoryMax }, // Neo
-  { "SetWorkingDir", BUILTIN_FUNC_PREFIX, "s", SetWorkingDir },
+  { "SetWorkingDir", BUILTIN_FUNC_PREFIX, "s[utf8]b", SetWorkingDir },
   { "Exist",         BUILTIN_FUNC_PREFIX, "s[utf8]b", Exist },
 
   { "Chr",    BUILTIN_FUNC_PREFIX, "i", AVSChr },
@@ -307,7 +307,7 @@ extern const AVSFunction Script_functions[] = {
 
   { "SetFilterMTMode",  BUILTIN_FUNC_PREFIX, "si[force]b", SetFilterMTMode  },
   { "Prefetch",         BUILTIN_FUNC_PREFIX, "c[threads]i[frames]i", Prefetcher::Create },
-  { "SetLogParams",     BUILTIN_FUNC_PREFIX, "[target]s[level]i", SetLogParams },
+  { "SetLogParams",     BUILTIN_FUNC_PREFIX, "[target]s[level]i[utf8]b", SetLogParams },
   { "LogMsg",           BUILTIN_FUNC_PREFIX, "si", LogMsg },
   { "SetCacheMode",     BUILTIN_FUNC_PREFIX, "[mode]i", SetCacheMode }, // Neo
   { "SetDeviceOpt",     BUILTIN_FUNC_PREFIX, "[opt]i[val]i", SetDeviceOpt }, // Neo
@@ -779,7 +779,15 @@ AVSValue ScriptDir (AVSValue args, void*, IScriptEnvironment* env) { return env-
 AVSValue ScriptNameUtf8(AVSValue args, void*, IScriptEnvironment* env) { return env->GetVarDef("$ScriptNameUtf8$"); }
 AVSValue ScriptFileUtf8(AVSValue args, void*, IScriptEnvironment* env) { return env->GetVarDef("$ScriptFileUtf8$"); }
 AVSValue ScriptDirUtf8(AVSValue args, void*, IScriptEnvironment* env) { return env->GetVarDef("$ScriptDirUtf8$"); }
-AVSValue SetWorkingDir(AVSValue args, void*, IScriptEnvironment* env) { return env->SetWorkingDir(args[0].AsString()); }
+AVSValue SetWorkingDir(AVSValue args, void*, IScriptEnvironment* env)
+{
+#ifdef AVS_WINDOWS
+  // utf8: the folder name is UTF-8 (given true in a UTF-8 script)
+  if (args[1].AsBool(false))
+    return SetCurrentDirectoryW(Utf8ToWideChar(args[0].AsString()).get()) ? 0 : 1;
+#endif
+  return env->SetWorkingDir(args[0].AsString());
+}
 
 AVSValue Muldiv(AVSValue args, void*, IScriptEnvironment* ) {
   // designed for 32 bits, no change other than read int64 parameters, 
@@ -2467,9 +2475,10 @@ AVSValue SetLogParams(AVSValue args, void*, IScriptEnvironment* env)
 {
     const char* target = args[0].AsString("stderr");
     const int level = args[1].AsInt(LOGLEVEL_INFO);
+    const bool utf8 = args[2].AsBool(false); // file name in UTF-8 (Windows); given true in a UTF-8 script
 
     InternalEnvironment *envi = static_cast<InternalEnvironment*>(env);
-    envi->SetLogParams(target, level);
+    envi->SetLogParams(target, level, utf8);
     return AVSValue();
 }
 

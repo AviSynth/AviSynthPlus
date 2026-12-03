@@ -21,7 +21,7 @@ Syntax and Parameters
 
 ::
 
-    SuperEQ (clip, string filename)
+    SuperEQ (clip, string filename, bool "utf8")
     SuperEQ (clip, int band1 [, int band2, ..., int band18])
 
 .. describe:: clip
@@ -31,7 +31,16 @@ Syntax and Parameters
 
 .. describe:: filename
 
-    Set EQ bands from a preset file (see `Preset Files`_ below). 
+    Set EQ bands from a preset file (see `Preset Files`_ below).
+
+.. describe:: utf8
+
+    *true*: the file name is UTF-8 (Windows). *false*: it is ANSI (the system
+    code page), as before 3.7.7. On Linux and macOS file names are taken as
+    they are. In a :ref:`UTF-8 script (BOM) <syntax-script-encoding>` it is
+    *true* when not given.
+
+    Default: *false*
 
 .. describe:: band1, ..., band18
 
@@ -224,7 +233,9 @@ Changelog
 +------------------+------------------------------------------------------------------------+
 | Version          | Changes                                                                |
 +==================+========================================================================+
-| AviSynth+ 3.7.7  || Fix: after the first seek every request restarted the filter; a       |
+| AviSynth+ 3.7.7  || Added ``utf8`` (preset file name in UTF-8; true by default in a UTF-8 |
+|                  |  script with BOM).                                                     |
+|                  || Fix: after the first seek every request restarted the filter; a       |
 |                  |  restart had no preroll. Seeks give the sequential samples now.        |
 |                  || Fix: bands missing from a preset file had uninitialized gains (0 dB). |
 |                  || 4 second output history, one GetAudio at a time.                      |

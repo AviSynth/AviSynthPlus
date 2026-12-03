@@ -14,7 +14,7 @@ Syntax and Parameters
 
 ::
 
-    ImageWriter (clip, string "file", int "start", int "end", string "type", bool "info")
+    ImageWriter (clip, string "file", int "start", int "end", string "type", bool "info", bool "utf8")
 
 .. describe:: clip
 
@@ -81,6 +81,19 @@ Syntax and Parameters
     a file is being written, and if so, the filename.
 
     Default: false
+
+.. describe:: utf8
+
+    *true*: the file name is UTF-8 (Windows). *false*: it is ANSI (the system
+    code page), as before 3.7.7. On Linux and macOS file names are taken as
+    they are. In a :ref:`UTF-8 script (BOM) <syntax-script-encoding>` it is
+    *true* when not given.
+
+    Default: *false*
+
+    DevIL itself takes ANSI names only: when the code page cannot hold the
+    name, DevIL saves the image to memory and ImageWriter writes the file.
+    The types ``h``, ``pal`` and ``mng`` cannot be saved this way.
 
 
 Notes
@@ -176,6 +189,9 @@ Changelog
 +-----------------+------------------------------------------------------------------+
 | Version         |                                                                  |
 +=================+==================================================================+
+| AviSynth+ 3.7.7 | Added ``utf8`` (file name in UTF-8; true by default in a UTF-8   |
+|                 | script with BOM).                                                |
++-----------------+------------------------------------------------------------------+
 | AviSynth+ 3.7.6 | Add YUV440 (4:4:0) and YUV410 (4:1:0) round-trip examples.       |
 +-----------------+------------------------------------------------------------------+
 | AviSynth+ r2768 | Fix: ImageReader/Writer: path "" means current directory.        |

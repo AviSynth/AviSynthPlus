@@ -67,7 +67,7 @@ private:
   void CleanUp(void);
 
 public:
-  ConditionalReader(PClip _child, const char* filename, const char _varname[], bool _show, const char *_condVarSuffix, bool _local, IScriptEnvironment* env);
+  ConditionalReader(PClip _child, const char* filename, const char _varname[], bool _show, const char *_condVarSuffix, bool _local, bool utf8, IScriptEnvironment* env);
   ~ConditionalReader(void);
   PVideoFrame __stdcall GetFrame(int n, IScriptEnvironment* env);
   int __stdcall SetCacheHints(int cachehints, int frame_range);
@@ -88,10 +88,10 @@ private:
   bool flush;
   bool append;
   bool local;
-
   bool script_utf8; // made in a UTF-8 script: the expressions are evaluated as one
+  bool utf8; // file name is UTF-8 (Windows; elsewhere names are bytes anyway)
 
-  std::string filename; // absolute path
+  std::string filename; // absolute path, in the encoding given by utf8
   int arrsize;
   struct exp_res {
     AVSValue expression;
@@ -105,7 +105,7 @@ private:
   void FileOut(IScriptEnvironment* env, const char* mode);
 
 public:
-    Write(PClip _child, const char* _filename, AVSValue args, int _linecheck, bool _flush, bool _append, bool _local, IScriptEnvironment* env);
+    Write(PClip _child, const char* _filename, AVSValue args, int _linecheck, bool _append, bool _flush, bool _local, bool _utf8, IScriptEnvironment* env);
   ~Write(void);
   PVideoFrame __stdcall GetFrame(int n, IScriptEnvironment* env);
   int __stdcall SetCacheHints(int cachehints, int frame_range);

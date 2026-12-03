@@ -328,9 +328,11 @@ How it works:
 +---------------------------------+------------------------------------------------------------------------+
 | a function or filter with an    | gets ``utf8=true`` when the script does not pass it: ``Import``,       |
 | optional ``bool utf8``          | ``Exist``, ``LoadPlugin``, ``AviSource``, ``WAVSource``, ``Subtitle``, |
-| parameter                       | ``Text``, ``MessageClip``, ``AddAutoloadDir``, ``ListAutoloadDirs``... |
-|                                 | and plugins that declare one (e.g. ffms2, VSFilterMod). An explicit    |
-|                                 | ``utf8=false`` still wins                                              |
+| parameter                       | ``Text``, ``MessageClip``, ``AddAutoloadDir``, ``ListAutoloadDirs``,   |
+|                                 | ``WriteFile``, ``ConditionalReader``, ``Compare``, ``SetLogParams``,   |
+|                                 | ``SetWorkingDir``, ``ImageSource``, ``ImageWriter``, ``SuperEQ``,      |
+|                                 | ``LoadVirtualdubPlugin``... and plugins that declare one (e.g. ffms2,  |
+|                                 | VSFilterMod). An explicit ``utf8=false`` still wins                    |
 +---------------------------------+------------------------------------------------------------------------+
 | a plugin function that calls    | the called function gets ``utf8=true`` as well: e.g. GRunT's           |
 | another function                | ``WriteFile``, which replaces the core one and calls it, passes the    |
@@ -396,9 +398,13 @@ Notes:
   bytes, not characters; a non-ASCII character takes 2 to 4 bytes in UTF-8.
 - Plugins without a ``utf8`` parameter get the UTF-8 bytes of the strings. Those that read file names or text
   as ANSI (Windows) fail with non-ASCII characters, as with a UTF-8 script without BOM before.
-- Functions without a ``utf8`` parameter open their files with ANSI names on Windows (e.g. ``WriteFile``). In a
-  UTF-8 script they fail with any non-ASCII name, even one in the code page: ``WriteFile(ScriptDir() + "log.txt",
-  ...)`` in a folder named ``Képek`` fails, because ``ScriptDir()`` is UTF-8 there.
+- Functions without a ``utf8`` parameter (third-party plugins) get the file names as UTF-8 bytes; on Windows
+  those that open them as ANSI fail with any non-ASCII name, even one in the code page:
+  ``SomeSource(ScriptDir() + "clip.ext")`` in a folder named ``Képek`` fails, because ``ScriptDir()`` is UTF-8
+  there. Since 3.7.7 every core function and bundled plugin that takes a file or folder name has a ``utf8``
+  parameter (``WriteFile``, ``ConditionalReader``, ``Compare``, ``SetLogParams``, ``SetWorkingDir``,
+  ImageSeq, ``SuperEQ``, ``LoadVirtualdubPlugin`` were added; ``DirectShowSource`` uses its ``utf8`` for the
+  ``logfile`` too).
 - Functions keep the encoding of the file they were written in. A function from an autoloaded .avsi without
   BOM, e.g. ``function MySrc(string f) { AviSource(f) }``, called from a UTF-8 script with a UTF-8 path, calls
   ``AviSource`` without ``utf8=true``: the file is not found. Save the .avsi as UTF-8 with BOM as well, or

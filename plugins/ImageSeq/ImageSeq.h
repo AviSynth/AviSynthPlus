@@ -45,6 +45,7 @@
 
 #include <cassert>
 #include <fstream>
+#include <string>
 #include <atomic>
 #include <mutex>
 
@@ -77,13 +78,37 @@ typedef struct tagBITMAPINFOHEADER {
 
 #endif
 
+// Path buffers: a UTF-8 name takes up to 3 bytes for one UTF-16 unit of a Windows path
+#ifdef AVS_WINDOWS
+#define IMAGESEQ_PATH_BUF (MAX_PATH * 3 + 1)
+#else
+#define IMAGESEQ_PATH_BUF (PATH_MAX + 1)
+#endif
+
+// File names: utf8=false is the system code page (ANSI) on Windows, utf8=true is UTF-8. Elsewhere names are bytes.
+// Absolute path of name (empty: the current directory) into buf; false if it does not fit or fails.
+bool ImageSeqFullPath(const char* name, bool utf8, char* buf, size_t bufsize);
+// Open a stream for name.
+void ImageSeqOpen(std::ifstream& file, const char* name, bool utf8);
+void ImageSeqOpen(std::ofstream& file, const char* name, bool utf8);
+// DevIL load/save by name. DevIL takes ANSI names: a UTF-8 name that the code page cannot hold goes through a
+// file handle. open_err: IL_COULD_NOT_OPEN_FILE etc. when the file could not be opened here (not in DevIL's
+// error stack), else IL_NO_ERROR.
+ILboolean ImageSeqLoad(const char* name, bool utf8, ILenum& open_err);
+ILboolean ImageSeqSave(const char* name, bool utf8, ILenum& open_err);
+void ImageSeqDelete(const char* name, bool utf8);
+// File name for messages: UTF-8 (as in Import, AviSource); an ANSI name (utf8=false, Windows) is converted
+std::string ImageSeqMsgName(const char* name, bool utf8);
+// Message on the frame; text is UTF-8: ApplyMessageEx(utf8=true) on an interface V12 core, else converted to ANSI
+void ImageSeqMessage(IScriptEnvironment* env, PVideoFrame* frame, const VideoInfo& vi, const char* text);
+
 class ImageWriter : public GenericVideoFilter
 /**
   * Class to write video as a sequence of images
  **/
 {
 public:
-  ImageWriter(PClip _child, const char * _base_name, const int _start, const int _end, const char * _ext, bool _info, IScriptEnvironment* env);
+  ImageWriter(PClip _child, const char * _base_name, const int _start, const int _end, const char * _ext, bool _info, bool _utf8, IScriptEnvironment* env);
   ~ImageWriter();
   PVideoFrame __stdcall GetFrame(int n, IScriptEnvironment* env);
 
@@ -91,12 +116,9 @@ private:
   void fileWrite(std::ostream & file, const BYTE * srcPtr, const int pitch, const int row_size, const int height);
 
   bool info;
+  bool utf8; // file name in UTF-8 (Windows)
 
-#ifdef AVS_WINDOWS
-  char base_name[MAX_PATH + 1];
-#else
-  char base_name[PATH_MAX + 1];
-#endif
+  char base_name[IMAGESEQ_PATH_BUF];
   const char * ext;
   int start;
   int end;
@@ -116,7 +138,7 @@ class ImageReader : public IClip
 public:
   ImageReader(const char * _base_name, const int _start, const int _end,
               const double _fps, bool _use_DevIL, bool _info, const char * _pixel,
-              bool _animation, IScriptEnvironment* env);
+              bool _animation, bool _utf8, IScriptEnvironment* env);
   ~ImageReader();
 
   PVideoFrame __stdcall GetFrame(int n, IScriptEnvironment* env);
@@ -134,24 +156,17 @@ private:
   void BlankApplyMessage(PVideoFrame & frame, const char * text, IScriptEnvironment * env);
   bool checkProperties(std::ifstream & file, PVideoFrame & frame, IScriptEnvironment * env);
 
-#ifdef AVS_WINDOWS
-  char base_name[MAX_PATH + 1];
-#else
-  char base_name[PATH_MAX + 1];
-#endif
+  char base_name[IMAGESEQ_PATH_BUF];
   const int start;
   bool use_DevIL;
   bool info;
   bool animation;
+  bool utf8; // file name in UTF-8 (Windows)
 
   VideoInfo vi;
 
-#ifdef AVS_WINDOWS
-  char filename[MAX_PATH + 1];
-#else
-  char filename[PATH_MAX + 1];
-#endif
-bool should_flip;
+  char filename[IMAGESEQ_PATH_BUF];
+  bool should_flip;
 
   BITMAPFILEHEADER fileHeader;
   BITMAPINFOHEADER infoHeader;

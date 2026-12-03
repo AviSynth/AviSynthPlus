@@ -172,11 +172,38 @@ iscomment(char *string)
 }
 
 
+// Opens a file whose name is UTF-8 (utf8=true) or ANSI. Windows only differs: elsewhere names are bytes.
+static FILE* OpenNamedFile(const char* name, const char* mode, bool utf8)
+{
+#ifdef AVS_WINDOWS
+  if (utf8) {
+    auto wname = Utf8ToWideChar(name);
+    auto wmode = Utf8ToWideChar(mode);
+    return _wfopen(wname.get(), wmode.get());
+  }
+#else
+  (void)utf8;
+#endif
+  return fopen(name, mode);
+}
+
+// File names in error messages are UTF-8 (as in Import, AviSource): an ANSI name (utf8=false, Windows) is converted
+static std::string MsgName(const char* name, bool utf8)
+{
+#ifdef AVS_WINDOWS
+  if (!utf8)
+    return AnsiToUtf8(name).get();
+#else
+  (void)utf8;
+#endif
+  return name;
+}
+
 // Reader ------------------------------------------------
 
 
 ConditionalReader::ConditionalReader(PClip _child, const char* filename, const char _varname[],
-  bool _show, const char *_condVarSuffix, bool _local, IScriptEnvironment* env)
+  bool _show, const char *_condVarSuffix, bool _local, bool utf8, IScriptEnvironment* env)
  : GenericVideoFilter(_child), show(_show), mode(MODE_UNKNOWN), offset(0), local(_local), stringcache(0)
 {
   FILE * f;
@@ -188,8 +215,15 @@ ConditionalReader::ConditionalReader(PClip _child, const char* filename, const c
     variableName += _condVarSuffix; // append if parameter exists
   variableNameFixed = env->SaveString(variableName.c_str());
 
-  if ((f = fopen(filename, "rb")) == NULL)
-    env->ThrowError("ConditionalReader: Could not open file '%s'.", filename);
+  if ((f = OpenNamedFile(filename, "rb", utf8)) == NULL)
+    env->ThrowError("ConditionalReader: Could not open file '%s'.", MsgName(filename, utf8).c_str());
+
+  // A UTF-8 BOM (an editor may save one) is skipped, it would hide the first keyword
+  {
+    unsigned char bom[3];
+    if (fread(bom, 1, 3, f) != 3 || bom[0] != 0xEF || bom[1] != 0xBB || bom[2] != 0xBF)
+      fseek(f, 0, SEEK_SET);
+  }
 
   lines = 0;
 
@@ -597,7 +631,7 @@ AVSValue __cdecl ConditionalReader::Create(AVSValue args, void*, IScriptEnvironm
 {
   const bool runtime_local_default = false; // Avisynth compatibility: false, Neo: true.
 
-  return new ConditionalReader(args[0].AsClip(), args[1].AsString(""), args[2].AsString("Conditional") , args[3].AsBool(false), args[4].AsString(""), args[5].AsBool(runtime_local_default), env);
+  return new ConditionalReader(args[0].AsClip(), args[1].AsString(""), args[2].AsString("Conditional") , args[3].AsBool(false), args[4].AsString(""), args[5].AsBool(runtime_local_default), args[6].AsBool(false), env);
 }
 
 
@@ -609,9 +643,9 @@ static const char AplusT[] = "a+t";
 static const char WplusT[] = "w+t";
 
 
-Write::Write(PClip _child, const char* _filename, AVSValue args, int _linecheck, bool _append, bool _flush, bool _local, IScriptEnvironment* env_) :
+Write::Write(PClip _child, const char* _filename, AVSValue args, int _linecheck, bool _append, bool _flush, bool _local, bool _utf8, IScriptEnvironment* env_) :
   GenericVideoFilter(_child), linecheck(_linecheck), flush(_flush), append(_append), local(_local),
-  script_utf8(GetAndRevealCamouflagedEnv(env_)->GetScriptUtf8()), arglist(0)
+  script_utf8(GetAndRevealCamouflagedEnv(env_)->GetScriptUtf8()), utf8(_utf8), arglist(0)
 {
   InternalEnvironment* IEnv = GetAndRevealCamouflagedEnv(env_);
   IScriptEnvironment* env = static_cast<IScriptEnvironment*>(IEnv);
@@ -620,11 +654,19 @@ Write::Write(PClip _child, const char* _filename, AVSValue args, int _linecheck,
   // may be another one (Import sets it to the script's folder only while the script is parsed).
   // The file need not exist yet (realpath required it, so a new file stayed relative).
 #ifdef AVS_WINDOWS
-  {
+  if (utf8) {
+    auto wname = Utf8ToWideChar(_filename);
+    DWORD len = GetFullPathNameW(wname.get(), 0, NULL, NULL); // with the terminating zero
+    std::wstring full(len, L'\0');
+    if (len == 0 || GetFullPathNameW(wname.get(), len, &full[0], NULL) >= len)
+      env->ThrowError("Write: invalid file name '%s'.", MsgName(_filename, utf8).c_str());
+    filename = WideCharToUtf8(full.c_str()).get();
+  }
+  else {
     DWORD len = GetFullPathNameA(_filename, 0, NULL, NULL); // with the terminating zero
     std::string full(len, '\0');
     if (len == 0 || GetFullPathNameA(_filename, len, &full[0], NULL) >= len)
-      env->ThrowError("Write: invalid file name '%s'.", _filename);
+      env->ThrowError("Write: invalid file name '%s'.", MsgName(_filename, utf8).c_str());
     full.resize(strlen(full.c_str()));
     filename = full;
   }
@@ -635,13 +677,13 @@ Write::Write(PClip _child, const char* _filename, AVSValue args, int _linecheck,
     std::error_code ec;
     fs::path full = fs::absolute(fs::path(_filename), ec);
     if (ec || full.empty())
-      env->ThrowError("Write: invalid file name '%s'.", _filename);
+      env->ThrowError("Write: invalid file name '%s'.", MsgName(_filename, utf8).c_str());
     filename = full.lexically_normal().string();
   }
 #endif
 
-  fout = fopen(filename.c_str(), append ? AplusT : WplusT); //append or purge file
-  if (!fout) env->ThrowError("Write: File '%s' cannot be opened.", filename.c_str());
+  fout = OpenNamedFile(filename.c_str(), append ? AplusT : WplusT, utf8); //append or purge file
+  if (!fout) env->ThrowError("Write: File '%s' cannot be opened.", MsgName(filename.c_str(), utf8).c_str());
 
   if (flush) fclose(fout);	//will be reopened in FileOut
 
@@ -746,9 +788,9 @@ Write::~Write(void) {
 void Write::FileOut(IScriptEnvironment* env, const char* mode) {
   int i;
   if (flush) {
-    fout = fopen(filename.c_str(), mode);
+    fout = OpenNamedFile(filename.c_str(), mode, utf8);
     if (!fout) {
-      if (env) env->ThrowError("Write: File '%s' cannot be opened.", filename.c_str());
+      if (env) env->ThrowError("Write: File '%s' cannot be opened.", MsgName(filename.c_str(), utf8).c_str());
       return;
     }
   }
@@ -833,7 +875,7 @@ AVSValue __cdecl Write::Create(AVSValue args, void*, IScriptEnvironment* env)
     runtime_local_default = true;
   // Avisynth compatibility: false, Neo: true. functions are legacy Neo
 
-  return new Write(args[0].AsClip(), args[1].AsString(EMPTY), args[2], 0, args[3].AsBool(true),args[4].AsBool(true), args[5].AsBool(runtime_local_default), env);
+  return new Write(args[0].AsClip(), args[1].AsString(EMPTY), args[2], 0, args[3].AsBool(true),args[4].AsBool(true), args[5].AsBool(runtime_local_default), args[6].AsBool(false), env);
 }
 
 AVSValue __cdecl Write::Create_If(AVSValue args, void*, IScriptEnvironment* env)
@@ -844,7 +886,7 @@ AVSValue __cdecl Write::Create_If(AVSValue args, void*, IScriptEnvironment* env)
     runtime_local_default = true;
   // Avisynth compatibility: false, Neo: true. functions are legacy Neo
 
-  return new Write(args[0].AsClip(), args[1].AsString(EMPTY), args[2], 1, args[3].AsBool(true),args[4].AsBool(true), args[5].AsBool(runtime_local_default), env);
+  return new Write(args[0].AsClip(), args[1].AsString(EMPTY), args[2], 1, args[3].AsBool(true),args[4].AsBool(true), args[5].AsBool(runtime_local_default), args[6].AsBool(false), env);
 }
 
 AVSValue __cdecl Write::Create_Start(AVSValue args, void*, IScriptEnvironment* env)
@@ -856,7 +898,7 @@ AVSValue __cdecl Write::Create_Start(AVSValue args, void*, IScriptEnvironment* e
   */
   // Avisynth compatibility: false, Neo: also false as of 2020.03.28
 
-  return new Write(args[0].AsClip(), args[1].AsString(EMPTY), args[2], -1, args[3].AsBool(false), true, args[4].AsBool(runtime_local_default), env);
+  return new Write(args[0].AsClip(), args[1].AsString(EMPTY), args[2], -1, args[3].AsBool(false), true, args[4].AsBool(runtime_local_default), args[5].AsBool(false), env);
 }
 
 AVSValue __cdecl Write::Create_End(AVSValue args, void*, IScriptEnvironment* env)
@@ -869,7 +911,7 @@ AVSValue __cdecl Write::Create_End(AVSValue args, void*, IScriptEnvironment* env
   */
   // Avisynth compatibility: false, Neo: also false as of 2020.03.28
 
-  return new Write(args[0].AsClip(), args[1].AsString(EMPTY), args[2], -2, args[3].AsBool(true), true, args[4].AsBool(runtime_local_default), env);
+  return new Write(args[0].AsClip(), args[1].AsString(EMPTY), args[2], -2, args[3].AsBool(true), true, args[4].AsBool(runtime_local_default), args[5].AsBool(false), env);
 }
 
 

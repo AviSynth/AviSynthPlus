@@ -30,7 +30,7 @@ Syntax and Parameters
 
 ::
 
-    Compare (clip filtered, clip original, string "channels", string "logfile", bool "show_graph", bool "gdi")
+    Compare (clip filtered, clip original, string "channels", string "logfile", bool "show_graph", bool "gdi", bool "utf8")
 
 .. describe:: filtered, original
 
@@ -78,6 +78,14 @@ Syntax and Parameters
 
     Default: true on Windows (with GDI support), false otherwise
 
+.. describe:: utf8
+
+    *true*: the ``logfile`` name is UTF-8 (Windows). *false*: it is ANSI (the
+    system code page), as before 3.7.7. In a
+    :ref:`UTF-8 script (BOM) <syntax-script-encoding>` it is *true* when not given.
+
+    Default: *false*
+
 
 Examples
 --------
@@ -122,7 +130,9 @@ Changelog
 +-----------------+-------------------------------------------------------------+
 | Version         | Changes                                                     |
 +=================+=============================================================+
-| AviSynth+ 3.7.7 | Fix: the video before Compare is no longer serialized under |
+| AviSynth+ 3.7.7 | Added ``utf8`` (logfile name in UTF-8; true by default in a |
+|                 | UTF-8 script with BOM).                                     |
+|                 | Fix: the video before Compare is no longer serialized under |
 |                 | Prefetch (``MT_NICE_FILTER``, only the running totals, log, |
 |                 | text and graph are locked).                                 |
 +-----------------+-------------------------------------------------------------+

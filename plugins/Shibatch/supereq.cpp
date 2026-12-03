@@ -30,6 +30,9 @@ Copyright (c) 2003, Klaus Post
 #include <vector>
 #include <mutex>
 #include <avisynth.h>
+#ifdef _WIN32
+#include <avs/win.h> // MultiByteToWideChar, _wfopen: utf8 file name
+#endif
 
 
 
@@ -179,12 +182,24 @@ private:
   }
 
 public:
-AVSsupereq(PClip _child, const char* filename, IScriptEnvironment* env)
+AVSsupereq(PClip _child, const char* filename, bool utf8, IScriptEnvironment* env)
 : GenericVideoFilter(_child)
 {
   my_eq = def_bands; // bands missing from the file: 0 dB
 
   FILE *settingsfile;
+#ifdef _WIN32
+  if (utf8) { // file name in UTF-8
+    const int n = MultiByteToWideChar(CP_UTF8, 0, filename, -1, NULL, 0);
+    std::vector<wchar_t> w(n > 0 ? n : 1, L'\0');
+    if (n > 0)
+      MultiByteToWideChar(CP_UTF8, 0, filename, -1, w.data(), n);
+    settingsfile = _wfopen(w.data(), L"r");
+  }
+  else
+#else
+  (void)utf8;
+#endif
   settingsfile = fopen(filename, "r");
 
   if (settingsfile != NULL) {
@@ -259,7 +274,7 @@ AVSValue __cdecl Create_SuperEq(AVSValue args, void*, IScriptEnvironment* env) {
   if (!(clip->GetVideoInfo().SampleType()&SAMPLE_FLOAT))
     env->ThrowError("Input audio sample format to SuperEQ must be float.");
 
-  return new AVSsupereq(args[0].AsClip(), args[1].AsString(), env);
+  return new AVSsupereq(args[0].AsClip(), args[1].AsString(), args[2].AsBool(false), env);
 }
 
 AVSValue __cdecl Create_SuperEqCustom(AVSValue args, void*, IScriptEnvironment* env) {

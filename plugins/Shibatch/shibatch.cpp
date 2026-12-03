@@ -31,7 +31,7 @@ extern "C" AVS_PLUGIN_EXPORT const char* __stdcall AvisynthPluginInit3(IScriptEn
 
   env->AddFunction("SSRC", "ci[fast]b", Create_SSRC, 0);
 
-  env->AddFunction("SuperEQ", "cs", Create_SuperEq, 0);
+  env->AddFunction("SuperEQ", "cs[utf8]b", Create_SuperEq, 0);
   env->AddFunction("SuperEQ", "ci+", Create_SuperEqCustom, 0);
 
   return "`Shibatch' Audio equalization and high-quality resampling from Naoki Shibata";

@@ -206,6 +206,8 @@ Syntax and Parameters
 
     Use this option if the filename is in utf8 encoding. Note that since Windows 10 v1803
     utf8 is supported natively, when set in the System Locale setting.
+    Since 3.7.7 it applies to the ``logfile`` name too, and it is *true* when not given in a
+    :ref:`UTF-8 script (BOM) <syntax-script-encoding>`.
 
     default: false
 

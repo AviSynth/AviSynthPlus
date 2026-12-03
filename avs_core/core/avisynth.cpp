@@ -894,7 +894,7 @@ public:
   ClipDataStore* ClipData(IClip* clip);
   MtMode GetDefaultMtMode() const;
   bool FilterHasMtMode(const Function* filter) const;
-  void SetLogParams(const char* target, int level);
+  void SetLogParams(const char* target, int level, bool utf8);
   void LogMsg(int level, const char* fmt, ...);
   void LogMsg_valist(int level, const char* fmt, va_list va);
   void LogMsgOnce(const OneTimeLogTicket& ticket, int level, const char* fmt, ...);
@@ -2261,9 +2261,9 @@ public:
     return core->GetDefaultMtMode();
   }
 
-  void __stdcall SetLogParams(const char* target, int level)
+  void __stdcall SetLogParams(const char* target, int level, bool utf8)
   {
-    core->SetLogParams(target, level);
+    core->SetLogParams(target, level, utf8);
   }
 
   // stdcall calling convention is not supported on variadic function
@@ -2922,7 +2922,7 @@ ScriptEnvironment::~ScriptEnvironment() {
 
 }
 
-void ScriptEnvironment::SetLogParams(const char* target, int level)
+void ScriptEnvironment::SetLogParams(const char* target, int level, bool utf8)
 {
   if (nullptr == target) {
     target = "stderr";
@@ -2939,9 +2939,20 @@ void ScriptEnvironment::SetLogParams(const char* target, int level)
   LogLevel = LOGLEVEL_NONE;
 
   if (!streqi(target, "stderr") && !streqi(target, "stdout")) {
-    LogFileStream.open(target, std::ofstream::out | std::ofstream::app);
+#ifdef AVS_WINDOWS
+    if (utf8)
+      LogFileStream.open(Utf8ToWideChar(target).get(), std::ofstream::out | std::ofstream::app);
+    else
+#endif
+      LogFileStream.open(target, std::ofstream::out | std::ofstream::app);
     if (LogFileStream.fail()) {
-      this->ThrowError("SetLogParams: Could not open file \"%s\" for writing.", target);
+#ifdef AVS_WINDOWS
+      // file names in messages are UTF-8 (as in Import, AviSource)
+      const std::string target_msg = utf8 ? std::string(target) : std::string(AnsiToUtf8(target).get());
+#else
+      const std::string target_msg = target;
+#endif
+      this->ThrowError("SetLogParams: Could not open file \"%s\" for writing.", target_msg.c_str());
       return;
     }
   }

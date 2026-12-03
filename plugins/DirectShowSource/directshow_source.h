@@ -159,7 +159,7 @@ public:
   FILE* file;
   const int mask;
 
-  LOG(const char* fn, int _mask, IScriptEnvironment* env);
+  LOG(const char* fn, int _mask, bool utf8, IScriptEnvironment* env);
   ~LOG();
   void AddRef() { count += 1; };
   void DelRef(const char* s);

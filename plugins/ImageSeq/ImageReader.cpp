@@ -48,39 +48,19 @@ using namespace std;
 
 ImageReader::ImageReader(const char * _base_name, const int _start, const int _end,
                          const double _fps, bool _use_DevIL, bool _info, const char * _pixel,
-                         bool _animation, IScriptEnvironment* env)
- : start(_start), use_DevIL(_use_DevIL), info(_info), animation(_animation), framecopies(0)
+                         bool _animation, bool _utf8, IScriptEnvironment* env)
+ : framecopies(0), start(_start), use_DevIL(_use_DevIL), info(_info), animation(_animation), utf8(_utf8)
 {
   if (DevIL_Version == 0) // Init the DevIL.dll version
     DevIL_Version = ilGetInteger(IL_VERSION_NUM);
 
+  // Make sure we have an absolute path (empty input: the current directory)
+  if (!ImageSeqFullPath(_base_name, utf8, base_name, sizeof(base_name)))
+    env->ThrowError("ImageReader: invalid or too long path '%s'.", ImageSeqMsgName(_base_name, utf8).c_str());
 #ifdef AVS_WINDOWS
-  // treat empty input as current directory
-  const char *base_name_good = (*_base_name == 0) ? ".\\" : _base_name;
-  // Make sure we have an absolute path.
-  DWORD len = GetFullPathName(base_name_good, 0, base_name, NULL);
-  if (len == 0)
-    env->ThrowError("ImageReader: GetFullPathName failed. Error code: %d.", GetLastError());
-  if (len > sizeof(base_name))
-    env->ThrowError("ImageReader: Path to %s too long.", _base_name);
-  (void)GetFullPathName(base_name_good, len, base_name, NULL);
   _snprintf(filename, (sizeof filename) - 1, base_name, start);
-
 #else
-  std::string base_name_good = (*_base_name == 0) ? "./" : _base_name;
-  auto path = fs::path(base_name_good);
-  std::error_code ec;
-  auto fullpath = fs::absolute(path, ec);
-  // to-do: check ec
-  //auto fullpath = fs::canonical(path, ec); // canonical removes e.g. dot. Path must exist.
-  std::string fullpaths = fullpath.string();
-  // cout << fullpaths.c_str() << "\n"; // debug
-  if (fullpaths.size() > sizeof(base_name) - 1)
-    env->ThrowError("ImageReader: Path to %s too long.", _base_name);
-  strcpy(base_name, fullpath.c_str());
-
   snprintf(filename, (sizeof filename) - 1, base_name, start);
-
 #endif
 
 
@@ -98,7 +78,8 @@ ImageReader::ImageReader(const char * _base_name, const int _start, const int _e
   {
     fileHeader.bfType = 0;
     // Try to parse as bmp/ebmp
-    ifstream file(filename, ios::binary);
+    ifstream file;
+    ImageSeqOpen(file, filename, utf8);
     file.read( reinterpret_cast<char *> (&fileHeader), sizeof(fileHeader) );
     file.read( reinterpret_cast<char *> (&infoHeader), sizeof(infoHeader) );
     file.close();
@@ -192,7 +173,8 @@ ImageReader::ImageReader(const char * _base_name, const int _start, const int _e
     ilGenImages(1, &myImage);
     ilBindImage(myImage);
 
-    ilLoadImage(filename);
+    ILenum open_err;
+    ImageSeqLoad(filename, utf8, open_err);
 
     vi.width = ilGetInteger(IL_IMAGE_WIDTH);
     vi.height = ilGetInteger(IL_IMAGE_HEIGHT);
@@ -255,13 +237,15 @@ ImageReader::ImageReader(const char * _base_name, const int _start, const int _e
     // Get errors if any
     // (note: inability to parse an (e)bmp will show up here as a DevIL error)
     ILenum err = ilGetError();
+    if (open_err != IL_NO_ERROR)
+      err = open_err;
 
     ilDeleteImages(1, &myImage);
 
     lock.unlock();
 
     if (err != IL_NO_ERROR) {
-      env->ThrowError("ImageReader: error '%s' in DevIL library.\nreading file \"%s\"\nDevIL version %d.", getErrStr(err), filename, DevIL_Version);
+      env->ThrowError("ImageReader: error '%s' in DevIL library.\nreading file \"%s\"\nDevIL version %d.", getErrStr(err), ImageSeqMsgName(filename, utf8).c_str(), DevIL_Version);
     }
     // work around DevIL upside-down bug with compressed images
     should_flip = false;
@@ -340,9 +324,10 @@ PVideoFrame ImageReader::GetFrame(int n, IScriptEnvironment* env)
     ilGenImages(1, &myImage);
     ilBindImage(myImage);
 
-    if (ilLoadImage(filename) == IL_FALSE) {
+    ILenum open_err;
+    if (ImageSeqLoad(filename, utf8, open_err) == IL_FALSE) {
       // Get errors if any
-      err = ilGetError();
+      err = open_err != IL_NO_ERROR ? open_err : ilGetError();
 
       // Cleanup
       ilDeleteImages(1, &myImage);
@@ -353,9 +338,9 @@ PVideoFrame ImageReader::GetFrame(int n, IScriptEnvironment* env)
       if ((info) || (err != IL_COULD_NOT_OPEN_FILE)) {
         ostringstream ss;
         ss << "ImageReader: error '" << getErrStr(err) << "' in DevIL library\n"
-          "opening file \"" << filename << "\"\n"
+          "opening file \"" << ImageSeqMsgName(filename, utf8) << "\"\n"
           "DevIL version " << DevIL_Version << ".";
-        env->ApplyMessage(&frame, vi, ss.str().c_str(), vi.width / 4, TEXT_COLOR, 0, 0);
+        ImageSeqMessage(env, &frame, vi, ss.str().c_str());
       }
       return frame;
     }
@@ -374,9 +359,9 @@ PVideoFrame ImageReader::GetFrame(int n, IScriptEnvironment* env)
           if (info) {
             ostringstream ss;
             ss << "ImageSourceAnim: error '" << getErrStr(err) << "' in DevIL library\n"
-              "processing image " << n << " from file \"" << filename << "\"\n"
+              "processing image " << n << " from file \"" << ImageSeqMsgName(filename, utf8) << "\"\n"
               "DevIL version " << DevIL_Version << ".";
-            env->ApplyMessage(&frame, vi, ss.str().c_str(), vi.width / 4, TEXT_COLOR, 0, 0);
+            ImageSeqMessage(env, &frame, vi, ss.str().c_str());
           }
           return frame;
         }
@@ -464,15 +449,16 @@ PVideoFrame ImageReader::GetFrame(int n, IScriptEnvironment* env)
       memset(WritePtr, 0, pitch * height);
       ostringstream ss;
       ss << "ImageReader: error '" << getErrStr(err) << "' in DevIL library\n"
-            "reading file \"" << filename << "\"\n"
+            "reading file \"" << ImageSeqMsgName(filename, utf8) << "\"\n"
             "DevIL version " << DevIL_Version << ".";
-      env->ApplyMessage(&frame, vi, ss.str().c_str(), vi.width/4, TEXT_COLOR, 0, 0);
+      ImageSeqMessage(env, &frame, vi, ss.str().c_str());
       return frame;
     }
   }
   else {  /* treat as ebmp  */
     // Open file, ensure it has the expected properties
-    ifstream file(filename, ios::binary);
+    ifstream file;
+    ImageSeqOpen(file, filename, utf8);
     if (!checkProperties(file, frame, env)) {
       file.close();
       return frame;
@@ -512,9 +498,9 @@ PVideoFrame ImageReader::GetFrame(int n, IScriptEnvironment* env)
     // overlay on video output: progress indicator
     ostringstream text;
     text << "Frame " << n << ".\n"
-            "Read from \"" << filename << "\"\n"
+            "Read from \"" << ImageSeqMsgName(filename, utf8) << "\"\n"
             "DevIL version " << DevIL_Version << ".";
-    env->ApplyMessage(&frame, vi, text.str().c_str(), vi.width/4, TEXT_COLOR, 0, 0);
+    ImageSeqMessage(env, &frame, vi, text.str().c_str());
   }
 
   return frame;

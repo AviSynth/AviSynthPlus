@@ -62,7 +62,7 @@ SetLogParams
 ~~~~~~~~~~~~
 ::
 
-    SetLogParams([string target, int level])
+    SetLogParams([string target, int level, bool utf8])
 
 Sets a file path for a log file, used by LogMsg and internal error reporting.
 
@@ -80,9 +80,17 @@ Sets a file path for a log file, used by LogMsg and internal error reporting.
     - LOG_WARNING (2)
     - LOG_INFO (3) creates the most log entries 
 
-    If omitted, level defaults to LOG_INFO. 
+    If omitted, level defaults to LOG_INFO.
 
-    For examples see ``LogMsg`` below. 
+    For examples see ``LogMsg`` below.
+
+.. describe:: bool utf8
+
+    *true*: the ``target`` file name is UTF-8 (Windows). *false*: it is ANSI (the
+    system code page), as before 3.7.7. In a
+    :ref:`UTF-8 script (BOM) <syntax-script-encoding>` it is *true* when not given.
+
+    Default: *false*
 
 LogMsg
 ~~~~~~
@@ -171,6 +179,8 @@ Changelog
 +----------------+----------------------------------+
 | Version        | Changes                          |
 +================+==================================+
+| AviSynth 3.7.7 | SetLogParams: added ``utf8``     |
++----------------+----------------------------------+
 | AviSynth 3.7.4 | Fix SetLogParams defaults        |
 +----------------+----------------------------------+
 | AviSynth+      | all of them                      |

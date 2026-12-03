@@ -36,6 +36,8 @@
 #include "directshow_source.h"
 #include <avs/minmax.h>
 #include <memory>
+#include <string>
+#include <vector>
 
 #define DSS_VERSION "2.6.1"
 
@@ -105,10 +107,13 @@ char* Tick() {
   return buf;
 }
 
-LOG::LOG(const char* fn, int _mask, IScriptEnvironment* env) : mask(_mask), count(0) {
-  file = fopen(fn, "a");
+static std::unique_ptr<wchar_t[]> Utf8ToWideChar(const char* s_ansi);
+static std::string MsgNameUtf8(const char* name, bool utf8);
+
+LOG::LOG(const char* fn, int _mask, bool utf8, IScriptEnvironment* env) : mask(_mask), count(0) {
+  file = utf8 ? _wfopen(Utf8ToWideChar(fn).get(), L"a") : fopen(fn, "a");
   if (!file)
-    env->ThrowError("DirectShowSource: Not able to open log file, '%s' for appending.", fn);
+    env->ThrowError("DirectShowSource: Not able to open log file, '%s' for appending.", MsgNameUtf8(fn, utf8).c_str());
 
   fprintf(file, "%s fff 0x00000000 DirectShowSource " DSS_VERSION " build:" __DATE__ " [" __TIME__ "]\n", Tick());
 }
@@ -1990,6 +1995,24 @@ static std::unique_ptr<wchar_t[]> AnsiToWideCharACP(const char* s_ansi)
   return w_string;
 }
 
+// File names in messages are UTF-8 (as in Import, AviSource): an ANSI name is converted
+static std::string MsgNameUtf8(const char* name, bool utf8)
+{
+  if (utf8)
+    return name;
+  const int wn = MultiByteToWideChar(CP_ACP, 0, name, -1, NULL, 0);
+  if (wn <= 0)
+    return name;
+  std::vector<wchar_t> w(wn);
+  MultiByteToWideChar(CP_ACP, 0, name, -1, w.data(), wn);
+  const int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), -1, NULL, 0, NULL, NULL);
+  if (n <= 0)
+    return name;
+  std::vector<char> out(n);
+  WideCharToMultiByte(CP_UTF8, 0, w.data(), -1, out.data(), n, NULL, NULL);
+  return out.data();
+}
+
 static std::unique_ptr<wchar_t[]> Utf8ToWideChar(const char* s_ansi)
 {
   const size_t wchars_count = MultiByteToWideChar(CP_UTF8, 0, s_ansi, -1, NULL, 0);
@@ -2027,7 +2050,7 @@ DirectShowSource::DirectShowSource(const char* filename, int _avg_time_per_frame
     bool load_grf = (fnlen >= 4) ? !lstrcmpi(filename+fnlen-4,".grf") : false;  // Detect ".GRF" extension and load as graph if so.
 
     if (load_grf) {
-      CheckHresult(env, LoadGraphFile(gb, filenameW.get()), "Couldn't open GRF file.", filename);
+      CheckHresult(env, LoadGraphFile(gb, filenameW.get()), "Couldn't open GRF file.", MsgNameUtf8(filename, _utf8).c_str());
       // Try connecting to any open pins.
       AttemptConnectFilters(gb, &get_sample);
       if (!get_sample.IsConnected()) {
@@ -2042,7 +2065,7 @@ DirectShowSource::DirectShowSource(const char* filename, int _avg_time_per_frame
     } else {
       HRESULT RFHresult = gb->RenderFile(filenameW.get(), NULL);
       if (!get_sample.IsConnected()) { // Ignore arbitary errors, run with what we got
-        CheckHresult(env, RFHresult, "couldn't open file ", filename);
+        CheckHresult(env, RFHresult, "couldn't open file ", MsgNameUtf8(filename, _utf8).c_str());
         env->ThrowError("DirectShowSource: RenderFile, the filter graph manager won't talk to me");
       }
     }
@@ -2562,7 +2585,8 @@ void DirectShowSource::CheckHresult(IScriptEnvironment* env, HRESULT hr, const c
   char buf[MAX_ERROR_TEXT_LEN+1] = {0};
   if (!AMGetErrorText(hr, buf, MAX_ERROR_TEXT_LEN))
     wsprintf(buf, "error code 0x%x", hr);
-  env->ThrowError("DirectShowSource: %s%s:\n%s", msg, msg2, buf);
+  // the system text is ANSI, the message is UTF-8
+  env->ThrowError("DirectShowSource: %s%s:\n%s", msg, msg2, MsgNameUtf8(buf, false).c_str());
 }
 
 int __stdcall DirectShowSource::SetCacheHints(int cachehints,int frame_range)
@@ -2667,14 +2691,14 @@ AVSValue __cdecl Create_DirectShowSource(AVSValue args, void*, IScriptEnvironmen
   }
   const int _frames = args[9].AsInt(0);
 
+  const bool utf8 = args[12].AsBool(false); // file names (also logfile) are UTF-8
+
   LOG* log = NULL;
 
   if (args[10].Defined()) {
-    log = new LOG(args[10].AsString(), args[11].AsInt(dssNEG | dssSAMP | dssERROR), env);
+    log = new LOG(args[10].AsString(), args[11].AsInt(dssNEG | dssSAMP | dssERROR), utf8, env);
     if (!log) env->ThrowError("DirectShowSource: No memory for Log.");
   }
-
-  const bool utf8 = args[12].AsBool(false);
 
   if (!(audio && video)) { // Hey - simple!!
     if (audio) {

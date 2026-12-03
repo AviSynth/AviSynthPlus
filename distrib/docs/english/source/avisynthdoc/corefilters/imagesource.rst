@@ -3,11 +3,11 @@ ImageReader / ImageSource / ImageSourceAnim
 ===========================================
 
 | ``ImageReader`` (string "file", int "start", int "end", float "fps", bool
-  "use_DevIL", bool "info", string "pixel_type")
+  "use_DevIL", bool "info", string "pixel_type", bool "utf8")
 | ``ImageSource`` (string "file", int "start", int "end", float "fps", bool
-  "use_DevIL", bool "info", string "pixel_type")
+  "use_DevIL", bool "info", string "pixel_type", bool "utf8")
 | ``ImageSourceAnim`` (string "file", float "fps", bool "info", string
-  "pixel_type")
+  "pixel_type", bool "utf8")
 
 ``ImageReader`` is present in *v2.52*, it replaces WarpEnterprises' plugin,
 with some minor functionality changes. As of *v2.55* ``ImageSource`` is
@@ -46,6 +46,13 @@ recommended.
 
 *info* = false: when true, the source filename and DevIL version is written to
 each video frame (added in *v2.55*).
+
+*utf8* = false: when true, *file* is UTF-8 (Windows); when false it is ANSI
+(the system code page). On Linux and macOS file names are taken as they are.
+In a :ref:`UTF-8 script (BOM) <syntax-script-encoding>` it is true when not
+given (added in *v3.7.7*). DevIL itself takes ANSI names only: a name that the
+code page cannot hold is read by ImageSource and given to DevIL in memory, the
+image type then comes from the extension (or, if unknown, from the content).
 
 *pixel_type* = "rgb24": Allow the output pixel format to be specified, both
 rgb24 and rgb32 are supported. The alpha channel is loaded only for rgb32 and
@@ -138,6 +145,9 @@ build a current version.
 +---------+-----------------------------------------------------------+
 | Changes |                                                           |
 +=========+===========================================================+
+| v3.7.7  | - Added ``utf8`` (file name in UTF-8; true by default in  |
+|         |   a UTF-8 script with BOM).                               |
++---------+-----------------------------------------------------------+
 | v3.7.6  | - EBMP: added 4:4:0 (YUV440, 16 bit) and 4:1:0 (YUV410, 9 |
 |         |   bit) 3-plane support; pixel_type disambiguates the      |
 |         |   YV16/YUV440 16-bit collision (YV16 stays default).      |

@@ -138,7 +138,7 @@ extern const AVSFunction Text_filters[] = {
   },       // see docs!
 
   { "Compare",BUILTIN_FUNC_PREFIX,
-  "cc[channels]s[logfile]s[show_graph]b[gdi]b",
+  "cc[channels]s[logfile]s[show_graph]b[gdi]b[utf8]b",
   Compare::Create },
 
   { "Text",BUILTIN_FUNC_PREFIX,
@@ -2482,7 +2482,7 @@ AVSValue __cdecl FilterInfo::Create(AVSValue args, void*, IScriptEnvironment* en
  *******    Compare Filter    *******
  ***********************************/
 
-Compare::Compare(PClip _child1, PClip _child2, const char* channels, const char *fname, bool _show_graph, bool _gdi, IScriptEnvironment* env)
+Compare::Compare(PClip _child1, PClip _child2, const char* channels, const char *fname, bool _show_graph, bool _gdi, bool utf8, IScriptEnvironment* env)
   : GenericVideoFilter(_child1),
 #if defined(AVS_WINDOWS) && !defined(NO_WIN_GDI)
   use_gdi(_gdi),
@@ -2596,7 +2596,12 @@ Compare::Compare(PClip _child1, PClip _child2, const char* channels, const char 
     masked_bytes += (temp & 1);
 
   if (fname[0] != 0) {
+#ifdef AVS_WINDOWS
+    log = utf8 ? _wfopen(Utf8ToWideChar(fname).get(), L"wt") : fopen(fname, "wt");
+#else
+    (void)utf8;
     log = fopen(fname, "wt");
+#endif
     if (log) {
       fprintf(log,"Comparing channel(s) %s\n\n",channels);
       fprintf(log,"           Mean               Max    Max             \n");
@@ -2654,6 +2659,7 @@ AVSValue __cdecl Compare::Create(AVSValue args, void*, IScriptEnvironment *env)
             args[3].AsString(""),   // logfile
             args[4].AsBool(true),   // show_graph
             gdi,
+            args[6].AsBool(false),  // utf8: logfile name is UTF-8
             env);
 }
 

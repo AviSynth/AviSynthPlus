@@ -48,32 +48,12 @@ using namespace std;
 
 
 ImageWriter::ImageWriter(PClip _child, const char * _base_name, const int _start, const int _end,
-                         const char * _ext, bool _info, IScriptEnvironment* env)
- : GenericVideoFilter(_child), ext(_ext), info(_info)
+                         const char * _ext, bool _info, bool _utf8, IScriptEnvironment* env)
+ : GenericVideoFilter(_child), info(_info), utf8(_utf8), ext(_ext)
 {
-#ifdef AVS_WINDOWS
-  // treat empty input as current directory
-  const char *base_name_good = (*_base_name == 0) ? ".\\" : _base_name;
-  // Make sure we have an absolute path.
-  DWORD len = GetFullPathName(base_name_good, 0, base_name, NULL);
-  if (len == 0)
-    env->ThrowError("ImageWriter: GetFullPathName failed. Error code: %d.", GetLastError());
-  if (len > sizeof(base_name))
-    env->ThrowError("ImageWriter: Path to %s too long.", _base_name);
-  (void)GetFullPathName(base_name_good, len, base_name, NULL);
-#else
-  std::string base_name_good = (*_base_name == 0) ? "./" : _base_name;
-  auto path = fs::path(base_name_good);
-  std::error_code ec;
-  auto fullpath = fs::absolute(path, ec);
-  // to-do: check ec
-  //auto fullpath = fs::canonical(path, ec); // canonical removes e.g. dot. Path must exist.
-  std::string fullpaths = fullpath.string();
-  // cout << fullpaths.c_str() << "\n"; // debug
-  if (fullpaths.size() > sizeof(base_name) - 1)
-    env->ThrowError("ImageWriter: Path to %s too long.", _base_name);
-  strcpy(base_name, fullpaths.c_str());
-#endif
+  // Make sure we have an absolute path (empty input: the current directory)
+  if (!ImageSeqFullPath(_base_name, utf8, base_name, sizeof(base_name) - 8)) // room for "%06d.%s"
+    env->ThrowError("ImageWriter: invalid or too long path '%s'.", ImageSeqMsgName(_base_name, utf8).c_str());
 
   if (strchr(base_name, '%') == NULL) {
     base_name[(sizeof base_name)-8] = '\0';
@@ -156,32 +136,31 @@ PVideoFrame ImageWriter::GetFrame(int n, IScriptEnvironment* env)
       ostringstream ss;
       ss << "ImageWriter: frame " << n << " not in range";
       env->MakeWritable(&frame);
-      env->ApplyMessage(&frame, vi, ss.str().c_str(), vi.width/4, TEXT_COLOR, 0, 0);
+      ImageSeqMessage(env, &frame, vi, ss.str().c_str());
     }
     return frame;
   }
 
   // construct filename
+  char filename[IMAGESEQ_PATH_BUF];
 #ifdef AVS_WINDOWS
-  char filename[MAX_PATH + 1];
-  _snprintf(filename, MAX_PATH, base_name, n, ext, 0, 0);
-  filename[MAX_PATH] = '\0';
+  _snprintf(filename, IMAGESEQ_PATH_BUF - 1, base_name, n, ext, 0, 0);
 #else
-  char filename[PATH_MAX + 1];
-  snprintf(filename, PATH_MAX, base_name, n, ext, 0, 0);
-  filename[PATH_MAX] = '\0';
+  snprintf(filename, IMAGESEQ_PATH_BUF - 1, base_name, n, ext, 0, 0);
 #endif
+  filename[IMAGESEQ_PATH_BUF - 1] = '\0';
 
   if (!lstrcmpi(ext, "ebmp"))  /* Use internal 'ebmp' writer */
   {
     // initialize file object
-    ofstream file(filename, ios::out | ios::trunc | ios::binary);
+    ofstream file;
+    ImageSeqOpen(file, filename, utf8);
     if (!file)
     {
       ostringstream ss;
-      ss << "ImageWriter: could not create file '" << filename << "'";
+      ss << "ImageWriter: could not create file '" << ImageSeqMsgName(filename, utf8) << "'";
       env->MakeWritable(&frame);
-      env->ApplyMessage(&frame, vi, ss.str().c_str(), vi.width/4, TEXT_COLOR, 0, 0);
+      ImageSeqMessage(env, &frame, vi, ss.str().c_str());
       return frame;
     }
 
@@ -225,6 +204,7 @@ PVideoFrame ImageWriter::GetFrame(int n, IScriptEnvironment* env)
     std::unique_lock<std::mutex> lock(DevIL_mutex);
 
     // Set up DevIL
+    ILenum open_err = IL_NO_ERROR;
     ILuint myImage = 0;
     ilGenImages(1, &myImage); // Initialize 1 image structure
     ilBindImage(myImage);     // Set this as the current image
@@ -255,18 +235,16 @@ PVideoFrame ImageWriter::GetFrame(int n, IScriptEnvironment* env)
       }
 
       // DevIL writer fails if the file exists, so delete first
-#ifdef AVS_WINDOWS
-      DeleteFile(filename);
-#else
-      fs::remove(fs::path(filename));
-#endif
+      ImageSeqDelete(filename, utf8);
 
       // Save to disk (format automatically inferred from extension)
-      ilSaveImage(filename);
+      ImageSeqSave(filename, utf8, open_err);
     }
 
     // Get errors if any
     ILenum err = ilGetError();
+    if (open_err != IL_NO_ERROR)
+      err = open_err;
 
     // Clean up
     ilDeleteImages(1, &myImage);
@@ -277,10 +255,10 @@ PVideoFrame ImageWriter::GetFrame(int n, IScriptEnvironment* env)
     {
       ostringstream ss;
       ss << "ImageWriter: error '" << getErrStr(err) << "' in DevIL library\n"
-            "writing file \"" << filename << "\"\n"
+            "writing file \"" << ImageSeqMsgName(filename, utf8) << "\"\n"
             "DevIL version " << DevIL_Version << ".";
       env->MakeWritable(&frame);
-      env->ApplyMessage(&frame, vi, ss.str().c_str(), vi.width / 4, TEXT_COLOR, 0, 0);
+      ImageSeqMessage(env, &frame, vi, ss.str().c_str());
       return frame;
     }
   }
@@ -288,9 +266,9 @@ PVideoFrame ImageWriter::GetFrame(int n, IScriptEnvironment* env)
   if (info) {
     // overlay on video output: progress indicator
     ostringstream text;
-    text << "Frame " << n << " written to: " << filename;
+    text << "Frame " << n << " written to: " << ImageSeqMsgName(filename, utf8);
     env->MakeWritable(&frame);
-    env->ApplyMessage(&frame, vi, text.str().c_str(), vi.width/4, TEXT_COLOR, 0, 0);
+    ImageSeqMessage(env, &frame, vi, text.str().c_str());
   }
 
   return frame;
