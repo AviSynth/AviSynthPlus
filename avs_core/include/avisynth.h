@@ -216,7 +216,7 @@ enum AvsPlane {
   PLANAR_B_ALIGNED = PLANAR_B | PLANAR_ALIGNED,
 };
 
-class AvisynthError /* exception */ {
+class AVS_EXCEPTION_EXPORT AvisynthError /* exception */ {
 public:
   const char* const msg;
   AvisynthError(const char* _msg) : msg(_msg) {}
@@ -1694,7 +1694,7 @@ public:
   virtual void ThrowError(const char* fmt, ...) = 0;
 #endif
 
-  class NotFound /*exception*/ {};  // thrown by Invoke and GetVar
+  class AVS_EXCEPTION_EXPORT NotFound /*exception*/ {};  // thrown by Invoke and GetVar
 
   typedef AVSValue (__cdecl *ApplyFunc)(AVSValue args, void* user_data, IScriptEnvironment* env);
 

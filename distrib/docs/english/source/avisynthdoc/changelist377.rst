@@ -137,7 +137,9 @@ Build environment, Interface
   as the Windows DLL does (about 5000 symbols before). Hidden default symbol visibility, and on ELF platforms
   (Linux, BSD) also a linker version script generated from ``avisynth_c.h``. Plugins no longer get the core's ``BitBlt``,
   ``GetBitmapFont``, ``DrawString*``, ``UnQuote``, ``AVS_linkage`` etc. substituted for their own copies when a host
-  loads the core with ``RTLD_GLOBAL``.
+  loads the core with ``RTLD_GLOBAL``. The type_info of ``AvisynthError`` and ``IScriptEnvironment::NotFound`` stays
+  exported (new macro ``AVS_EXCEPTION_EXPORT``): with libc++ (macOS, Linux clang) a host's or plugin's ``catch``
+  matches them by address.
 - New macro ``AVS_PLUGIN_EXPORT`` (``avs/capi.h``) for plugin entry points: ``__declspec(dllexport)`` on Windows,
   default symbol visibility on POSIX, for plugins built with ``-fvisibility=hidden``. ``AVSC_EXPORT`` of C plugins
   does the same. See :ref:`Exporting the plugin entry point <cplusplus_plugin_export>`.

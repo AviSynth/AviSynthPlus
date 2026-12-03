@@ -389,6 +389,18 @@ Build environment:
 - Fix: MinGW/llvm-mingw builds (Windows ARM64, GCC x86/x64) had no version resource in AviSynth.dll, so the
   File and Product version showed n/a. The resource is now compiled for MinGW too, as it is for MSVC. Its copyright
   sign is written as (C), because llvm-rc rejects the cp1252 character. Existed since 3.4.0.
+- Linux/macOS/BSD: the core exports only the C API (avs_*) and CreateScriptEnvironment / CreateScriptEnvironment2,
+  as the Windows DLL does (about 5000 symbols before). Hidden default symbol visibility; on ELF platforms (Linux,
+  BSD) also a linker version script generated from avisynth_c.h. Plugins no longer get the core's BitBlt,
+  GetBitmapFont, DrawString*, UnQuote, AVS_linkage etc. substituted for their own copies when a host loads the core
+  with RTLD_GLOBAL.
+  The type_info of the exception classes thrown across the boundary, AvisynthError and IScriptEnvironment::NotFound,
+  stays exported: new macro AVS_EXCEPTION_EXPORT (avs/capi.h, default visibility on POSIX) on both classes, and
+  their _ZTI/_ZTS symbols in the version script. libc++abi (macOS, Linux clang with libc++) matches a catch by
+  type_info address, so with a hidden copy in the core a host's catch (IScriptEnvironment::NotFound) or
+  catch (AvisynthError&) did not match and the exception ended in catch (...). libstdc++ (GCC) compares the names,
+  so GCC builds were not affected. Tested: Linux x64 clang 21 + libc++, core and C++ host: NotFound from Invoke,
+  AvisynthError from ThrowError and from a script error, 0/3 caught before, 3/3 now. Found by AVSMeter's macOS test.
 - Interface version 14.1: AVISYNTHPLUS_INTERFACE_BUGFIX_VERSION = 1 (avisynth.h, avisynth_c.h), no API change.
   It marks the _Range / _ColorRange alias, so a plugin can check whether the AviSynth it runs on understands
   _Range (before, only _ColorRange): AEP_INTERFACE_VERSION > 14, or 14 with AEP_INTERFACE_BUGFIX >= 1.

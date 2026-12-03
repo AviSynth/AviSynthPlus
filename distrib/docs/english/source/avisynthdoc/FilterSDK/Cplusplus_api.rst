@@ -741,6 +741,10 @@ Since 3.7.7 the AviSynth+ core itself on Linux and macOS exports only the C API 
 ``CreateScriptEnvironment`` and ``CreateScriptEnvironment2``. A plugin gets everything else through ``AVS_Linkage``
 and the ``IScriptEnvironment`` interface. Symbols such as ``BitBlt`` or ``AVS_linkage`` of the core were exported
 by earlier versions only because no symbol visibility was set; they are not part of the interface.
+The type_info of the exception classes ``AvisynthError`` and ``IScriptEnvironment::NotFound`` is exported too:
+``avisynth.h`` marks them ``AVS_EXCEPTION_EXPORT`` (default visibility on POSIX), so a ``catch`` in a plugin or host
+built with ``-fvisibility=hidden`` matches the exceptions the core throws, also with libc++ (macOS, Linux clang),
+which compares type_info by address.
 
 The added function is of type AVSValue and can therefore return any
 AVSValue. Here are a few options how to return from the "added"

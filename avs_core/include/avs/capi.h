@@ -114,6 +114,16 @@
 #  define AVS_PLUGIN_EXPORT __attribute__((visibility("default")))
 #endif
 
+// The exception classes thrown across the core/plugin/host boundary (AvisynthError, IScriptEnvironment::NotFound).
+// POSIX: their type_info must be one exported object in every library: libc++abi (macOS, Linux clang with libc++)
+// matches a catch by type_info address, so a hidden copy in the core (built with -fvisibility=hidden) or in a plugin
+// never matches the host's catch. libstdc++ compares the names, MSVC too. Windows: nothing needed.
+#ifdef AVS_WINDOWS
+#  define AVS_EXCEPTION_EXPORT
+#else
+#  define AVS_EXCEPTION_EXPORT __attribute__((visibility("default")))
+#endif
+
 #ifdef BUILDING_AVSCORE
 #ifdef AVS_WINDOWS
 #  ifndef AVS_STATIC_LIB

@@ -111,7 +111,9 @@ if (NOT WIN32)
     if (AVS_EXPORT_COUNT LESS 100)
       message(FATAL_ERROR "Export list: only ${AVS_EXPORT_COUNT} C API functions found in ${AVS_C_HEADER}, the regex no longer matches")
     endif()
-    set(AVS_MAP_TEXT "# Generated from avisynth_c.h by avs_core/CMakeLists.txt, do not edit.\n# Exported: the C API and the environment factories. Everything else is local.\n{\n  global:\n    CreateScriptEnvironment;\n    CreateScriptEnvironment2;\n")
+    # The type_info of the exception classes thrown across the boundary (AVS_EXCEPTION_EXPORT in avs/capi.h):
+    # libc++abi matches a catch by type_info address, the host's copy and the core's must be one object.
+    set(AVS_MAP_TEXT "# Generated from avisynth_c.h by avs_core/CMakeLists.txt, do not edit.\n# Exported: the C API, the environment factories and the type_info of the exception classes. Everything else is local.\n{\n  global:\n    CreateScriptEnvironment;\n    CreateScriptEnvironment2;\n    _ZTI13AvisynthError;\n    _ZTS13AvisynthError;\n    _ZTIN18IScriptEnvironment8NotFoundE;\n    _ZTSN18IScriptEnvironment8NotFoundE;\n")
     foreach(FUNC_NAME ${AVS_EXPORT_NAMES})
       string(APPEND AVS_MAP_TEXT "    ${FUNC_NAME};\n")
     endforeach()
