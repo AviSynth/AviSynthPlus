@@ -574,6 +574,14 @@ Bugfixes, bugs in normal use:
   MAX_PATH (260) includes the terminating zero, so 260 needs it too. A UNC path "\\server\share\..." got
   "\\?\\\server\..." instead of "\\?\UNC\server\share\...", so long UNC paths always failed. "\\.\" device paths
   are left as they are. Existed since 3.7.0 (long path support).
+- Fix: Linux/macOS/BSD: ListAutoloadDirs listed the system plugin folder twice, and autoload scanned it twice,
+  when an LD_LIBRARY_PATH entry was the core's install folder: <entry>/avisynth (added since 3.7.4) is the same as
+  CORE_PLUGIN_INSTALL_PATH/avisynth. Loading was not affected (a plugin or .avsi with the same base name is loaded
+  once). AddAutoloadDir now keeps every folder once (after the full path is made; case insensitive on Windows):
+  added again at the end it is ignored, as the earlier place has the higher priority; added to the front
+  (toFront=true) it is moved there. The same covers e.g. HKCU and HKLM PluginDir+ naming one folder on Windows.
+  Example: Raspberry Pi 5, core installed to <prefix>, LD_LIBRARY_PATH=<prefix>/lib: <prefix>/lib/avisynth/ was
+  listed twice. Reported by the AVSMeter port. Existed since 3.7.4.
 - Fix: Windows ARM64 (and MinGW/GCC x86/x64) builds: the USER_CLASSIC_PLUGINS and MACHINE_CLASSIC_PLUGINS macros
   of the default autoload folder list were never expanded, so they stayed as relative folder names:
   ListAutoloadDirs (e.g. AVSMeter64 -avsinfo on Windows on Arm) showed "<current folder>\USER_CLASSIC_PLUGINS\" and

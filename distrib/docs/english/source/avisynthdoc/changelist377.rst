@@ -251,6 +251,9 @@ Bugs in normal use
   autoload folders were not expanded, ``ListAutoloadDirs`` showed ``<current folder>\USER_CLASSIC_PLUGINS\`` instead of
   e.g. the ``plugins64`` folder. ARM64 now reads them from ``PluginDir2_5`` as x86/x64 MSVC builds do (the ARM64
   installer sets it); GCC builds have no classic plugin folder, the macros are removed. Existed since 3.7.4.
+- Fix: Linux/macOS/BSD: ``ListAutoloadDirs`` listed the system plugin folder twice (and autoload scanned it twice)
+  when an ``LD_LIBRARY_PATH`` entry was the core's install folder. ``AddAutoloadDir`` now keeps a folder only once:
+  added again at the end it is ignored, with ``toFront=true`` it is moved to the front. Existed since 3.7.4.
 - Fix: non-Intel builds (aarch64): crash in YUV with alpha to RGB when the bit depth changes, e.g. ``ConvertToRGB32`` from
   10-16 bit or 32 bit float YUVA, or ``ConvertToPlanarRGBA(bits=8)``. Existed since 3.7.6.
 - Fix: YUV to planar RGB (and RGB to YUV/Y) conversion from 8-16 bit to 32 bit float, AVX2: memory

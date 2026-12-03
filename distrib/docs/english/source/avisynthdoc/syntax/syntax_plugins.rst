@@ -118,6 +118,9 @@ are searched in the order the directories appear in the list. Setting the option
 ``toFront`` parameter to false will put the directory at the end of 
 the list (the lowest priority place).
 
+A directory is in the list only once (since 3.7.7). Added again with ``toFront=false`` it keeps its
+earlier, higher priority place; added again with ``toFront=true`` it is moved to the front.
+
 Windows historically uses ANSI (system code page) for script string parameters,
 so scripts that need to supply UTF-8 paths must indicate this explicitly. The
 ``utf8`` parameter allows a script to unambiguously tell the function that the

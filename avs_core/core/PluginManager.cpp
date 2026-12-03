@@ -783,10 +783,26 @@ std::string ExeFilePath;
 
   if (dir.empty())
     return;
+  const std::string full = GetFullPathNameWrapUtf8(dir);
+  // A folder is listed once: e.g. LD_LIBRARY_PATH holding /usr/local/lib gives the system plugin folder again,
+  // or HKCU and HKLM name the same folder. Added again at the end: ignored (the earlier place has priority);
+  // to the front: moved there.
+  auto existing = std::find_if(AutoloadDirs.begin(), AutoloadDirs.end(), [&full](const std::string& d) {
+#ifdef AVS_WINDOWS
+    return streqi(d.c_str(), full.c_str());
+#else
+    return d == full;
+#endif
+  });
+  if (existing != AutoloadDirs.end()) {
+    if (!toFront)
+      return;
+    AutoloadDirs.erase(existing);
+  }
   if (toFront)
-    AutoloadDirs.insert(AutoloadDirs.begin(), GetFullPathNameWrapUtf8(dir));
+    AutoloadDirs.insert(AutoloadDirs.begin(), full);
   else
-    AutoloadDirs.push_back(GetFullPathNameWrapUtf8(dir));
+    AutoloadDirs.push_back(full);
 }
 
 void PluginManager::AutoloadPlugins()
