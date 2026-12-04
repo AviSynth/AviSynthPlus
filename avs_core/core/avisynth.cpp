@@ -2666,7 +2666,7 @@ ScriptEnvironment::ScriptEnvironment()
   cacheMode(CACHE_DEFAULT)
 {
 #ifdef XP_TLS
-  if(dwTlsIndex == 0)
+  if(dwTlsIndex == TLS_OUT_OF_INDEXES)
     throw("ScriptEnvironment: TlsAlloc failed on DLL load");
 #endif
 
