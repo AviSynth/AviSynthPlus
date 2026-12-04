@@ -32,6 +32,8 @@ The most important changes since 3.7.6; details in the sections below.
 - Same output on every CPU: several C vs SIMD vs NEON differences and random (unset) planes fixed.
 - NaN or infinite float parameters of the built-in filters are an error now.
 - New: ``_Range`` frame property (H.273 numbers, ``_ColorRange`` is its alias), ``AudioStats``, ``ListAutoloadedFunctions``.
+- New: indexed assignment of array elements, ``a[i] = v``, ``d["key"] = v``, ``a[] = v`` (append); reading ``a[i]`` and
+  ``a = ArraySet(a, ...)`` no longer copy the whole array (array of 10000: 0.94 ms -> 0.5 µs per read).
 - New: UTF-8 scripts with BOM: ``Import`` and ``Eval`` accept them, and their file names and texts are taken as UTF-8
   without ``utf8=true``. See :ref:`script encoding <syntax-script-encoding>`.
 - Plugin authors: Linux/macOS core exports only the C API now, use ``AVS_PLUGIN_EXPORT`` with ``-fvisibility=hidden``;
@@ -53,6 +55,16 @@ Additions, changes
   0 auto (default), 1 C, 2 SSE2, 3 SSE4.1, 4 AVX (as 3), 5 AVX2, 6 AVX-512; aarch64: 1 C, any other value NEON. It
   replaces the debug parameters ``optAvx2`` and ``optSSE2``, which are removed (naming them is an error now):
   ``optSSE2=false`` -> ``opt=1``, ``optAvx2=false`` -> ``opt=3``. ``optSingleMode`` and ``optVectorC`` stay.
+- Arrays: indexed assignment ``a[12] = 3`` (same as ``a = ArraySet(a, 3, 12)``), ``a[1, 2] = v`` and ``a[1][2] = v``,
+  ``d["key"] = v`` (replace or append ``[key, v]``), mixed keys and indexes ``s["ch", "FR", 1] = v``, ``a[] = v`` and
+  ``a[1][] = v`` (append), ``global a[i] = v``. ``ArrayGet`` accepts mixed integer indexes and string keys, one per
+  level, so ``s["ch", "FR"]`` reads the same as ``s["ch"]["FR"]``.
+  Reading ``a[i]`` from a variable copies only the element (before: the whole array, then the element), and
+  ``a = ArraySet(a, ...)``, ``ArrayAdd``, ``ArrayIns``, ``ArrayDel`` with the same variable on both sides change the
+  stored array in place (before: about four whole-array copies). The results are the same as before; when a plugin
+  or script function replaces one of these functions, or the variable comes from another scope, the original call
+  runs. Array of 10000 elements, per operation: read 0.94 ms -> 0.5 µs, set 1.6 ms -> below 2 µs, 3 levels deep
+  2.7 ms -> 0.4 µs, append 0.88 ms -> 30 µs. See :doc:`Arrays <script_ref/script_ref_arrays>`.
 - UTF-8 scripts with BOM: a script file or text that starts with a UTF-8 BOM is a UTF-8 script. ``Import`` (before:
   refused on Windows) and ``Eval`` (before: syntax error, also ``Import`` on Linux/macOS) skip the BOM. In such a script
   an optional ``bool utf8`` parameter that the script did not pass gets ``true`` (``Import``, ``Exist``,

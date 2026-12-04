@@ -52,11 +52,17 @@ struct ReturnExprException
 
 /**** Base Classes ****/
 
+class ExpArrayGet;
+class ExpFunctionCall;
+
 class Expression {
 public:
   Expression() : refcnt(0) {}
   virtual AVSValue Evaluate(IScriptEnvironment* env) = 0;
   virtual const char* GetLvalue() { return 0; }
+  // parser: tell the node kinds apart without RTTI
+  virtual ExpArrayGet* AsArrayGet() { return nullptr; }
+  virtual ExpFunctionCall* AsFunctionCall() { return nullptr; }
   virtual ~Expression() {}
 
 private:
@@ -429,6 +435,26 @@ public:
 
   virtual AVSValue Evaluate(IScriptEnvironment* env);
 
+  // The accessors below serve the a = ArraySet(a, ...) family rewrite (TryArrayCallRewrite in
+  // scriptparser.cpp) and its fallback (ExpArrayModify): the parser inspects the call, the
+  // in-place node keeps it and runs it again when the in-place path cannot be used.
+  virtual ExpFunctionCall* AsFunctionCall() { return this; }
+  // Function name; the rewrite checks it is one of ArraySet/ArrayAdd/ArrayIns/ArrayDel, and
+  // ExpArrayModify whether a plugin, script function or function variable overrides it.
+  // nullptr if the function comes from an expression (f(x) where f is a function value).
+  const char* GetName() const { return name; }
+  // The written arguments, without the implicit last. With oop notation (a.ArraySet(v, i))
+  // the object is argument 0, so a = a.ArraySet(...) is recognized like a = ArraySet(a, ...).
+  int GetArgCount() const { return arg_expr_count; }
+  const PExpression& GetArg(int i) const { return arg_exprs[i]; }
+  // A call with a named argument is not rewritten: the in-place node passes positional ones only.
+  bool HasArgNames() const;
+  // The same call with arguments already evaluated: args[0] is reserved for the implicit last,
+  // args[1..GetArgCount()] are the arguments. Needs a named function (GetName() != nullptr).
+  // ExpArrayModify's fallback: the right side and the indexes are evaluated once, so a = ArraySet(a, f(), i)
+  // does not call f() twice; the lookup and error messages are those of Evaluate (shared CallEvaluated).
+  AVSValue CallWithArgs(IScriptEnvironment* env, std::vector<AVSValue>& args);
+
 private:
   const char* const name;
   PExpression func;
@@ -437,6 +463,62 @@ private:
   const int arg_expr_count;
   const bool oop_notation;
   const bool utf8; // written in a UTF-8 script: unfilled [utf8]b parameters get true (Invoke_)
+};
+
+
+// a[i, j][k] read. Every bracket pair is a group of indexes, an int indexes an array, a string looks up
+// a key in a dictionary style array ([[key, value], ...]). A group is one ArrayGet call (the old meaning).
+// When the base is a plain variable and ArrayGet is the built-in one, the element is read in place:
+// only the element is copied, not the whole array (a variable reference would deep-copy all of it).
+class ExpArrayGet : public Expression
+{
+public:
+  ExpArrayGet(const PExpression& _base, bool _utf8) : base(_base), utf8(_utf8), append_marker(false) {}
+  // one bracket pair; count == 0 is a[] (append, assignment target only)
+  void AddGroup(const PExpression* idx, int count);
+  virtual AVSValue Evaluate(IScriptEnvironment* env);
+
+  virtual ExpArrayGet* AsArrayGet() { return this; }
+  const char* GetBaseName() { return base->GetLvalue(); } // plain variable name, else nullptr
+  bool HasAppendMarker() const { return append_marker; }
+  const std::vector<PExpression>& GetIndexes() const { return indexes; }
+
+private:
+  AVSValue CallArrayGet(IScriptEnvironment* env, AVSValue& cur, const AVSValue* idx, int count);
+  PExpression base;
+  std::vector<PExpression> indexes; // all groups, in order
+  std::vector<int> group_sizes;
+  const bool utf8;
+  bool append_marker;
+};
+
+
+// In-place array element change of a variable:
+//   a[i, j] = v / a[i] := v / a["key"] = v / a[] = v / a[i][] = v (append) / global a[i] = v
+// and the rewritten statements a = ArraySet(a, ...), ArrayAdd, ArrayIns, ArrayDel (legacy != nullptr).
+// Order: the right side, then the indexes, then the variable. The right side is always an owned copy,
+// so a[2, 3] = a[3] and a[0] = a are safe. The stored array has no other owner (arrays are deep-copied),
+// so changing it in place is invisible except through the variable itself.
+class ExpArrayModify : public Expression
+{
+public:
+  enum { OP_SET = 0, OP_APPEND = 1, OP_INSERT = 2, OP_DELETE = 3 };
+  ExpArrayModify(int _op, const char* _name, const std::vector<PExpression>& _indexes, const PExpression& _value,
+    bool _is_global, bool _withret, const PExpression& _legacy)
+    : op(_op), name(_name), indexes(_indexes), value(_value), is_global(_is_global), withret(_withret), legacy(_legacy) {}
+  virtual AVSValue Evaluate(IScriptEnvironment* env);
+
+private:
+  bool LegacyArgsMatch(const std::vector<AVSValue>& idx) const;
+  void CallLegacy(IScriptEnvironment* env, AVSValue& val, std::vector<AVSValue>& idx);
+  void Store(IScriptEnvironment* env, const AVSValue& v);
+  const int op;
+  const char* const name;
+  std::vector<PExpression> indexes;
+  PExpression value; // empty for OP_DELETE
+  const bool is_global;
+  const bool withret; // := returns the assigned value
+  PExpression legacy; // the original ArraySet/ArrayAdd/ArrayIns/ArrayDel call of a rewritten statement
 };
 
 

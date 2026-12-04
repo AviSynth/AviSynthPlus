@@ -371,6 +371,16 @@ public:
 	virtual int __stdcall GetSuppressThreadCount() = 0;
 	virtual bool __stdcall GetScriptUtf8() = 0; // see Invoke_
 	virtual FilterGraphNode*& GetCurrentGraphNode() = 0;
+
+  // Script array element access in place (parser: a[i] reads, a[i] = v, a = ArraySet(a, ...)).
+  // Calls fn(stored value, ctx) under the variable table lock; scope: VarTable::ACCESS_READ/LOCAL/GLOBAL.
+  // Returns -1 if the variable is not found in that scope, else what fn returns.
+  // fn must not throw and must not call the environment (ThrowError and SaveString lock the same mutex).
+  typedef int (*VarAccessFn)(AVSValue& var, void* ctx);
+  virtual int __stdcall VarAccess(const char* name, int scope, VarAccessFn fn, void* ctx) = 0;
+  // true if a call by this name may not reach the built-in function: a function value in a variable,
+  // or a plugin or script function of the same name exists
+  virtual bool __stdcall IsBuiltinOverridden(const char* name) = 0;
 };
 
 // Sets the per-thread "called from a UTF-8 script" flag (GetScriptUtf8) for the duration of a call.

@@ -142,6 +142,42 @@ Additions, changes:
   found neither of them named, nor used by position (after the string parameters a positional value only
   gets through after Undefined()). optSingleMode and optVectorC stay.
   Checked: the 3183 x 7 case Expr corpus gives the same output with opt as with the old switches.
+- Arrays: indexed assignment of elements, and element reads and the ArraySet family without whole-array copies.
+  New syntax:
+    a[12] = 3                    same as a = ArraySet(a, 3, 12)
+    a[1, 2] = 3, a[1][2] = 3     same as a = ArraySet(a, 3, 1, 2)
+    d["key"] = 3                 same as d = ArraySet(d, 3, "key"): replace the pair, or append ["key", 3]
+    s["ch", "FR", "peak"] = 0.5  string keys and integer indexes mixed, one per level; a missing key at an
+                                 earlier level is an error
+    a[] = 3, a[1][] = 3          append, same as a = ArrayAdd(a, 3) and a = ArrayAdd(a, 3, 1)
+    global g[0] = 3              same as global g = ArraySet(g, 3, 0)
+  An integer index out of range is an error. The right side is evaluated first, then the indexes, then the
+  variable is changed, so a[0] = a and a[2, 3] = a[3] work (the right side is a copy). Inside a function a
+  variable that exists only globally is copied to a local one, as a = ArraySet(a, ...) does.
+  ArrayGet: new signature with mixed integer indexes and string keys, one per level: s["ch", "FR"] is the same
+  as s["ch"]["FR"] (before: "Invalid arguments to function 'ArrayGet'"); a missing key at the last level gives
+  Undefined, at an earlier level it is an error. ArrayGet walks the levels by reference, it copies the result only.
+  Speed: arrays are values (deep copied on every copy), and before, reading a[i] copied the whole array (the
+  variable reference) before ArrayGet picked the element; a = ArraySet(a, v, i) copied it about four times. Loops
+  over arrays were quadratic, which hurts most in per-frame ScriptClip scripts. Now:
+  - a[i], a[i, j], d["key"] read from a variable copy the element only.
+  - a[i] = v and the other forms above change the stored array in place.
+  - a = ArraySet(a, ...), a = ArrayAdd(a, ...), a = ArrayIns(a, ...), a = ArrayDel(a, ...) (also a = a.ArraySet(...)
+    and global g = ArraySet(g, ...)), with the same variable on both sides, are done in place as well when the
+    arguments fit the built-in function and the variable is in the scope the result is stored to; otherwise
+    the original call runs (same result and error messages as before). Add, insert and delete reallocate one
+    level and move its elements instead of copying them.
+  The stored array has no other owner (every copy is a deep copy), so the in-place change is visible only through
+  the variable; global variables are changed under the variable table lock (ScriptClip under Prefetch).
+  A plugin or script function named ArrayGet, ArraySet, ArrayAdd, ArrayIns or ArrayDel, or a function value in a
+  variable of that name, turns the in-place path off for that name: the original call runs.
+  One difference: a = ArraySet(a, f(), i) read a before calling f(), now after; it matters only if f() changes a.
+  x64 MSVC, array of 10000 integers, per operation, before -> now:
+    y = a[i]                                 0.94 ms -> 0.5 us
+    a = ArraySet(a, v, i) / a[i] = v          1.6 ms -> below 2 us
+    a = ArraySet(a, v, i, j, k) (100x10x10)   2.7 ms -> 0.4 us
+    a = ArrayAdd(a, v) / a[] = v             0.88 ms -> 30 us (average over 0..10000 elements)
+    d = ArraySet(d, v, "key"), 1000 keys      1.3 ms -> 43 us (the linear key search remains)
 - UTF-8 scripts with BOM: a script file or text that starts with a UTF-8 BOM (EF BB BF) is a UTF-8 script.
   Before, Import refused it on Windows ("UTF-8 source files with BOM are not supported, re-save script with ANSI
   or UTF8 w/o BOM encoding!"); on Linux/macOS, and in Eval on every OS, the BOM was a syntax error (non-ASCII byte
@@ -876,8 +912,8 @@ Bugfixes, crash or hang on unusual parameters or input:
   loop. Most need an unusual parameter or input.
 - Fix: ArrayAdd, ArrayIns and ArraySet with a new dictionary key past 32767 elements stored a negative array size
   (AVSValue::array_size is a short, the constructor cast the int size): crash at the next use, e.g. ArraySize or
-  reading an element. Now an error: "ArrayAdd: the array size limit (32767) is reached".
-  Existed since 3.6.0.
+  reading an element. Now an error: "ArrayAdd: the array size limit (32767) is reached"; the new a[] = v gives
+  the same limit. Existed since 3.6.0.
 - Fix: SSRC: the sample counts were int: a request of more than 2^31 samples (count x channels, e.g. 1.5 hours of
   8 channel 48 kHz audio in one call) overflowed (UB). GetAudio splits a request into pieces of one second now;
   the pieces continue each other, so nothing is computed twice. Also: when the source audio threw an error in the

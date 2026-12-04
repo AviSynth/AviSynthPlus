@@ -353,6 +353,8 @@ extern const AVSFunction Script_functions[] = {
   { "ArrayGet",  BUILTIN_FUNC_PREFIX, ".s", ArrayGet },
     // classic array indexing background helper: e.g. a[3,4] -> ArrayGet(a, [2,3])
   { "ArrayGet",  BUILTIN_FUNC_PREFIX, ".i+", ArrayGet }, // .+i+ syntax is not possible.
+    // mixed: a["channels", "FR", 1], each string is a key lookup at its level (3.7.7)
+  { "ArrayGet",  BUILTIN_FUNC_PREFIX, "..+", ArrayGet },
     // dictionary type array key -> index lookup, -1 if not found
   { "ArrayIndexOf", BUILTIN_FUNC_PREFIX, ".s", ArrayIndexOf },
     // length can be zero
@@ -2886,50 +2888,66 @@ AVSValue ArrayCreate(AVSValue args, void*, IScriptEnvironment* env)
 
 AVSValue IsArray(AVSValue args, void*, IScriptEnvironment* env) { return args[0].IsArray(); }
 
+// The [key, value] pair of a dictionary style array (case insensitive key match), -1 if not found.
+// { {"a", element1}, { "b", element2 }, etc..}
+static int ArrayFindKey(const AVSValue& dict, const char* tag, IScriptEnvironment* env)
+{
+  const int size = dict.ArraySize();
+  for (int i = 0; i < size; i++)
+  {
+    const AVSValue& currentTagValue = dict[i]; // two elements e.g. { "b", element2 }
+    if (!currentTagValue.IsArray())
+      env->ThrowError("ArrayGet: Array must contain array[string, any] elements for dictionary lookup");
+    if (currentTagValue.ArraySize() < 2)
+      env->ThrowError("ArrayGet: Internal array must have at least two elements (tag, value)");
+    const AVSValue& currentTag = currentTagValue[0];
+    if (currentTag.IsString() && !lstrcmpi(currentTag.AsString(), tag))
+      return i;
+  }
+  return -1;
+}
+
 AVSValue ArrayGet(AVSValue args, void*, IScriptEnvironment* env)
 {
-  // signature .i+
-  // parameters: [0] array to index; [1] one or more integer indexes or a string
+  // signatures .s, .i+ and ..+
+  // parameters: [0] array to index; [1] a string, or one or more indexes: integers or strings (key lookup)
+  // Walks by reference, only the result is copied.
   if (!args[0].IsArray())
     env->ThrowError("ArrayGet: array type required.");
-  const int size = args[0].ArraySize();
   if (args[1].IsString()) {
-    // associative search
-    // linear search and case insensitive key match
-    // { {"a", element1}, { "b", element2 }, etc..}
-    const char* tag = args[1].AsString();
-    for (int i = 0; i < size; i++)
-    {
-      AVSValue currentTagValue = args[0][i]; // two elements e.g. { "b", element2 }
-      if (!currentTagValue.IsArray())
-        env->ThrowError("ArrayGet: Array must contain array[string, any] elements for dictionary lookup");
-      if (currentTagValue.ArraySize() < 2)
-        env->ThrowError("ArrayGet: Internal array must have at least two elements (tag, value)");
-      AVSValue currentTag = currentTagValue[0];
-      if (currentTag.IsString() && !lstrcmpi(currentTag.AsString(), tag))
-      {
-        return currentTagValue[1];
-      }
-    }
-    return AVSValue(); // undefined if not found
+    // associative search, linear and case insensitive
+    const int found = ArrayFindKey(args[0], args[1].AsString(), env);
+    return found < 0 ? AVSValue() : args[0][found][1]; // undefined if not found
   }
   else if (args[1].IsArray()) {
     // array, even is only a single index is used
-    AVSValue indexes = args[1];
-    AVSValue currentValue = args[0];
+    const AVSValue& indexes = args[1];
+    const AVSValue* currentValue = &args[0];
     int index_count = indexes.ArraySize(); // array of parameters. a[1,2] -> [1,2]
     if (index_count == 0)
       env->ThrowError("ArrayGet: no index specified");
     for (int i = 0; i < index_count; i++)
     {
-      if (!currentValue.IsArray())
+      if (!currentValue->IsArray())
         env->ThrowError("ArrayGet: not an array. Index=%d", i);
+      if (indexes[i].IsString()) {
+        const int found = ArrayFindKey(*currentValue, indexes[i].AsString(), env);
+        if (found < 0) {
+          if (i == index_count - 1)
+            return AVSValue(); // undefined if not found, as ArrayGet(a, "key")
+          env->ThrowError("ArrayGet: key \"%s\" not found. Problematic index count: %d", indexes[i].AsString(), i + 1);
+        }
+        currentValue = &(*currentValue)[found][1];
+        continue;
+      }
+      if (!indexes[i].IsInt())
+        env->ThrowError("ArrayGet: Invalid array index, must be integer or string. Problematic index count: %d", i + 1);
       int currentIndex = indexes[i].AsInt();
-      if (currentIndex < 0 || currentIndex >= currentValue.ArraySize())
+      if (currentIndex < 0 || currentIndex >= currentValue->ArraySize())
         env->ThrowError("ArrayGet: Array index out of range. Problematic index count: %d", i + 1);
-      currentValue = currentValue[currentIndex];
+      currentValue = &(*currentValue)[currentIndex];
     }
-    return currentValue;
+    return *currentValue;
   }
   env->ThrowError("ArrayGet: Invalid array index, must be integer or string, or comma separated integers");
   // unreachable, but to avoid compiler warning

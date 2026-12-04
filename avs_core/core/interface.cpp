@@ -49,6 +49,7 @@
 
 #include <avisynth.h>
 #include <limits>
+#include <utility>
 
 #ifdef AVS_WINDOWS
     #include <avs/win.h>
@@ -1183,6 +1184,27 @@ void AVSValue::Assign2(const AVSValue* src, bool init, bool no_deep_arrays) {
 }
 
 AvsValueType AVSValue::GetType() const { return (AvsValueType)type; }
+
+void AVSValue::SwapContent(AVSValue& other) {
+  std::swap(type, other.type);
+  std::swap(array_size, other.array_size);
+  // "clip" is the largest member of the union (see Assign2), swapping it swaps every member
+  IClip* tmp = clip;
+  clip = other.clip;
+  other.clip = tmp;
+}
+
+AVSValue* AVSValue::ArrayDataMutable() {
+  // the elements were allocated by new AVSValue[] (Assign2, CONSTRUCTOR8), they are not const objects
+  return IsArray() ? const_cast<AVSValue*>(array) : nullptr;
+}
+
+void AVSValue::ArrayReplaceStorage(AVSValue* new_array, int new_size) {
+  _ASSERTE(IsArray() && new_size >= 0 && new_size <= 32767);
+  delete[] const_cast<AVSValue*>(array);
+  array = new_array;
+  array_size = (short)new_size;
+}
 
 // end class AVSValue
 

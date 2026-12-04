@@ -235,6 +235,13 @@ public:
       return ret.second;
    }
 
+   // The stored value itself, nullptr if not found. For in-place access (VarTable::Access) only.
+   AVSValue* Find(const char* name)
+   {
+      ValueMap::iterator v = variables.find(name);
+      return v != variables.end() ? &v->second : nullptr;
+   }
+
    void Clear()
    {
       variables.clear();
@@ -278,6 +285,16 @@ public:
    char* SaveString(const char* s, int len = -1, bool escape = false) {
       std::lock_guard<std::mutex> lock(var_mutex); // avoid concurrency for global variables
       return VarStringFrame::SaveString(s, len, escape);
+   }
+
+   // Calls fn(AVSValue&) on the stored value under the lock, returns -1 if not found, else what fn returns.
+   // fn must not call the environment: ThrowError and SaveString lock var_mutex again (deadlock).
+   template<typename F>
+   int Access(const char* name, F&& fn)
+   {
+      std::lock_guard<std::mutex> lock(var_mutex); // avoid concurrency for global variables
+      AVSValue* v = VarFrame::Find(name);
+      return v ? fn(*v) : -1;
    }
 
    void Clear()
@@ -363,6 +380,36 @@ public:
          return globalFrames.back()->Set(name, val);
       }
       return topFrame->Set(name, val);
+   }
+
+   // In-place access to a stored variable (script array element get/set without copying the array).
+   // ACCESS_READ: the variable Get would return. ACCESS_LOCAL: only the frame Set writes to.
+   // ACCESS_GLOBAL: only the frame SetGlobal writes to.
+   // Returns -1 if not found there, else what fn(AVSValue&) returns. fn must not call the environment.
+   enum { ACCESS_READ = 0, ACCESS_LOCAL = 1, ACCESS_GLOBAL = 2 };
+   template<typename F>
+   int Access(const char* name, int scope, F&& fn)
+   {
+      if (scope == ACCESS_LOCAL) {
+         AVSValue* v = stackFrames.back()->Find(name);
+         return v ? fn(*v) : -1;
+      }
+      if (scope == ACCESS_GLOBAL) {
+         if (globalFrames.size() > 0) {
+            AVSValue* v = globalFrames.back()->Find(name);
+            return v ? fn(*v) : -1;
+         }
+         return topFrame->Access(name, fn);
+      }
+      if (stackFrames.size() > 0) {
+         if (AVSValue* v = stackFrames.back()->Find(name))
+            return fn(*v);
+      }
+      for (auto it = globalFrames.rbegin(); it != globalFrames.rend(); ++it) {
+         if (AVSValue* v = (**it).Find(name))
+            return fn(*v);
+      }
+      return topFrame->Access(name, fn);
    }
 
    bool Get(const char* name, AVSValue *val) const

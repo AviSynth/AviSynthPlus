@@ -878,6 +878,7 @@ public:
   void AutoloadPlugins();
   void AddFunction(const char* name, const char* params, INeoEnv::ApplyFunc apply, void* user_data, const char *exportVar);
   bool InternalFunctionExists(const char* name);
+  bool PluginFunctionExists(const char* name); // loaded plugin or script function, no autoload
   void AdjustMemoryConsumption(size_t amount, bool minus);
   void SetFilterMTMode(const char* filter, MtMode mode, bool force);
   void SetFilterMTMode(const char* filter, MtMode mode, MtWeight weight);
@@ -2489,6 +2490,22 @@ public:
 
   FilterGraphNode*& GetCurrentGraphNode() {
     return DISPATCH(currentGraphNode);
+  }
+
+  int __stdcall VarAccess(const char* name, int scope, VarAccessFn fn, void* ctx)
+  {
+    if (DISPATCH(closing)) return -1;
+    return DISPATCH(var_table).Access(name, scope, [fn, ctx](AVSValue& v) { return fn(v, ctx); });
+  }
+
+  bool __stdcall IsBuiltinOverridden(const char* name)
+  {
+    // the order of ScriptEnvironment::Lookup: function variable, then plugin and script functions,
+    // then the built-in ones. No autoload here: Lookup finds the built-in before it would autoload.
+    AVSValue v;
+    if (GetVarTry(name, &v) && v.IsFunction())
+      return true;
+    return core->PluginFunctionExists(name);
   }
 
 #undef DISPATCH
@@ -6101,6 +6118,12 @@ bool ScriptEnvironment::FunctionExists(const char* name)
   }
 
   return false;
+}
+
+bool ScriptEnvironment::PluginFunctionExists(const char* name)
+{
+  std::unique_lock<std::recursive_mutex> env_lock(plugin_mutex);
+  return plugin_manager->FunctionExists(name);
 }
 
 bool ScriptEnvironment::InternalFunctionExists(const char* name)

@@ -517,6 +517,40 @@ PExpression ScriptParser::ParseFor(void)
   return new ExpForLoop(id, init, limit, step, body);
 }
 
+// a[i, j] = v, a[] = v, global a[i] = v, a[i] := v: the indexed target of an assignment
+static PExpression MakeIndexedAssignment(ExpArrayGet* target, const PExpression& rhs, bool is_global, bool withret)
+{
+  const int op = target->HasAppendMarker() ? ExpArrayModify::OP_APPEND : ExpArrayModify::OP_SET;
+  return new ExpArrayModify(op, target->GetBaseName(), target->GetIndexes(), rhs, is_global, withret, PExpression());
+}
+
+// a = ArraySet(a, v, i...), ArrayAdd(a, v, i...), ArrayIns(a, v, i...), ArrayDel(a, i...), also a = a.ArraySet(v, i):
+// the same variable on both sides. The node changes the array in place when the built-in function is called
+// and the variable is in the scope the result goes to; otherwise it runs the original call.
+static PExpression TryArrayCallRewrite(const char* name, const PExpression& rhs, bool is_global)
+{
+  ExpFunctionCall* call = rhs->AsFunctionCall();
+  if (!call || !call->GetName() || call->HasArgNames())
+    return PExpression();
+  const char* fn = call->GetName();
+  const int n = call->GetArgCount();
+  int op, first_index;
+  if (!lstrcmpi(fn, "ArraySet") && n >= 3) { op = ExpArrayModify::OP_SET; first_index = 2; }
+  else if (!lstrcmpi(fn, "ArrayAdd") && n >= 2) { op = ExpArrayModify::OP_APPEND; first_index = 2; }
+  else if (!lstrcmpi(fn, "ArrayIns") && n >= 3) { op = ExpArrayModify::OP_INSERT; first_index = 2; }
+  else if (!lstrcmpi(fn, "ArrayDel") && n >= 2) { op = ExpArrayModify::OP_DELETE; first_index = 1; }
+  else
+    return PExpression();
+  const char* src = call->GetArg(0)->GetLvalue();
+  if (!src || lstrcmpi(src, name))
+    return PExpression();
+  std::vector<PExpression> indexes;
+  for (int i = first_index; i < n; i++)
+    indexes.push_back(call->GetArg(i));
+  const PExpression value = op == ExpArrayModify::OP_DELETE ? PExpression() : call->GetArg(1);
+  return new ExpArrayModify(op, name, indexes, value, is_global, false, rhs);
+}
+
 PExpression ScriptParser::ParseAssignment(void)
 {
   if (tokenizer.IsIdentifier("global")) {
@@ -525,17 +559,43 @@ PExpression ScriptParser::ParseAssignment(void)
       env->ThrowError("Script error: `global' must be followed by a variable name");
     const char* name = tokenizer.AsIdentifier();
     tokenizer.NextToken();
+    if (tokenizer.IsOperator('[')) {
+      // global a[i] = v
+      PExpression target = new ExpVariableReference(name, utf8);
+      while (tokenizer.IsOperator('[')) {
+        tokenizer.NextToken();
+        target = ParseArray(target);
+      }
+      ExpArrayGet* indexed = target->AsArrayGet();
+      if (!indexed)
+        env->ThrowError("Script error: `global' must be followed by a variable name or an indexed variable");
+      Expect('=');
+      PExpression exp = ParseConditional();
+      return MakeIndexedAssignment(indexed, exp, true, false);
+    }
     Expect('=');
     PExpression exp = ParseConditional();
+    PExpression rewritten = TryArrayCallRewrite(name, exp, true);
+    if (rewritten)
+      return rewritten;
 	return new ExpGlobalAssignment(name, exp);
   }
   PExpression exp = ParseAssignmentWithRet();
   if (tokenizer.IsOperator('=')) {
+    ExpArrayGet* indexed = exp->AsArrayGet();
+    if (indexed && indexed->GetBaseName()) {
+      tokenizer.NextToken();
+      PExpression rhs = ParseAssignmentWithRet();
+      return MakeIndexedAssignment(indexed, rhs, false, false);
+    }
     const char* name = exp->GetLvalue();
     if (!name)
-      env->ThrowError("Script error: left operand of `=' must be a variable name");
+      env->ThrowError("Script error: left operand of `=' must be a variable name or an indexed variable");
     tokenizer.NextToken();
 	exp = ParseAssignmentWithRet();
+    PExpression rewritten = TryArrayCallRewrite(name, exp, false);
+    if (rewritten)
+      return rewritten;
     return new ExpAssignment(name, exp);
   }
 
@@ -546,9 +606,15 @@ PExpression ScriptParser::ParseAssignmentWithRet(void)
 {
 	PExpression exp = ParseConditional();
 	if (tokenizer.IsOperator(":="_i)) {
+		ExpArrayGet* indexed = exp->AsArrayGet();
+		if (indexed && indexed->GetBaseName()) {
+			tokenizer.NextToken();
+			PExpression rhs = ParseAssignmentWithRet();
+			return MakeIndexedAssignment(indexed, rhs, false, true);
+		}
 		const char* name = exp->GetLvalue();
 		if (!name)
-			env->ThrowError("Script error: left operand of `:=' must be a variable name");
+			env->ThrowError("Script error: left operand of `:=' must be a variable name or an indexed variable");
 		tokenizer.NextToken();
 		exp = ParseAssignmentWithRet();
 		return new ExpAssignment(name, exp, true);
@@ -693,8 +759,10 @@ PExpression ScriptParser::ParseOOP(void)
   while (tokenizer.IsOperator('.') || tokenizer.IsOperator('[')) {
     // OOP '.' or array indexing
     // somename.function( ...
-    // somename[ ... : e.g. x = a[23,2] --> x = a.ArrayGet(23,2)
+    // somename[ ... : e.g. x = a[23,2] --> ExpArrayGet (ArrayGet(a, 23, 2) or an in-place read)
     // context is 'somename'
+    if (left->AsArrayGet() && left->AsArrayGet()->HasAppendMarker())
+      env->ThrowError("Script error: a[] (append) must be the last index");
     const bool isArraySpecifier = tokenizer.IsOperator('[');
     tokenizer.NextToken();
     if(isArraySpecifier)
@@ -702,18 +770,49 @@ PExpression ScriptParser::ParseOOP(void)
     else
       left = ParseFunction(left);
   }
+  // a[] is only an assignment target: a[] = v appends
+  if (left->AsArrayGet() && left->AsArrayGet()->HasAppendMarker() &&
+    !tokenizer.IsOperator('=') && !tokenizer.IsOperator(":="_i))
+    env->ThrowError("Script error: array indexing must have at least one index");
   return left;
 }
 
 PExpression ScriptParser::ParseArray(PExpression context)
 {
-  PExpression left;
-  if (context)
-    left = new ExpVariableReference("ArrayGet"); // x = a[2,1] -> x = a.ArrayGet(2,1)
-  else
-    left = new ExpVariableReference("Array"); // x = [23,3] --> x = Array(23,3)
-  PExpression result = ParseCall(left, context, true); // true: array syntax
-  return result;
+  if (!context) {
+    PExpression left = new ExpVariableReference("Array"); // x = [23,3] --> x = Array(23,3)
+    return ParseCall(left, context, true); // true: array syntax
+  }
+  // a[i, j]: one group of indexes, ParseOOP has already taken the '['. a[] is an empty group (append target).
+  PExpression args[max_args];
+  int count = 0;
+  bool need_comma = false;
+  for (;;) {
+    if (tokenizer.IsOperator(']')) {
+      tokenizer.NextToken();
+      break;
+    }
+    if (need_comma)
+      Expect(',', "Script error: expected a , or ]");
+    if (count == max_args - 1)
+      env->ThrowError("Script error: argument list too long");
+    args[count++] = ParseAssignmentWithRet();
+    need_comma = true;
+  }
+  // a[i][j]: the next group of the same read, so a variable base can be read in place through all levels
+  PExpression left = context;
+  ExpArrayGet* node = context->AsArrayGet();
+  if (node && node->HasAppendMarker())
+    env->ThrowError("Script error: a[] (append) must be the last index");
+  if (!node) {
+    node = new ExpArrayGet(context, utf8);
+    left = node;
+  }
+  node->AddGroup(args, count);
+  if (tokenizer.IsOperator('(')) {
+    return ParseCall(left, nullptr, false); // a[i](x): call the function value
+  }
+  return left;
 }
 
 PExpression ScriptParser::ParseFunction(PExpression context)

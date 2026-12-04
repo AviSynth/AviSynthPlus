@@ -32,6 +32,118 @@ Beginning Avisynth+ 3.6 script arrays are supported. Functionality is different 
 -  Query the array length with ``ArraySize``
 -  Test is a variable is of explicite array type: ``IsArray``
 
+Indexed assignment (3.7.7)
+^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+An element of an array variable can be set directly, instead of rebuilding the array with ``ArraySet``:
+::
+
+    a[12] = 3                    # same as a = ArraySet(a, 3, 12)
+    a[1, 2] = 3                  # same as a = ArraySet(a, 3, 1, 2)
+    a[1][2] = 3                  # same as a[1, 2] = 3
+    d["key"] = 3                 # same as d = ArraySet(d, 3, "key"): replace, or append ["key", 3]
+    s["ch", "FR", "peak"] = 0.5  # string keys and integer indexes can be mixed, one per level
+    a[] = 3                      # append, same as a = ArrayAdd(a, 3)
+    a[1][] = 3                   # append to a subarray, same as a = ArrayAdd(a, 3, 1)
+    global g[0] = 3              # same as global g = ArraySet(g, 3, 0)
+
+Rules:
+
+- The left side must be a variable, followed by one or more bracketed index lists.
+- An integer index must point to an existing element: out of range is an error (append with ``a[] = v``).
+- A string index is a dictionary-style key lookup (case-insensitive) at its level. At the last level a
+  missing key appends a ``[key, value]`` pair, an existing one is replaced by ``[key, value]``,
+  as ``ArraySet(d, value, "key")`` does. At an earlier level a missing key is an error.
+- ``a[]`` (append) is allowed only as the last bracket of an assignment target.
+- The right side is evaluated first, then the indexes, then the variable is changed, so ``a[0] = a`` and
+  ``a[2, 3] = a[3]`` work: the right side is a copy.
+- Inside a function, a variable that exists only in the global scope is copied into a local variable,
+  exactly as ``a = ArraySet(a, ...)`` does. ``global a[i] = v`` changes the global one.
+- The array size limit is 32767 elements per level.
+
+Speed: reading and writing elements without copying the array
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Arrays are values: every assignment and every function call gets its own deep copy. Before 3.7.7 even
+reading ``a[i]`` copied the whole array (the variable was read first, then ``ArrayGet`` picked the element),
+and ``a = ArraySet(a, v, i)`` copied it about four times. A loop over an array was therefore quadratic.
+
+Since 3.7.7 these statements work on the array stored in the variable, without copying it. Because every
+copy is a deep copy, the stored array has no other owner, so the change is visible only through the
+variable itself; scripts see the same values as before.
+
+.. list-table:: What is copied (n = array size)
+   :header-rows: 1
+
+   * - Statement
+     - Before 3.7.7
+     - 3.7.7
+   * - ``y = a[i]``, ``y = a[i, j]``, ``y = d["key"]``
+     - the whole array (O(n))
+     - the element only
+   * - ``a[i] = v``, ``d["key"] = v``
+     - (syntax did not exist)
+     - ``v`` only
+   * - ``a = ArraySet(a, v, i...)``, ``a = ArraySet(a, v, "key")``
+     - the whole array, about 4 times
+     - ``v`` only
+   * - ``a = ArrayAdd(a, v)``, ``a[] = v``, ``a = ArrayIns(a, v, i)``, ``a = ArrayDel(a, i)``
+     - the whole array, about 4 times
+     - one array level is reallocated and its elements are moved, not copied
+
+.. list-table:: Measured, one operation, array of 10000 integers (x64, MSVC build)
+   :header-rows: 1
+
+   * - Operation (source)
+     - Before 3.7.7
+     - 3.7.7
+   * - ``y = a[i]``
+     - 0.94 ms
+     - 0.5 µs
+   * - ``a = ArraySet(a, v, i)`` / ``a[i] = v``
+     - 1.6 ms
+     - below 2 µs
+   * - ``a = ArraySet(a, v, i, j, k)`` / ``a[i, j, k] = v`` (100 x 10 x 10)
+     - 2.7 ms
+     - 0.4 µs
+   * - ``a = ArrayAdd(a, v)`` / ``a[] = v``, average over 0..10000 elements
+     - 0.88 ms
+     - 30 µs
+   * - ``d = ArraySet(d, v, "key")`` / ``d["key"] = v``, 1000 keys
+     - 1.3 ms
+     - 43 µs (the key search remains)
+
+How it works:
+
+.. list-table::
+   :header-rows: 1
+
+   * - Statement form
+     - Handled as
+   * - ``a[...]`` read, ``a`` is a variable
+     - the element is copied out of the stored variable. If ``a`` is not a variable (e.g. an
+       argless function), or the index is invalid, it is the ``ArrayGet`` call as before, with the same
+       result or error message.
+   * - ``a[...] = v``, ``a[] = v``
+     - the stored array is changed in place. If ``a`` is not in the scope the result goes to (a global
+       read inside a function), a copy is changed and stored as a local variable.
+   * - ``a = ArraySet(a, ...)``, ``ArrayAdd``, ``ArrayIns``, ``ArrayDel``, also ``a = a.ArraySet(...)``:
+       the same variable on both sides
+     - changed in place when the arguments fit the built-in function and the variable is in the
+       scope the result goes to. Otherwise the original function call runs, with the same result
+       or error message.
+   * - any of the above when a plugin or script function with the same name (``ArrayGet``,
+       ``ArraySet``...) exists
+     - the original function call, unchanged
+   * - ``b = ArraySet(a, ...)`` (a different variable)
+     - the original function call: ``b`` gets a changed copy, ``a`` stays unchanged
+
+One difference in evaluation order: ``a = ArraySet(a, f(), i)`` used to read ``a`` before calling ``f()``;
+now ``f()`` and the indexes are evaluated first. It only matters if ``f()`` changes ``a`` itself.
+
+This matters most in runtime scripts (``ScriptClip`` and the other conditional filters), which run the
+script for every frame, possibly on several threads.
+
 ArrayIns
 ^^^^^^^^
 ::
@@ -111,6 +223,7 @@ ArrayGet
 
     ArrayGet(array, index1 [, index2, index3...])
     ArrayGet(array, key)
+    ArrayGet(array, index_or_key1 [, index_or_key2, index_or_key3...])
 
 A function version of accessing an array element.
 
@@ -120,6 +233,14 @@ The second form performs a dictionary-style lookup: when ``key`` is a string, ``
 treated as a list of ``[key, value]`` pairs and the value of the first case-insensitive tag
 match is returned (``Undefined`` if not found). This applies to the bracketed syntax as well:
 ``a["key"]`` is converted to ``ArrayGet(a, "key")``, exactly like the integer-index case.
+
+The third form (3.7.7) mixes integer indexes and string keys, one per level:
+``s["channels", "FR", "peak"]`` is the same as ``s["channels"]["FR"]["peak"]``, and ``s["channels", 1]``
+the same as ``s["channels"][1]``. A missing key at the last level gives ``Undefined``, at an earlier
+level it is an error.
+
+Reading an element of a variable with the bracket syntax does not copy the whole array (3.7.7), see
+`Indexed assignment (3.7.7)`_.
 
 *Example*
 ::

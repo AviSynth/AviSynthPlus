@@ -1569,6 +1569,12 @@ public:
   AVSValue(const AVSValue& v, bool no_deep_arrays);
   void            Assign2(const AVSValue* src, bool init, bool no_deep_arrays);
 
+  // Script engine in-place array editing (core only, no layout change). Valid on a value the caller owns
+  // exclusively: arrays are deep-copied on every copy, so a variable's stored array has no other owner.
+  void            SwapContent(AVSValue& other); // raw swap of the two values: nothing copied, released or freed
+  AVSValue*       ArrayDataMutable(); // the elements of an array, nullptr if not an array
+  void            ArrayReplaceStorage(AVSValue* new_array, int new_size); // frees the old element storage (with its elements)
+
 #endif
 }; // end class AVSValue
 
