@@ -193,6 +193,10 @@ Bugs in normal use
   constructors were recalculated over and over, the refresh did not return for minutes, and playback stayed slow
   afterwards. Threads not started by AviSynth shared one set of per-thread counters, so the new clip counted as
   made from inside a frame request (like ``ScriptClip``). Existed since 3.6.0.
+- Fix: a script opened by ``AviSource`` (``AviSource("x.avs")``) failed with "Not supported frame data transfer"
+  under a ``Prefetch`` in the outer script, when the opened script had ``ColorBars``, ``BlankClip``, ``MessageClip``
+  or an explicit ``OnCPU``. The CPU devices of the two environments are now taken as the same device.
+  Existed since 3.6.0.
 - Fix: Prefetch locked only to step +1 from a cold start: SelectEven/SelectEvery after Prefetch, playing backward or
   a GUI stepping by 2 kept prefetching the next frames, which nobody asked for. Any constant step locks now
   (step 2: 30% quicker, step 4 and backward about 45% on QTGMC). Existed since AviSynth+ MT (2014).

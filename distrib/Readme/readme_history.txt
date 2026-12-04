@@ -472,6 +472,17 @@ Bugfixes, bugs in normal use:
   on XP builds, no allocation). This is the original Neo deadlock fix design again (2018-03, __declspec(thread)
   counters); a 2018-07 Neo refactor moved them into the per-environment TLS, which all host threads share.
   Single-threaded and Prefetch cache test cases unchanged. Existed since 3.6.0.
+- Fix: a script opened in the same process by AviSource("x.avs") (a second environment, through the VfW handler)
+  failed with "Avisynth read error: Not supported frame data transfer. up:CPU down:<number>" within the first frames
+  when the outer script had Prefetch and the opened one had ColorBars, BlankClip, MessageClip (these wrap their
+  clip in OnCPU since 3.7.1) or an explicit OnCPU.
+  The outer Prefetch thread reads the inner frames, and there the inner environment's current device is the outer
+  environment's CPU device (the per-thread data of an AviSynth thread wins over the environment's own). OnDevice
+  compared the two CPU devices by pointer and asked for a CPU to CPU transfer engine, which does not exist.
+  Two CPU devices are now one memory: no transfer, the child gets its own device, then the caller's is set back.
+  The error message printed the downstream device name with %d (a pointer value), now %s.
+  Not fixed: such an inner script still uses the outer thread's other per-thread data too, e.g. its ScriptClip
+  sees the outer script's global variables, not its own (see TODO.md). Existed since 3.6.0.
 - Fix: Prefetch pattern lock (Prefetcher.cpp): while unlocked, the step of each request was compared to the stored
   step, but the new step was never stored. The stored step stayed 1 (or the last step seen while locked), so from
   a cold start only step +1 could lock. SelectEven / SelectEvery(4) after Prefetch, playing backward, or a GUI

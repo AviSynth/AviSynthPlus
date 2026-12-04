@@ -1174,7 +1174,7 @@ FrameTransferEngine* CreateTransferEngine(QueuePrefetcher& child,
     return new CUDAFrameTransferEngine(child, upstreamDevice, downstreamDevice, prefetchFrames, env);
   }
 #endif
-  env->ThrowError("Not supported frame data transfer. up:%s down:%d",
+  env->ThrowError("Not supported frame data transfer. up:%s down:%s",
     upstreamDevice->GetName(), downstreamDevice->GetName());
   return nullptr;
 }
@@ -1222,6 +1222,22 @@ public:
     if (downstreamDevice == upstreamDevice) {
       // shortcut
       return child->GetFrame(n, env);
+    }
+
+    if (downstreamDevice->device_type == DEV_TYPE_CPU && upstreamDevice->device_type == DEV_TYPE_CPU) {
+      // Two CPU devices of two environments: one memory, nothing to transfer. A script opened by another
+      // environment in the same process (AviSource("x.avs")) is read on the outer one's Prefetch thread, whose
+      // current device is the outer environment's CPU device. The child keeps its own device, then the
+      // caller's is set back.
+      try {
+        PVideoFrame frame = child->GetFrame(n, env);
+        env->SetCurrentDevice(downstreamDevice);
+        return frame;
+      }
+      catch (...) {
+        env->SetCurrentDevice(downstreamDevice);
+        throw;
+      }
     }
 
     // Get frame via transfer engine
