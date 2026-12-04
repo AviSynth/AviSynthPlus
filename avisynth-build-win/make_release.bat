@@ -15,6 +15,9 @@ rem                                             they need Apple's SDK, see contr
 rem    make_release.bat -Tag test               name suffix
 rem    make_release.bat -ClangCL                also build x86/x64 with clang-cl: it is then the default
 rem                                             (x86\ x64\, <name>.exe), MSVC v145 x86-msvc\ x64-msvc\, _msvc
+rem    make_release.bat -VcRedist both         x86/x64 Windows installers with the VC++ redistributable
+rem                                             and without it (<name>_no_vcredist*.exe): both (default),
+rem                                             redistonly, noredistonly. ARM64 and macOS are not affected.
 rem  Environment switch: DEPS_BUILD=auto|all|off
 rem ===========================================================================
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0make_release.ps1" %*

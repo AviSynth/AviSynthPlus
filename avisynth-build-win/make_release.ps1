@@ -26,6 +26,7 @@
 # build_info.cmake and the dependency prefixes under C:\avsplus_build_deps.
 #
 # Usage: make_release.ps1 [-Stages deps,build,check,docs,pack,installer] [-Variants ...] [-Tag name] [-ClangCL]
+#        [-VcRedist both|redistonly|noredistonly]
 param(
   [string[]]$Stages = @('deps', 'build', 'check', 'docs', 'pack'),
   [string[]]$Variants = @('x86-v145', 'x64-v145', 'x86-v143', 'x64-v143', 'x86-xp', 'x64-xp', 'arm64', 'macos-arm64', 'macos-x86_64'),
@@ -33,7 +34,10 @@ param(
   [ValidateSet('auto', 'all', 'off')][string]$DepsBuild = $(if ($env:DEPS_BUILD) { $env:DEPS_BUILD } else { 'auto' }),
   [int]$Jobs = 8,
   [bool]$RefreshRedist = $true,   # download the latest VC_redist.<arch>.exe before the installers
-  [switch]$ClangCL                # also build x86/x64 with clang-cl: the default modern build, MSVC v145 becomes _msvc
+  [switch]$ClangCL,               # also build x86/x64 with clang-cl: the default modern build, MSVC v145 becomes _msvc
+  # x86/x64 Windows installers: with the VC++ redistributable, without it (<name>_no_vcredist*.exe), or both.
+  # The ARM64 and macOS installers are not affected.
+  [ValidateSet('both', 'redistonly', 'noredistonly')][string]$VcRedist = 'both'
 )
 $ErrorActionPreference = 'Stop'
 # through make_release.bat (powershell -File) "-Variants a,b" arrives as one string "a,b": split it
@@ -57,6 +61,17 @@ $Iscc         = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
 # default (v145) installer the rolling VC_redist.<arch>.exe (refreshed below), the XP one the 14.27 pair (.iss default)
 $VcRedistWin7X86 = 'VC_redist_14.44.35211.0.x86.exe'
 $VcRedistWin7X64 = 'VC_redist_14.44.35211.0.x64.exe'
+# Runtime downloads for the release notes of the _no_vcredist installers (the same links as keep.me), by suffix.
+# The installers install both the 32 and the 64-bit AviSynth+, so both runtimes are listed.
+$VcRuntimeNotes = [ordered]@{
+  ''      = @{ win = 'Windows 10 and 11'; ver = 'the latest'
+               x86 = 'https://aka.ms/vc14/vc_redist.x86.exe'; x64 = 'https://aka.ms/vc14/vc_redist.x64.exe' }
+  '_win7' = @{ win = 'Windows 7 SP1, 8, 8.1'; ver = '14.44, the last one for Windows 7 (needs KB2999226 on Windows 7)'
+               x86 = 'https://aka.ms/vs/17/release/vc_redist.x86.exe'; x64 = 'https://aka.ms/vs/17/release/vc_redist.x64.exe' }
+  '_xp'   = @{ win = 'Windows XP SP3, Vista'; ver = '14.28.29213 (14.27 or 14.28: a newer one does not run on XP)'
+               x86 = 'https://download.visualstudio.microsoft.com/download/pr/566435ac-4e1c-434b-b93f-aecc71e8cffc/0D59EC7FDBF05DE813736BF875CEA5C894FFF4769F60E32E87BD48406BBF0A3A/VC_redist.x86.exe'
+               x64 = 'https://download.visualstudio.microsoft.com/download/pr/566435ac-4e1c-434b-b93f-aecc71e8cffc/B75590149FA14B37997C35724BC93776F67E08BFF9BD5A69FACBF41B3846D084/VC_redist.x64.exe' }
+}
 $Toolchain    = Join-Path $PSScriptRoot 'toolchains\llvm-mingw-aarch64.cmake'
 $Helpers      = Join-Path $PSScriptRoot 'helpers'
 
@@ -417,6 +432,10 @@ if ($Stages -contains 'pack') {
 #    xp    : x86-xp + x64-xp, the 14.27 XP redistributable included (script default). Inno Setup 5.6.1 (the last one
 #            supporting XP) with MinVer=5.1sp3; without it Inno Setup 6 with 6.1sp1 (6.3+/7.x reject < 6.1): not for XP.
 #    arm64 : the cmake --install tree as usr\aarch64-w64-mingw32 (the script's layout), docs + SDK on
+#    _no_vcredist: every x86/x64 installer above also gets a twin without the VC++ redistributable
+#            (/DNO_VC_REDIST, same binaries and MinVersion): <name>_no_vcredist[_win7|_msvc|_xp].exe, and the
+#            release notes section <name>-release-notes-vcredist.md. Which ones are uploaded is decided at
+#            release time. -VcRedist both (default) | redistonly | noredistonly (no redist download then).
 # ======================================================================================================
 if ($Stages -contains 'installer') {
   Log '== stage installer'
@@ -438,7 +457,7 @@ if ($Stages -contains 'installer') {
   }
   # the rolling redistributable (v145 build) is refreshed before every release (distrib\Prerequisites\keep.me);
   # the 14.44 and 14.27 ones are frozen and kept under their versioned names
-  if ($RefreshRedist) {
+  if ($RefreshRedist -and $VcRedist -ne 'noredistonly') {
     foreach ($a in 'x86', 'x64', 'arm64') {
       $dst = "$SourceRoot\distrib\Prerequisites\VC_redist.$a.exe"; $tmp = "$dst.download"
       Run curl.exe @('-sSL', '--fail', '-o', $tmp, "https://aka.ms/vc14/vc_redist.$a.exe") "download VC_redist.$a.exe"
@@ -452,20 +471,27 @@ if ($Stages -contains 'installer') {
   $innoJobs = @()
   if ($Variants -contains 'x86-v143' -and $Variants -contains 'x64-v143') {
     # Windows 7 SP1 / 8.x: the frozen 14.44 redistributable
-    $innoJobs += @{ iss = 'avisynth+.iss'; out = "${Name}_win7"; is5 = $true; d = @("/DBuildDir32=$S\x86-v143", "/DBuildDir64=$S\x64-v143", '/DMinVer=6.1sp1', '/DWITH_VC_REDIST', "/DVcRedistX86=$VcRedistWin7X86", "/DVcRedistX64=$VcRedistWin7X64") }
+    $innoJobs += @{ iss = 'avisynth+.iss'; out = "${Name}_win7"; is5 = $true; d = @("/DBuildDir32=$S\x86-v143", "/DBuildDir64=$S\x64-v143", '/DMinVer=6.1sp1', '/DWITH_VC_REDIST', "/DVcRedistX86=$VcRedistWin7X86", "/DVcRedistX64=$VcRedistWin7X64"); sfx = '_win7' }
   }
   # Windows 10+ (modern builds): the rolling (latest) redistributable, installed as VC_redist.x86/x64.exe (script
   # defaults). clang-cl, when built, is the default <name>.exe and MSVC v145 the <name>_msvc.exe
-  $modernJobs = @(@{ ts = 'clangcl'; out = $Name }, @{ ts = 'v145'; out = $(if ($HasClangCL) { "${Name}_msvc" } else { $Name }) })
+  $modernJobs = @(@{ ts = 'clangcl'; sfx = '' }, @{ ts = 'v145'; sfx = $(if ($HasClangCL) { '_msvc' } else { '' }) })
   foreach ($m in $modernJobs) {
     if ($Variants -contains "x86-$($m.ts)" -and $Variants -contains "x64-$($m.ts)") {
-      $innoJobs += @{ iss = 'avisynth+.iss'; out = $m.out; is5 = $true; d = @("/DBuildDir32=$S\x86-$($m.ts)", "/DBuildDir64=$S\x64-$($m.ts)", '/DMinVer=10.0', '/DWITH_VC_REDIST') }
+      $innoJobs += @{ iss = 'avisynth+.iss'; out = "$Name$($m.sfx)"; is5 = $true; d = @("/DBuildDir32=$S\x86-$($m.ts)", "/DBuildDir64=$S\x64-$($m.ts)", '/DMinVer=10.0', '/DWITH_VC_REDIST'); sfx = $m.sfx }
     }
   }
   if ($Variants -contains 'x86-xp' -and $Variants -contains 'x64-xp') {
     $xpMin = if ($HaveIs5) { '5.1sp3' } else { '6.1sp1' }   # IS 6.3+/7.x: MinVersion >= 6.1 (6.2.x accepted 6.0)
-    $innoJobs += @{ iss = 'avisynth+.iss'; out = "${Name}_xp"; is5 = $true; d = @("/DBuildDir32=$S\x86-xp", "/DBuildDir64=$S\x64-xp", "/DMinVer=$xpMin") }
+    $innoJobs += @{ iss = 'avisynth+.iss'; out = "${Name}_xp"; is5 = $true; d = @("/DBuildDir32=$S\x86-xp", "/DBuildDir64=$S\x64-xp", "/DMinVer=$xpMin"); sfx = '_xp' }
   }
+  # the twins without a redistributable: same binaries and MinVersion, the redist defines replaced by NO_VC_REDIST
+  # (-VcRedist picks which set is made; the ARM64 installer has no redistributable and is always made)
+  $twinJobs = @($innoJobs | ForEach-Object {
+    @{ iss = $_.iss; out = "${Name}_no_vcredist$($_.sfx)"; is5 = $_.is5
+       d = @(@($_.d | Where-Object { $_ -notmatch '^/D(WITH_VC_REDIST|VcRedist)' }) + '/DNO_VC_REDIST') } })
+  $innoJobs = switch ($VcRedist) { 'redistonly' { @($innoJobs) } 'noredistonly' { $twinJobs } default { @($innoJobs) + $twinJobs } }
+  $innoJobs = @($innoJobs | Where-Object { $_ })
   if ($Variants -contains 'arm64') {
     $innoJobs += @{ iss = 'avisynth+_arm64.iss'; out = "${Name}_arm64"; d = @("/DBuildDir64=$S\arm64", '/DWITH_SDK', '/DWITH_DOCS') }
   }
@@ -478,6 +504,24 @@ if ($Stages -contains 'installer') {
       Log ("installer: {0}\{1}.exe ({2:N0} bytes)" -f $OutRoot, $j.out, (Get-Item "$OutRoot\$($j.out).exe").Length)
     }
   } finally { Pop-Location }
+  # release notes section for the _no_vcredist installers: which one for which Windows, and the runtime links
+  $twins = @($innoJobs | Where-Object { $_.out -like "${Name}_no_vcredist*" } |   # newest Windows first
+    Sort-Object { @('', '_msvc', '_win7', '_xp').IndexOf($_.out.Substring("${Name}_no_vcredist".Length)) })
+  if ($twins) {
+    $md = @('### Installers without the Visual C++ Redistributable', '',
+      'For users who keep the Microsoft Visual C++ Redistributable up to date themselves. Same files as the',
+      'installers of the same name without `_no_vcredist`. Install the runtime first, both x86 and x64 on 64-bit',
+      'Windows (the installer installs the 32 and the 64-bit AviSynth+), otherwise AviSynth+ does not load.', '',
+      '| Installer | Windows | Visual C++ Redistributable |', '|---|---|---|')
+    foreach ($j in $twins) {
+      $sfx = $j.out.Substring("${Name}_no_vcredist".Length)
+      $n = $VcRuntimeNotes[$(if ($sfx -eq '_msvc') { '' } else { $sfx })]
+      $md += "| ``$($j.out).exe`` | $($n.win) | $($n.ver): [x86]($($n.x86)), [x64]($($n.x64)) |"
+    }
+    $f = Join-Path $OutRoot "$Name-release-notes-vcredist.md"
+    Set-Content -Encoding Ascii $f $md   # ASCII: no BOM in Windows PowerShell 5.1
+    Log "release notes section: $f"
+  }
   }
   # macOS installer from the macOS pack (stage pack): payload to /Library/AviSynth+/<ver>, postinstall copies to /usr/local
   if ($MacVariants) {

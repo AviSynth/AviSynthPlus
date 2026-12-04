@@ -70,11 +70,20 @@ from the build (``build_info.cmake``, the same as ``build_release.bat``).
 | ``<name>_arm64.exe``              | Installer, Windows on ARM64 (llvm-mingw), Windows 10 1709 and     |
 |                                   | newer, no redistributable needed (UCRT, static C++ runtime)       |
 +-----------------------------------+-------------------------------------------------------------------+
+| ``<name>_no_vcredist.exe``,       | The same installers without the VC++ redistributable (for users   |
+| ``_no_vcredist_win7.exe``,        | who keep it up to date themselves): same binaries and Windows     |
+| ``_no_vcredist_msvc.exe``,        | versions, about 20 MB smaller. ``-VcRedist``: ``both`` (default), |
+| ``_no_vcredist_xp.exe``           | ``redistonly``, ``noredistonly``. What to upload: at release time |
++-----------------------------------+-------------------------------------------------------------------+
 | ``<name>-filesonly.7z``           | All variants without installer, see the layout below              |
 +-----------------------------------+-------------------------------------------------------------------+
 | ``<name>-pdb.7z``                 | The PDB files of all DLLs, same layout as the binaries            |
 +-----------------------------------+-------------------------------------------------------------------+
 | ``<name>-SHA256SUMS.txt``         | SHA-256 of the assets above, for the release notes                |
++-----------------------------------+-------------------------------------------------------------------+
+| ``<name>-release-notes-``         | Release notes section (Markdown) for the ``_no_vcredist``         |
+| ``vcredist.md``                   | installers that were built: Windows version and the runtime links |
+|                                   | (the ones in ``distrib\Prerequisites\keep.me``)                   |
 +-----------------------------------+-------------------------------------------------------------------+
 
 The files-only pack::
@@ -191,6 +200,9 @@ From a plain Command Prompt (no Developer Prompt needed)::
     make_release.bat -Tag test                      name suffix, e.g. AviSynthPlus_3.7.7_20261122_test
     make_release.bat -ClangCL                       also build x86/x64 with clang-cl (the default then,
                                                     MSVC v145 becomes _msvc)
+    make_release.bat -VcRedist noredistonly         x86/x64 installers: both (default; with the VC++
+                                                    redistributable and <name>_no_vcredist*.exe without
+                                                    it), redistonly or noredistonly; ARM64, macOS: as usual
 
 ``make_release.bat`` calls ``make_release.ps1`` (PowerShell) next to it, which does the work. Options
 can also be given in the environment:
@@ -467,6 +479,10 @@ VirtualDub) and 64-bit hosts both find their AviSynth+.
 +--------------+---------------+-----------------+-----------------------+---------------------------------+
 | ``_xp``      | 5.5.9 / 5.6.1 | 5.1sp3          | 14.27.29114.0         | v141_xp binaries (3.7.6 also    |
 |              |               |                 | (script default)      | put ``DevIL.dll`` to ``{sys}``) |
++--------------+---------------+-----------------+-----------------------+---------------------------------+
+| no-redist    | as the twin   | as the twin     | none,                 | ``_no_vcredist``,               |
+| twins        |               |                 | ``NO_VC_REDIST``      | ``_no_vcredist_win7``, ``_msvc``|
+|              |               |                 |                       | and ``_xp``: same binaries      |
 +--------------+---------------+-----------------+-----------------------+---------------------------------+
 | ``_arm64``   | 6.7.x         | 10.0.16299      | none needed (UCRT,    | docs and SDK components on      |
 |              |               |                 | static C++ runtime)   |                                 |
