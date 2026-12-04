@@ -371,9 +371,9 @@ compiler); "others" are v143 (linked by the v143, v145 and ClangCL builds) and l
        The 3.7.6 XP ImageSeq (SDK DLL, no zlib-ng) was not affected
    * - libdeflate
      - 1.25
-     - 1.26
-     - 1.26 requires C11, i.e. Visual Studio 2019 16.8 (``#error`` with ``v141_xp``)
-     - the XP build stays one version behind; check libdeflate's release notes when updating the
+     - 1.27
+     - 1.26 and newer require C11, i.e. Visual Studio 2019 16.8 (``#error`` with ``v141_xp``)
+     - the XP build stays at 1.25; check libdeflate's release notes when updating the
        pin. qyot27's recipe used libdeflate HEAD of its time (before 1.26)
    * - JasPer memory size query
      - ``GetPhysicallyInstalledSystemMemory`` replaced with ``GlobalMemoryStatusEx``, include of

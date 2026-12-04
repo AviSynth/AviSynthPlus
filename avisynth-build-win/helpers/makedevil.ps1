@@ -40,11 +40,11 @@ $ErrorActionPreference = 'Stop'
 # kind 'git': repo + ref (tag or full commit); kind 'tar': url + sha256 (folder name inside the archive)
 $Pins = [ordered]@{
   'zlib-ng'       = @{ kind = 'git'; url = 'https://github.com/zlib-ng/zlib-ng'; ref = 'bc98d84fcc1865a842bf1b07dbbc3ac2427a0938' } # develop, contains 4564ba4 (#2485 fix, after 2.3.3)
-  'xz'            = @{ kind = 'git'; url = 'https://github.com/tukaani-project/xz'; ref = 'v5.8.4' }
+  'xz'            = @{ kind = 'git'; url = 'https://github.com/tukaani-project/xz'; ref = 'v5.8.5' }
   'libjpeg-turbo' = @{ kind = 'git'; url = 'https://github.com/libjpeg-turbo/libjpeg-turbo'; ref = '3.2.1' }
   'libpng'        = @{ kind = 'git'; url = 'https://github.com/pnggroup/libpng'; ref = 'v1.6.59' }
   'jbigkit'       = @{ kind = 'git'; url = 'https://github.com/qyot27/jbigkit'; ref = '6ca37b1c608b5b5038a13549fb5022bd48934ae3' } # mingw-w64 branch (CMake build)
-  'libdeflate'    = @{ kind = 'git'; url = 'https://github.com/ebiggers/libdeflate'; ref = 'v1.26'; xp = 'never' }
+  'libdeflate'    = @{ kind = 'git'; url = 'https://github.com/ebiggers/libdeflate'; ref = 'v1.27'; xp = 'never' }
   'libdeflate-xp' = @{ kind = 'git'; url = 'https://github.com/ebiggers/libdeflate'; ref = 'v1.25'; xp = 'only' }  # last for VS 2017 (v141_xp)
   'lerc'          = @{ kind = 'git'; url = 'https://github.com/esri/lerc'; ref = 'v4.3.0' }
   'zstd'          = @{ kind = 'git'; url = 'https://github.com/facebook/zstd'; ref = 'v1.5.7' }
