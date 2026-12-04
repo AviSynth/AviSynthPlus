@@ -25,7 +25,7 @@
 # build_release.bat (the dev/test build) is independent: own build dirs (bld_*), own output; both share only
 # build_info.cmake and the dependency prefixes under C:\avsplus_build_deps.
 #
-# Usage: make_release.ps1 [-Stages deps,build,check,docs,pack,installer] [-Variants ...] [-Tag name] [-ClangCL]
+# Usage: make_release.ps1 [-Stages [upstream,]deps,build,check,docs,pack,installer] [-Variants ...] [-Tag name] [-ClangCL]
 #        [-VcRedist both|redistonly|noredistonly]
 param(
   [string[]]$Stages = @('deps', 'build', 'check', 'docs', 'pack'),
@@ -144,8 +144,85 @@ $MacName = "${Name}_macOS_$MacMin+_$MacTag"
 # ======================================================================================================
 # DevIL chain id: msvc-<arch>-<toolset> (makedevil -Target msvc-<arch> -Toolset <toolset>) or mingw-arm64
 function Get-DevilPrefix($d) { return "$DepsRoot\devil-$d" }
+$DevilSrc     = 'C:\avsplus-build-deps\devil-src'      # makedevil.ps1's source clones
+$SoundTouchSrc = 'C:\avsplus-build-deps\soundtouch'    # makesoundtouch.bat's clone (not pinned)
+$SoundTouchUrl = 'https://codeberg.org/soundtouch/soundtouch'
+
+# The git pins of makedevil.ps1 ($Pins table): name -> url, ref (tag or full commit), xp (an XP-only pin)
+function Get-DevilPins {
+  $h = [ordered]@{}
+  foreach ($l in Get-Content (Join-Path $Helpers 'makedevil.ps1')) {
+    if ($l -match "^\s*'([^']+)'\s*=\s*@\{\s*kind = 'git'; url = '([^']+)'; ref = '([^']+)'(.*)$") {
+      $m = $matches   # the -match below replaces $matches
+      $h[$m[1]] = @{ url = $m[2]; ref = $m[3]; xp = [bool]($m[4] -match "xp = 'only'") }
+    }
+  }
+  return $h
+}
+# git with stderr and exit code ignored (Windows PowerShell 5.1 turns native stderr into errors under 'Stop')
+function GitQ([string[]]$a) {
+  $eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+  try { return @(& git @a 2>$null | ForEach-Object { "$_" }) } finally { $ErrorActionPreference = $eap }
+}
+# The commit a pin stands for: a full hash as is; a tag from the local source clone, else from the remote
+# (git ls-remote, the ^{} line is the commit of an annotated tag). $null when it cannot be resolved (offline).
+$PinCommits = @{}
+function Resolve-Pin($name, $p) {
+  if ($p.ref -match '^[0-9a-f]{40}$') { return $p.ref }
+  $key = "$($p.url) $($p.ref)"
+  if ($PinCommits.Contains($key)) { return $PinCommits[$key] }
+  $c = $null
+  if (Test-Path "$DevilSrc\$name\.git") { $c = @(GitQ @('-C', "$DevilSrc\$name", 'rev-parse', '-q', '--verify', "refs/tags/$($p.ref)^{commit}"))[0] }
+  if (-not $c) {
+    $l = GitQ @('ls-remote', $p.url, "refs/tags/$($p.ref)", "refs/tags/$($p.ref)^{}")
+    $pick = @(@($l | Where-Object { $_ -match '\^\{\}$' }) + @($l | Where-Object { $_ -notmatch '\^\{\}$' }) | Where-Object { $_ })
+    if ($pick) { $c = ($pick[0] -split '\s+')[0] }
+  }
+  $PinCommits[$key] = $c
+  return $c
+}
+# '1.6.59' -> '00000001.00000006.00000059', comparable as text
+function Get-VersionKey([string]$v) { return (($v -split '\.') | ForEach-Object { '{0:D8}' -f [long]$_ }) -join '.' }
+# Report only: release tags upstream newer than what is pinned (DevIL chain) or cloned (SoundTouch).
+# The pins are changed by hand in helpers\makedevil.ps1; a newer version may break the XP or ARM64 builds.
+function Show-Upstream {
+  Log 'upstream check (report only; pins: helpers\makedevil.ps1, SoundTouch: its clone)'
+  $items = @()
+  $pins = Get-DevilPins
+  foreach ($n in $pins.Keys) { $items += @{ name = $n; url = $pins[$n].url; ref = $pins[$n].ref; xp = $pins[$n].xp; dir = "$DevilSrc\$n" } }
+  if (Test-Path "$SoundTouchSrc\.git") {
+    $items += @{ name = 'SoundTouch'; url = $SoundTouchUrl; ref = @(GitQ @('-C', $SoundTouchSrc, 'rev-parse', 'HEAD'))[0]; dir = $SoundTouchSrc; clone = $true }
+  }
+  $updates = 0
+  foreach ($it in $items) {
+    $tags = @(GitQ @('ls-remote', '--tags', '--refs', $it.url) | ForEach-Object { ($_ -split 'refs/tags/')[1] } | Where-Object { $_ })
+    if (-not $tags) { Log ("  {0,-14} upstream not reachable" -f $it.name); continue }
+    # the pinned version: the tag itself, or for a commit the newest tag before it (local clone)
+    $isCommit = $it.ref -match '^[0-9a-f]{40}$'
+    $base = if ($isCommit) { @(GitQ @('-C', $it.dir, 'describe', '--tags', '--abbrev=0', $it.ref))[0] } else { $it.ref }
+    $what = if ($isCommit) { "commit $($it.ref.Substring(0, 10))" + $(if ($base) { " (after $base)" } else { '' }) } else { $it.ref }
+    if ($isCommit -and -not $base) {
+      # no tag before the commit in the clone (e.g. a shallow fetch): show the newest release, compare by hand
+      $rel = $tags | Where-Object { $_ -match '^v?\d+(?:\.\d+)*$' } | Sort-Object { Get-VersionKey ($_ -replace '^v', '') } | Select-Object -Last 1
+      Log ("  {0,-14} {1}: newest release upstream {2} (compare by hand)" -f $it.name, $what, $(if ($rel) { $rel } else { 'none' })); continue
+    }
+    if ($base -notmatch '^(.*?)(\d+(?:\.\d+)*)$') { Log ("  {0,-14} {1}: no release tag to compare" -f $it.name, $what); continue }
+    $pfx = $matches[1]; $ver = $matches[2]
+    $rx = '^' + [regex]::Escape($pfx) + '(\d+(?:\.\d+)*)$'   # stable releases with the same naming only (no rc)
+    $newest = $tags | Where-Object { $_ -match $rx } | Sort-Object { Get-VersionKey $_.Substring($pfx.Length) } | Select-Object -Last 1
+    $nv = if ($newest) { $newest.Substring($pfx.Length) } else { $ver }
+    $note = if ($it.xp) { ' (XP pin: kept on purpose)' } else { '' }
+    if ((Get-VersionKey $nv) -gt (Get-VersionKey $ver)) {
+      if (-not $it.xp) { $updates++ }; Log ("  {0,-14} {1} -> newer upstream: {2}{3}" -f $it.name, $what, $newest, $note)
+    } else { Log ("  {0,-14} {1}: newest{2}" -f $it.name, $what, $note) }
+  }
+  Log "upstream check: $updates with a newer release"
+}
+
+if ($Stages -contains 'upstream' -and $Stages -notcontains 'deps') { Log '== stage upstream'; Show-Upstream }
 if ($Stages -contains 'deps') {
   Log '== stage deps'
+  Show-Upstream
   if ($DepsBuild -ne 'off') {
     # strmbase (DirectShowSource): v141_xp, serves all MSVC variants
     if ($DepsBuild -eq 'all' -or -not (Test-Path "$DepsRoot\strmbase\x64\strmbase.lib")) {
@@ -161,12 +238,18 @@ if ($Stages -contains 'deps') {
       if ($c -match '^(msvc-x(?:86|64))-(.+)$') { $a += @('-Target', $matches[1], '-Toolset', $matches[2]) } else { $a += @('-Target', $c) }
       if ($DepsBuild -eq 'all') { $a += '-Clean' }
       $stamp = Join-Path (Get-DevilPrefix $c) 'deps_stamp.txt'
-      # auto: rebuild when the stamp is missing or its pins differ from makedevil.ps1's pins
+      # auto: rebuild when the stamp is missing or a library was built from another commit than its pin
+      # (tags resolved to their commit: the stamp records commits, so a bumped tag is noticed too)
       $need = $DepsBuild -eq 'all' -or -not (Test-Path $stamp)
       if (-not $need) {
-        $pins = Select-String (Join-Path $Helpers 'makedevil.ps1') -Pattern "ref = '([^']+)'" | ForEach-Object { $_.Matches[0].Groups[1].Value }
-        $have = Get-Content $stamp -Raw
-        $need = [bool]($pins | Where-Object { $_ -match '^[0-9a-f]{40}$' -and -not $have.Contains($_) })
+        $pins = Get-DevilPins
+        foreach ($l in Get-Content $stamp) {
+          $f = $l -split ' '   # <name> <url> <commit>; libsquish (tar) and the toolset line do not match
+          if ($f.Count -ne 3 -or -not $pins.Contains($f[0])) { continue }
+          $want = Resolve-Pin $f[0] $pins[$f[0]]
+          if (-not $want) { Log "WARNING: $c : pin $($f[0]) $($pins[$f[0]].ref) not resolved (offline?), not compared"; continue }
+          if ($want -ne $f[2]) { Log "$c : $($f[0]) pinned $($pins[$f[0]].ref) ($($want.Substring(0, 10))), built from $($f[2].Substring(0, 10))"; $need = $true }
+        }
       }
       if ($need) { Log "makedevil $c"; Run powershell.exe $a "makedevil $c" } else { Log "DevIL chain $c up to date" }
     }

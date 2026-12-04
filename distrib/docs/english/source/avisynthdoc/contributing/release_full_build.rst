@@ -200,6 +200,7 @@ From a plain Command Prompt (no Developer Prompt needed)::
     make_release.bat -Tag test                      name suffix, e.g. AviSynthPlus_3.7.7_20261122_test
     make_release.bat -ClangCL                       also build x86/x64 with clang-cl (the default then,
                                                     MSVC v145 becomes _msvc)
+    make_release.bat -Stages upstream               report the pinned libraries with a newer release
     make_release.bat -VcRedist noredistonly         x86/x64 installers: both (default; with the VC++
                                                     redistributable and <name>_no_vcredist*.exe without
                                                     it), redistonly or noredistonly; ARM64, macOS: as usual
@@ -208,7 +209,9 @@ From a plain Command Prompt (no Developer Prompt needed)::
 can also be given in the environment:
 
 * ``DEPS_BUILD=auto`` (default): a dependency is rebuilt only when its prefix is missing or was built
-  from other pinned sources; ``all``: everything from scratch; ``off``: use the prefixes as they are.
+  from other commits than the pins (a tag pin counts by its commit, so a bumped tag is noticed);
+  SoundTouch and strmbase only when missing. ``all``: everything from scratch; ``off``: use the
+  prefixes as they are.
 
 A full run (all variants, docs, pack, installers, without the dependencies) takes about 15 minutes.
 A log of every command is written to ``avisynth-build-win\release-build\make_release_<time>.log``; the
@@ -220,6 +223,10 @@ Stages, in this order:
 +-------------+----------------------------------------------------------------------------------------+
 | Stage       | What it does                                                                           |
 +=============+========================================================================================+
+| upstream    | Report only: the pinned libraries (and the SoundTouch clone) with a newer release      |
+|             | upstream, via ``git ls-remote``; also run at the start of ``deps``. Changing a pin     |
+|             | stays a decision by hand (a new version may break the XP or ARM64 build)               |
++-------------+----------------------------------------------------------------------------------------+
 | deps        | Builds the missing or outdated dependencies (see `Dependencies`_)                      |
 +-------------+----------------------------------------------------------------------------------------+
 | build       | Configures and builds the variants, each in its own folder                             |
@@ -320,7 +327,8 @@ alone. Sources go to ``C:\avsplus-build-deps`` (hyphen), the built libraries to
     chains are built with v143 into ``C:\avsplus_build_deps\devil-msvc-<arch>-v143`` (``-Toolset
     v141_xp``: ``devil-msvc-<arch>-v141_xp``, for XP), the ARM64 chain with llvm-mingw into
     ``C:\avsplus_build_deps\devil-mingw-arm64``. A ``deps_stamp.txt`` in each prefix
-    records the commits it was built from; ``DEPS_BUILD=auto`` compares it with the pins.
+    records the commits it was built from; ``DEPS_BUILD=auto`` compares it with the pins (a tag pin is
+    resolved to its commit, from the local source clone or with ``git ls-remote``).
 
     The pins (repository + tag or commit) are at the top of the script. zlib-ng is pinned to a commit of
     its ``develop`` branch that contains the fix of zlib-ng #2485 (no zlib-ng release had it yet).
@@ -556,7 +564,10 @@ published.
 Making a hotfix release for a dependency
 -----------------------------------------
 
-1. Change the pin of the dependency in ``helpers\makedevil.ps1`` (or the SoundTouch/strmbase helper).
+1. ``make_release.bat -Stages upstream`` lists the newer releases. Change the pin of the dependency in
+   ``helpers\makedevil.ps1``. SoundTouch is not pinned: update its clone
+   (``C:\avsplus-build-deps\soundtouch``) and delete its libraries from the prefixes, or run with
+   ``DEPS_BUILD=all``.
 2. Run ``make_release.bat``; ``DEPS_BUILD=auto`` rebuilds the chains whose pins changed, then everything
    else follows.
 3. Check the log and the ``check`` stage, test the installers, publish the assets and the SHA-256 list.
