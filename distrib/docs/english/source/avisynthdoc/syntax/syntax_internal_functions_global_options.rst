@@ -85,11 +85,10 @@ Every filter's cache starts empty and finds its size from the requests it sees.
 |                   | ChangeFPS in another ScriptClip branch) keep their frames.                       |
 +-------------------+----------------------------------------------------------------------------------+
 | Shrink            | When for a while all hits come from the front of the cache, up to a quarter of   |
-|                   | the slots is given back; a cache without any hit goes down to 0. If an evicted   |
-|                   | frame is requested after that, the size from before the shrink comes back at     |
-|                   | once and that cache shrinks less often (a script alternating between branches    |
-|                   | every few seconds). A cache never shrinks below the deepest slot that was ever   |
-|                   | hit: a branch used once keeps its frames while another runs for minutes.         |
+|                   | the slots is given back; a cache without any hit goes down to 0. A cache never   |
+|                   | shrinks below the deepest slot that was ever hit: a script alternating between   |
+|                   | branches keeps the frames of one branch while the other runs, for seconds or     |
+|                   | minutes.                                                                         |
 +-------------------+----------------------------------------------------------------------------------+
 | Caches below      | When a cache grows to keep a frame, the caches below it in the same request do   |
 |                   | not grow for it. ``CACHE_FAST_START``: they still store it at their current size |

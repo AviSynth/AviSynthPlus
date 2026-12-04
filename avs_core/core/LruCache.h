@@ -60,14 +60,12 @@ enum LruLookupResult
 //   on (a filter reading frame 0's properties in its constructor, e.g. _ChromaLocation) makes a cache
 //   grow to 1 slot; never hit again, that slot only holds a second reference to every frame, and the
 //   next in-place filter (MakeWritable: Subtitle, Levels..) has to copy the whole frame.
-//   A shrink can be wrong when the deep slots are needed only now and then, e.g. a script that
-//   alternates between two branches every few seconds. The first ghost hit after a shrink therefore
-//   restores the capacity from before the shrink in one step (not slot by slot, each slot costing a
-//   recalculation, a seek for a source filter) and doubles the window (up to 64x) for this cache.
-//   A shrink never goes below the deepest slot that has ever served a hit (proven_depth): the slots a
-//   branch needed stay while the other branch runs alone for minutes (doom9 p=2053179: clip2 for 5 s
-//   after clip1 for 60 s), so the first frames after the switch need no backward seek. Slots that
-//   were only added and never hit (#270, #379, the frame-0 slot below) still go.
+//   A shrink never goes below the deepest slot that has ever served a hit (proven_depth). Deep slots
+//   needed only now and then, e.g. by a script alternating between two branches, stay while the other
+//   branch runs alone (doom9 p=2053022: every 5 s; p=2053179: clip2 for 5 s after clip1 for 60 s), so
+//   the first frames after a switch need no regrowth, slot by slot, each slot costing a recalculation
+//   (a backward seek for a source filter). Slots that were only added and never hit (#270, #379, the
+//   frame-0 slot above) still go.
 //   Evicted frames go back to the frame registry and are reused by the next NewVideoFrame; their
 //   memory is only freed under memory pressure (ScriptEnvironment::ShrinkCache).
 //
@@ -162,8 +160,6 @@ private:
   size_t GhostCapacity = GHOST_MIN_CAPACITY;
 
   size_t unproven = 0;          // slots added since the last proof of steady reuse
-  size_t shrunk_from = 0;       // capacity before the last shrink, 0: no shrink since the last regrow
-  size_t shrink_backoff = 1;    // shrink window multiplier, doubled each time a shrink had to be undone
   size_t window_misses = 0;     // misses in the current shrink window
   size_t window_max_depth = 0;  // deepest hit position + 1 in the current shrink window
   size_t proven_depth = 0;      // deepest hit position + 1 ever: a shrink keeps these slots while the cache is in use
@@ -212,7 +208,7 @@ private:
   void ShrinkTick()
   {
     const size_t cap = MainCache.capacity();
-    if (window_misses < std::max<size_t>(SHRINK_WINDOW_MIN, cap * 4) * shrink_backoff)
+    if (window_misses < std::max<size_t>(SHRINK_WINDOW_MIN, cap * 4))
       return;
     if (mode != CACHE_NO_RESIZE) {
       // no hit at all in the window: the slack is not needed either, the cache may go down to 0,
@@ -220,8 +216,6 @@ private:
       const size_t need = std::max(window_max_depth == 0 ? 0 : window_max_depth + SHRINK_SLACK, proven_depth);
       if (need < cap) {
         const size_t target = std::max(need, cap - (cap + 3) / 4);
-        if (shrunk_from == 0)
-          shrunk_from = cap;
         unproven = std::min(unproven, target);
         MainCache.resize(target);
         GhostFitCapacity();
@@ -398,21 +392,7 @@ public:
           unproven = 0; // steady reuse proven
         if (mode != CACHE_NO_RESIZE)
         {
-          if (shrunk_from > MainCache.capacity())
-          {
-            // the last shrink was too early (e.g. a script alternating between branches):
-            // restore its slots at once and shrink less often from now on
-            MainCache.resize(shrunk_from);
-            GhostFitCapacity();
-            shrunk_from = 0;
-            shrink_backoff = std::min<size_t>(shrink_backoff * 2, 64);
-            window_misses = 0;
-            window_max_depth = 0;
-#ifdef AVS_CACHE_EXPERIMENT
-            stat_grows++;
-#endif
-          }
-          else if (unproven < UNPROVEN_GROWTH)
+          if (unproven < UNPROVEN_GROWTH)
           {
             MainCache.resize(MainCache.capacity() + 1);
             GhostFitCapacity();

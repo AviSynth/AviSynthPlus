@@ -293,14 +293,13 @@ Additions, changes:
   - Shrink: over a window of max(64, 4 x capacity) misses the deepest hit position is noted; if all hits came from
     the front (deepest + 8 < capacity), up to a quarter of the slots is given back. A window without any hit
     shrinks below that slack, down to 0. A shrink never goes below the deepest slot that has ever served a hit:
-    a branch used for a few seconds keeps its slots while the other branch runs alone for minutes. ScriptClip
+    a branch used for a few seconds keeps its slots while the other branch runs alone, for seconds or minutes, and
+    does not pay the regrowth again at every switch (one recalculation per slot, a backward seek for a source
+    filter). ScriptClip
     with clip2 (ChangeFPS) for 5 s after every 60 s of clip1 (TDecimate), 1080p H.264 LWLibav (doom9 p=2053179):
     the first 120 frames after each switch 18-20 ms/frame (a 1.9 s backward seek), now 4.5 ms like the rest;
     worst frame 196 -> 54 ms, memory unchanged. Slots that were only added and never hit (#270, #379, a slot
     from a frame-0 read) still go; the cache test cases (#270, #379, bookmarks, Prefetch) are unchanged.
-  - The first request for an evicted frame after a shrink restores the size from before the shrink at once and
-    doubles that cache's shrink window (up to 64x). A script alternating between branches every few seconds does
-    not pay the regrowth again at every switch (one recalculation per slot, a backward seek for a source filter).
   - When a cache grows to keep a frame, the caches below it in the same request do not grow for it. They still store
     it at their current size (CACHE_FAST_START, default), or do not store it (SetCacheMode(CACHE_OPTIMAL_SIZE)).
     From 3.6.1 to 3.7.6 CACHE_OPTIMAL_SIZE stopped the storing only after a growth and CACHE_FAST_START let the
