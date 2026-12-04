@@ -874,6 +874,10 @@ Bugfixes, same output on every CPU, OS and compiler:
 Bugfixes, crash or hang on unusual parameters or input:
   Most of them found by AddressSanitizer (ASan) builds: memory access outside the frame or the buffer, division by zero, endless
   loop. Most need an unusual parameter or input.
+- Fix: ArrayAdd, ArrayIns and ArraySet with a new dictionary key past 32767 elements stored a negative array size
+  (AVSValue::array_size is a short, the constructor cast the int size): crash at the next use, e.g. ArraySize or
+  reading an element. Now an error: "ArrayAdd: the array size limit (32767) is reached".
+  Existed since 3.6.0.
 - Fix: SSRC: the sample counts were int: a request of more than 2^31 samples (count x channels, e.g. 1.5 hours of
   8 channel 48 kHz audio in one call) overflowed (UB). GetAudio splits a request into pieces of one second now;
   the pieces continue each other, so nothing is computed twice. Also: when the source audio threw an error in the

@@ -418,6 +418,9 @@ Crash or hang on unusual parameters or input
 Some were found by AddressSanitizer (ASan) builds: memory access outside the frame or the buffer, division by zero, endless
 loop. Most need an unusual parameter or input.
 
+- Fix: ``ArrayAdd``, ``ArrayIns`` and ``ArraySet`` with a new dictionary key past 32767 elements stored a negative
+  array size (the size is a 16 bit number): crash at the next use. Now an error: "the array size limit (32767) is
+  reached". Existed since 3.6.0.
 - Fix: SSRC: a request of more than 2^31 samples (all channels) overflowed an ``int`` count; requests are split
   into one-second pieces now. After an error in the source audio SSRC restarts cleanly on the next request.
   Existed since 2003.
