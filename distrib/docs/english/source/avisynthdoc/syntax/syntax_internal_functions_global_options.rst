@@ -88,7 +88,8 @@ Every filter's cache starts empty and finds its size from the requests it sees.
 |                   | the slots is given back; a cache without any hit goes down to 0. If an evicted   |
 |                   | frame is requested after that, the size from before the shrink comes back at     |
 |                   | once and that cache shrinks less often (a script alternating between branches    |
-|                   | every few seconds).                                                              |
+|                   | every few seconds). A cache never shrinks below the deepest slot that was ever   |
+|                   | hit: a branch used once keeps its frames while another runs for minutes.         |
 +-------------------+----------------------------------------------------------------------------------+
 | Caches below      | When a cache grows to keep a frame, the caches below it in the same request do   |
 |                   | not grow for it. ``CACHE_FAST_START``: they still store it at their current size |

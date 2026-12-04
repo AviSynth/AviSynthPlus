@@ -64,6 +64,10 @@ enum LruLookupResult
 //   alternates between two branches every few seconds. The first ghost hit after a shrink therefore
 //   restores the capacity from before the shrink in one step (not slot by slot, each slot costing a
 //   recalculation, a seek for a source filter) and doubles the window (up to 64x) for this cache.
+//   A shrink never goes below the deepest slot that has ever served a hit (proven_depth): the slots a
+//   branch needed stay while the other branch runs alone for minutes (doom9 p=2053179: clip2 for 5 s
+//   after clip1 for 60 s), so the first frames after the switch need no backward seek. Slots that
+//   were only added and never hit (#270, #379, the frame-0 slot below) still go.
 //   Evicted frames go back to the frame registry and are reused by the next NewVideoFrame; their
 //   memory is only freed under memory pressure (ScriptEnvironment::ShrinkCache).
 //
@@ -162,6 +166,7 @@ private:
   size_t shrink_backoff = 1;    // shrink window multiplier, doubled each time a shrink had to be undone
   size_t window_misses = 0;     // misses in the current shrink window
   size_t window_max_depth = 0;  // deepest hit position + 1 in the current shrink window
+  size_t proven_depth = 0;      // deepest hit position + 1 ever: a shrink keeps these slots while the cache is in use
 
 #ifdef AVS_CACHE_EXPERIMENT
 public:
@@ -210,8 +215,9 @@ private:
     if (window_misses < std::max<size_t>(SHRINK_WINDOW_MIN, cap * 4) * shrink_backoff)
       return;
     if (mode != CACHE_NO_RESIZE) {
-      // no hit at all in the window: the slack is not needed either, the cache may go down to 0
-      const size_t need = window_max_depth == 0 ? 0 : window_max_depth + SHRINK_SLACK;
+      // no hit at all in the window: the slack is not needed either, the cache may go down to 0,
+      // but never below the deepest slot that ever served a hit (proven_depth), see the class comment.
+      const size_t need = std::max(window_max_depth == 0 ? 0 : window_max_depth + SHRINK_SLACK, proven_depth);
       if (need < cap) {
         const size_t target = std::max(need, cap - (cap + 3) / 4);
         if (shrunk_from == 0)
@@ -321,6 +327,7 @@ public:
     {
       if (!suppress) {
         window_max_depth = std::max(window_max_depth, hit_pos + 1);
+        proven_depth = std::max(proven_depth, hit_pos + 1);
         // a hit in a slot added by unproven growth proves that slot and the ones before it
         const size_t cap = MainCache.capacity();
         if (hit_pos + 1 < cap)
