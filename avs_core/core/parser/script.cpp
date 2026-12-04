@@ -749,7 +749,7 @@ AVSValue Import(AVSValue args, void*, IScriptEnvironment* env)
     AVSValue eval_args[] = { buf.data(), script_name };
     {
       // each file is decided by its own BOM, not by the script that imports it
-      ScriptUtf8Scope file_scope(envi->GetScriptUtf8(), false);
+      ScriptUtf8Scope file_scope(false);
       result = env->Invoke("Eval", AVSValue(eval_args, 2));
     }
     //env->ThrowError("Import: test %s size %d\n", buf.data(), (int)size);

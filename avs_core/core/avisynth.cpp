@@ -1345,18 +1345,9 @@ struct ScriptEnvironmentTLS
   BufferPool buffer_pool;
   Device* currentDevice;
   bool closing;                 // Used to avoid deadlock, if vartable is being accessed while shutting down (Popcontext)
-  bool supressCaching;
   int ImportDepth;
-  int getFrameRecursiveCount;
-
-  // Concurrent GetFrame with Invoke causes deadlock.
-  // Increment this variable when Invoke running
-  // to prevent submitting job to threadpool
-  int suppressThreadCount;
-
-  // True while a function called from a UTF-8 script runs (see ScriptEnvironment::Invoke_).
-  // A ScriptParser made during that call without a BOM of its own inherits it.
-  bool scriptUtf8;
+  // GetFrame and Invoke depth, cache growth suppression and the UTF-8 script flag are kept per OS thread,
+  // see ThreadCallState.h
 
   FilterGraphNode* currentGraphNode;
   volatile long refcount;
@@ -1367,11 +1358,7 @@ struct ScriptEnvironmentTLS
     , buffer_pool(core)
     , currentDevice(NULL)
     , closing(false)
-    , supressCaching(false)
     , ImportDepth(0)
-    , getFrameRecursiveCount(0)
-    , suppressThreadCount(0)
-    , scriptUtf8(false)
     , currentGraphNode(nullptr)
     , refcount(1)
   {
@@ -1391,6 +1378,36 @@ __declspec(thread) ScriptEnvironmentTLS* g_TLS = nullptr;
 #else
 __thread ScriptEnvironmentTLS* g_TLS = nullptr;
 #endif
+
+// per OS thread call stack state, see ThreadCallState.h; stored like g_TLS
+#if defined(AVS_WINDOWS) && !defined(__GNUC__) && defined(XP_TLS)
+// the value itself in the TLS slot (main.cpp allocates the indexes)
+extern DWORD dwTlsIndexFrameDepth, dwTlsIndexInvokeDepth, dwTlsIndexSuppressCaching, dwTlsIndexScriptUtf8;
+#  define CALLSTATE_GET(type, name) ((type)(intptr_t)TlsGetValue(dwTlsIndex##name))
+#  define CALLSTATE_SET(name, value) TlsSetValue(dwTlsIndex##name, (LPVOID)(intptr_t)(value))
+#else
+#  if defined(AVS_WINDOWS) && !defined(__GNUC__)
+#    define CALLSTATE_THREAD __declspec(thread)
+#  else
+#    define CALLSTATE_THREAD __thread
+#  endif
+static CALLSTATE_THREAD int g_FrameDepth = 0;
+static CALLSTATE_THREAD int g_InvokeDepth = 0;
+static CALLSTATE_THREAD bool g_SuppressCaching = false;
+static CALLSTATE_THREAD bool g_ScriptUtf8 = false;
+#  define CALLSTATE_GET(type, name) (g_##name)
+#  define CALLSTATE_SET(name, value) (g_##name = (value))
+#endif
+int ThreadCallState::FrameDepth() { return CALLSTATE_GET(int, FrameDepth); }
+void ThreadCallState::SetFrameDepth(int depth) { CALLSTATE_SET(FrameDepth, depth); }
+int ThreadCallState::InvokeDepth() { return CALLSTATE_GET(int, InvokeDepth); }
+void ThreadCallState::SetInvokeDepth(int depth) { CALLSTATE_SET(InvokeDepth, depth); }
+bool ThreadCallState::SuppressCaching() { return CALLSTATE_GET(bool, SuppressCaching); }
+void ThreadCallState::SetSuppressCaching(bool on) { CALLSTATE_SET(SuppressCaching, on); }
+bool ThreadCallState::ScriptUtf8() { return CALLSTATE_GET(bool, ScriptUtf8); }
+void ThreadCallState::SetScriptUtf8(bool on) { CALLSTATE_SET(ScriptUtf8, on); }
+#undef CALLSTATE_GET
+#undef CALLSTATE_SET
 
 class ThreadScriptEnvironment : public InternalEnvironment
 {
@@ -2213,9 +2230,9 @@ public:
     case AEP_THREAD_ID:
       return DISPATCH(thread_id);
     case AEP_SUPPRESS_THREAD:
-      return DISPATCH(suppressThreadCount);
+      return ThreadCallState::InvokeDepth();
     case AEP_GETFRAME_RECURSIVE:
-      return DISPATCH(getFrameRecursiveCount);
+      return ThreadCallState::FrameDepth();
     default:
       return core->GetEnvProperty(prop);
     }
@@ -2419,9 +2436,14 @@ public:
     return core->GetCacheMode();
   }
 
-  bool& __stdcall GetSupressCaching()
+  bool __stdcall GetSupressCaching()
   {
-    return DISPATCH(supressCaching);
+    return ThreadCallState::SuppressCaching();
+  }
+
+  void __stdcall SetSupressCaching(bool suppress)
+  {
+    ThreadCallState::SetSuppressCaching(suppress);
   }
 
   size_t __stdcall GetInvokeStackSize()
@@ -2453,16 +2475,16 @@ public:
     return DISPATCH(thread_id);
   }
 
-  int& __stdcall GetFrameRecursiveCount() {
-    return DISPATCH(getFrameRecursiveCount);
+  int __stdcall GetFrameRecursiveCount() {
+    return ThreadCallState::FrameDepth();
   }
 
-  int& __stdcall GetSuppressThreadCount() {
-    return DISPATCH(suppressThreadCount);
+  int __stdcall GetSuppressThreadCount() {
+    return ThreadCallState::InvokeDepth();
   }
 
-  bool& __stdcall GetScriptUtf8() {
-    return DISPATCH(scriptUtf8);
+  bool __stdcall GetScriptUtf8() {
+    return ThreadCallState::ScriptUtf8();
   }
 
   FilterGraphNode*& GetCurrentGraphNode() {
@@ -5622,7 +5644,7 @@ bool ScriptEnvironment::Invoke_(AVSValue *result, const AVSValue& implicit_last,
       && !args3_really_filled[utf8_index] && !args3[utf8_index].Defined())
       args3[utf8_index] = true;
   }
-  ScriptUtf8Scope script_utf8_scope(env_thread->GetScriptUtf8(), call_utf8);
+  ScriptUtf8Scope script_utf8_scope(call_utf8);
 
   // end of parameter matching and parsing
 
@@ -5652,7 +5674,7 @@ bool ScriptEnvironment::Invoke_(AVSValue *result, const AVSValue& implicit_last,
   // Increment this variable when Invoke running
   // to prevent submitting job to threadpool
   // Healing mode #1 from Neo
-  ScopedCounter suppressThreadCount_(threadEnv->GetSuppressThreadCount());
+  ThreadCallState::ScopedInvokeLevel invoke_level;
 
   // chainedCtor is true if we are being constructed inside/by the
   // constructor of another filter. In that case we want MT protections
@@ -5791,7 +5813,7 @@ bool ScriptEnvironment::Invoke_(AVSValue *result, const AVSValue& implicit_last,
   // ... and we're finally ready to make the call
   std::unique_ptr<const FilterConstructor> funcCtor =
     std::make_unique<const FilterConstructor>(call_env, call_env25, call_envPreV11C, f, &args2, &args3,
-      threadEnv.get(), call_utf8);
+      call_utf8);
   _RPT1(0, "ScriptEnvironment::Invoke after funcCtor make unique %s\r\n", name);
 
   // args2 and args3 are not valid after this point anymore

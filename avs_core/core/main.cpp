@@ -132,6 +132,11 @@ static long gRefCnt=0;
 
 #ifdef XP_TLS
 DWORD dwTlsIndex = 0;
+// ThreadCallState.h
+DWORD dwTlsIndexFrameDepth = 0;
+DWORD dwTlsIndexInvokeDepth = 0;
+DWORD dwTlsIndexSuppressCaching = 0;
+DWORD dwTlsIndexScriptUtf8 = 0;
 #endif
 
 extern "C" const GUID CLSID_CAVIFileSynth   // {E6D6B700-124D-11D4-86F3-DB80AFD98778}
@@ -318,11 +323,18 @@ BOOL APIENTRY DllMain(HANDLE hModule, ULONG ulReason, LPVOID lpReserved) {
     if ((dwTlsIndex = TlsAlloc()) == TLS_OUT_OF_INDEXES)
       throw("Avisynth DLL load: TlsAlloc failed");
     _RPT1(0, "DllMain: TlsAlloc: dwTlsIndex=0x%x\n", dwTlsIndex);
+    for (DWORD* index : { &dwTlsIndexFrameDepth, &dwTlsIndexInvokeDepth, &dwTlsIndexSuppressCaching, &dwTlsIndexScriptUtf8 })
+      if ((*index = TlsAlloc()) == TLS_OUT_OF_INDEXES)
+        throw("Avisynth DLL load: TlsAlloc failed");
   }
   else if (ulReason == DLL_PROCESS_DETACH) {
     _RPT1(0, "DllMain: TlsFree: dwTlsIndex=0x%x\n", dwTlsIndex);
     TlsFree(dwTlsIndex);
     dwTlsIndex = 0;
+    for (DWORD* index : { &dwTlsIndexFrameDepth, &dwTlsIndexInvokeDepth, &dwTlsIndexSuppressCaching, &dwTlsIndexScriptUtf8 }) {
+      TlsFree(*index);
+      *index = 0;
+    }
   }
 #endif
 

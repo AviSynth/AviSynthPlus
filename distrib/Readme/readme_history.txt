@@ -454,6 +454,24 @@ Bugfixes:
   comparing the output of the different CPU paths, then analysed and fixed with AI tools. Some were reported by users.
 
 Bugfixes, bugs in normal use:
+- Fix: two host threads using one environment at the same time shared their call stack state. The per-thread data
+  (ScriptEnvironmentTLS) exists only for AviSynth's own threads (Prefetch workers); threads started by the host
+  had none and all used the core's copy:
+  - GetFrame depth: an Invoke on thread B while thread A was inside GetFrame counted as a runtime call (made from a
+    GetFrame, like ScriptClip), which skips the cache and MT mechanism: every filter it made had no cache, for
+    good. The unsynchronized ++/-- from two threads could also leave the count wrong for the rest of the session.
+  - Invoke depth: Prefetch did not submit jobs on thread A while thread B was inside an Invoke.
+  - cache growth suppression (CacheStack saved thread A's flag on thread B and wrote it back) and the UTF-8 script
+    flag.
+  AvsPmod 2.7.9.7 (doom9 p=2053182, gispos): editing the script after its Fast Clip split while the frame thread
+  was still drawing a QTGMC + MCTemporalDenoise frame. The new chain's constructors (masktools2) read frames 0-4
+  about 2100 times per second instead of 12 times, the refresh did not return for minutes ("Waiting for avisynth
+  clip"), and the play loop stayed at seconds per frame afterwards.
+  Now this state (GetFrame depth, Invoke depth, cache growth suppression, UTF-8 script flag) is kept per OS
+  thread for every thread (ThreadCallState.h: four thread local values stored like the TLS pointer, TlsGetValue
+  on XP builds, no allocation). This is the original Neo deadlock fix design again (2018-03, __declspec(thread)
+  counters); a 2018-07 Neo refactor moved them into the per-environment TLS, which all host threads share.
+  Single-threaded and Prefetch cache test cases unchanged. Existed since 3.6.0.
 - Fix: Prefetch pattern lock (Prefetcher.cpp): while unlocked, the step of each request was compared to the stored
   step, but the new step was never stored. The stored step stayed 1 (or the last step seen while locked), so from
   a cold start only step +1 could lock. SelectEven / SelectEvery(4) after Prefetch, playing backward, or a GUI

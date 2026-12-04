@@ -7,6 +7,7 @@
 #include <memory>
 #include "function.h"
 #include "CompatEnvironment.h"
+#include "ThreadCallState.h"
 
 class ClipDataStore;
 class BitmapFont;
@@ -342,7 +343,8 @@ public:
   // Nekopanda: new cache control mechanism
   virtual void __stdcall SetCacheMode(CacheMode mode) = 0;
   virtual CacheMode __stdcall GetCacheMode() = 0;
-	virtual bool& __stdcall GetSupressCaching() = 0;
+  virtual bool __stdcall GetSupressCaching() = 0; // calling thread, see ThreadCallState.h
+  virtual void __stdcall SetSupressCaching(bool suppress) = 0;
 
   // useful to detect chainedCtor
   virtual size_t __stdcall GetInvokeStackSize() = 0;
@@ -365,19 +367,18 @@ public:
 
 	// per thread data access
 	virtual int __stdcall GetThreadId() = 0;
-	virtual int& __stdcall GetFrameRecursiveCount() = 0;
-	virtual int& __stdcall GetSuppressThreadCount() = 0;
-	virtual bool& __stdcall GetScriptUtf8() = 0; // see Invoke_
+	virtual int __stdcall GetFrameRecursiveCount() = 0; // these three: calling OS thread, see ThreadCallState.h
+	virtual int __stdcall GetSuppressThreadCount() = 0;
+	virtual bool __stdcall GetScriptUtf8() = 0; // see Invoke_
 	virtual FilterGraphNode*& GetCurrentGraphNode() = 0;
 };
 
 // Sets the per-thread "called from a UTF-8 script" flag (GetScriptUtf8) for the duration of a call.
 class ScriptUtf8Scope {
-  bool& flag;
   const bool saved;
 public:
-  ScriptUtf8Scope(bool& flag, bool value) : flag(flag), saved(flag) { flag = value; }
-  ~ScriptUtf8Scope() { flag = saved; }
+  explicit ScriptUtf8Scope(bool value) : saved(ThreadCallState::ScriptUtf8()) { ThreadCallState::SetScriptUtf8(value); }
+  ~ScriptUtf8Scope() { ThreadCallState::SetScriptUtf8(saved); }
   ScriptUtf8Scope(const ScriptUtf8Scope&) = delete;
   ScriptUtf8Scope& operator=(const ScriptUtf8Scope&) = delete;
 };

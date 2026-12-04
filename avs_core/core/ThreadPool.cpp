@@ -47,7 +47,7 @@ void ThreadPool::ThreadFunc(size_t thread_id, ThreadPoolPimpl * const _pimpl, In
     }
 
     EnvTLS->SetCurrentDevice(data.device);
-    EnvTLS->GetSupressCaching() = false;
+    EnvTLS->SetSupressCaching(false);
     if (data.Promise != NULL)
     {
       try

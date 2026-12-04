@@ -188,6 +188,11 @@ the output of the different CPU paths, then analysed and fixed with AI tools. So
 
 Bugs in normal use
 ^^^^^^^^^^^^^^^^^^
+- Fix: a clip made on one host thread while another host thread was inside a frame request (AvsPmod editing a
+  script while a frame was still being drawn) got no frame caches at all: the frames read by its filter
+  constructors were recalculated over and over, the refresh did not return for minutes, and playback stayed slow
+  afterwards. Threads not started by AviSynth shared one set of per-thread counters, so the new clip counted as
+  made from inside a frame request (like ``ScriptClip``). Existed since 3.6.0.
 - Fix: Prefetch locked only to step +1 from a cold start: SelectEven/SelectEvery after Prefetch, playing backward or
   a GUI stepping by 2 kept prefetching the next frames, which nobody asked for. Any constant step locks now
   (step 2: 30% quicker, step 4 and backward about 45% on QTGMC). Existed since AviSynth+ MT (2014).

@@ -113,7 +113,7 @@ public:
     , retSupressCaching(env->GetSupressCaching())
   { }
   ~CacheStack() {
-    env->GetSupressCaching() = retSupressCaching;
+    env->SetSupressCaching(retSupressCaching);
   }
 };
 
@@ -267,8 +267,16 @@ PVideoFrame __stdcall AvsCache::GetFrame(int n, IScriptEnvironment* env_)
 #ifdef _DEBUG
   std::chrono::time_point<std::chrono::high_resolution_clock> t_start, t_end;
   t_start = std::chrono::high_resolution_clock::now(); // t_start starts in the constructor. Used in logging
+#endif
 
-  LruLookupResult LruLookupRes = _pimpl->VideoCache->lookup(n, &cache_handle, true, result, &env->GetSupressCaching());
+  // growth suppression for the caches below: the lookup turns it on when this cache grows for the frame
+  bool suppress = env->GetSupressCaching();
+  // fill result in lookup before releasing cache handle lock
+  const LruLookupResult LruLookupRes = _pimpl->VideoCache->lookup(n, &cache_handle, true, result, &suppress);
+  if (suppress)
+    env->SetSupressCaching(true);
+
+#ifdef _DEBUG
   /*
   std::string name = FuncName;
   snprintf(buf.get(), BUFSIZE, "AvsCache::GetFrame lookup follows: [%s] n=%6d Thread=%zu", name.c_str(), n, env->GetEnvProperty(AEP_THREAD_ID));
@@ -282,11 +290,8 @@ PVideoFrame __stdcall AvsCache::GetFrame(int n, IScriptEnvironment* env_)
   std::string name = FuncName;
 #endif
 
-  switch (LruLookupRes)
-#else
-  // fill result in lookup before releasing cache handle lock
-  switch(_pimpl->VideoCache->lookup(n, &cache_handle, true, result, &env->GetSupressCaching()))
 #endif
+  switch (LruLookupRes)
   {
   case LRU_LOOKUP_NOT_FOUND:
     {
@@ -787,7 +792,7 @@ PVideoFrame __stdcall CacheGuard::GetFrame(int n, IScriptEnvironment* env_)
   InternalEnvironment* IEnv = GetAndRevealCamouflagedEnv(env_);
   IScriptEnvironment* env = static_cast<IScriptEnvironment*>(IEnv);
 
-  ScopedCounter getframe_counter(IEnv->GetFrameRecursiveCount());
+  ThreadCallState::ScopedFrameLevel getframe_level;
   /*
   if (!name.empty())
     _RPT2(0, "CacheGuard::GetFrame call further GetFrame: %s %d\n", name.c_str(), n);
@@ -805,7 +810,7 @@ void __stdcall CacheGuard::GetAudio(void* buf, int64_t start, int64_t count, ISc
   InternalEnvironment* IEnv = GetAndRevealCamouflagedEnv(env_);
   IScriptEnvironment* env = static_cast<IScriptEnvironment*>(IEnv);
 
-  ScopedCounter getframe_counter(IEnv->GetFrameRecursiveCount());
+  ThreadCallState::ScopedFrameLevel getframe_level;
 
   // do not create cache from inside Invoke (e.g. when calling GetFrame(0) from constructor during instantation)
   //const bool chainedCtor = IEnv->GetInvokeStackSize() > 0;

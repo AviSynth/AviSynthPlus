@@ -21,7 +21,6 @@ private:
   const std::vector<AVSValue> CtorArgs;
   // The call was written in a UTF-8 script: set again for every instance (MT_MULTI_INSTANCE copies are
   // made later), so a constructor that parses or stores script text sees it (GetScriptUtf8).
-  InternalEnvironment* const FlagEnv;
   const bool ScriptUtf8;
 
 public:
@@ -29,7 +28,7 @@ public:
     IScriptEnvironment_Avs25* env25,
     IScriptEnvironment_AvsPreV11C* envPreV11C,
     const Function *func, std::vector<AVSValue>* argStorage, std::vector<AVSValue>* ctorArgs,
-    InternalEnvironment* flagEnv, bool scriptUtf8);
+    bool scriptUtf8);
   AVSValue InstantiateFilter() const;
 
   const char* GetFilterName() const
