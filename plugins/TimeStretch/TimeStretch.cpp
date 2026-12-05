@@ -245,6 +245,11 @@ AVSValue __cdecl Create_SoundTouch(AVSValue args, void*, IScriptEnvironment* env
         if (!(clip->GetVideoInfo().SampleType()&SAMPLE_FLOAT))
             env->ThrowError("Input audio sample format to TimeStretch must be float.");
 
+        // SoundTouch's limit; checked here: SoundTouch throws only inside the constructor, after the allocations
+        if (clip->GetVideoInfo().AudioChannels() > SOUNDTOUCH_MAX_CHANNELS)
+            env->ThrowError("TimeStretch: at most %d audio channels are supported, the clip has %d.",
+              SOUNDTOUCH_MAX_CHANNELS, clip->GetVideoInfo().AudioChannels());
+
         return new AVSsoundtouch(
             args[0].AsClip(),
             args[1].AsFloat(100.0) / 100.0,
@@ -276,6 +281,11 @@ AVSValue __cdecl CreateRational_SoundTouch(AVSValue args, void*, IScriptEnvironm
 
         if (!(clip->GetVideoInfo().SampleType()&SAMPLE_FLOAT))
             env->ThrowError("Input audio sample format to TimeStretch must be float.");
+
+        // SoundTouch's limit; checked here: SoundTouch throws only inside the constructor, after the allocations
+        if (clip->GetVideoInfo().AudioChannels() > SOUNDTOUCH_MAX_CHANNELS)
+            env->ThrowError("TimeStretch: at most %d audio channels are supported, the clip has %d.",
+              SOUNDTOUCH_MAX_CHANNELS, clip->GetVideoInfo().AudioChannels());
 
         return new AVSsoundtouch(
             args[0].AsClip(),

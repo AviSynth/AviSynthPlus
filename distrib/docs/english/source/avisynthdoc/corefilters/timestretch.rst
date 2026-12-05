@@ -26,7 +26,8 @@ Syntax and Parameters
 .. describe:: clip
 
     Source clip; only 32-bit `float`_ audio is supported. Use
-    :doc:`ConvertToFloat <convertaudio>` if necessary.
+    :doc:`ConvertToFloat <convertaudio>` if necessary. At most 32 audio
+    channels (the SoundTouch limit).
 
 .. _TimeStretch-percentage-float:
 
@@ -282,6 +283,9 @@ Changelog
 |                  |  gets the sequential samples without a restart.                   |
 |                  || Requests split into pieces (int sample counts); restart after an |
 |                  |  error in the source audio.                                       |
+|                  || SoundTouch 2.4.1: fixes a crash with 17-32 audio channels        |
+|                  |  (since 3.7.4; aa=0 avoided it).                                  |
+|                  || More than 32 channels: error at the start.                       |
 +------------------+-------------------------------------------------------------------+
 | AviSynth+ 3.7.4  || SoundTouch library *source* is no longer part of AviSynth repo   |
 |                  || Actual version is 2.3.3                                          |

@@ -433,6 +433,10 @@ loop. Most need an unusual parameter or input.
 - Fix: ``ArrayAdd``, ``ArrayIns`` and ``ArraySet`` with a new dictionary key past 32767 elements stored a negative
   array size (the size is a 16 bit number): crash at the next use. Now an error: "the array size limit (32767) is
   reached". Existed since 3.6.0.
+- Fix: TimeStretch with 17-32 audio channels crashed the host (any ``tempo``, ``rate`` or ``pitch``, unless
+  ``aa=0``): SoundTouch's anti-alias filter wrote past a stack buffer of 16 channels. Fixed upstream in
+  SoundTouch 2.4.1, which the release builds use now. More than 32 channels (the SoundTouch limit): a clear
+  error at the start. Existed since 3.7.4.
 - Fix: SSRC: a request of more than 2^31 samples (all channels) overflowed an ``int`` count; requests are split
   into one-second pieces now. After an error in the source audio SSRC restarts cleanly on the next request.
   Existed since 2003.

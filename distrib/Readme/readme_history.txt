@@ -914,6 +914,15 @@ Bugfixes, crash or hang on unusual parameters or input:
   (AVSValue::array_size is a short, the constructor cast the int size): crash at the next use, e.g. ArraySize or
   reading an element. Now an error: "ArrayAdd: the array size limit (32767) is reached"; the new a[] = v gives
   the same limit. Existed since 3.6.0.
+- Fix: TimeStretch with 17-32 audio channels crashed the host (stack buffer overflow, 0xC0000409), with any
+  tempo, rate or pitch: SoundTouch's anti-alias filter (FIRFilter::evaluateFilterMulti, the C routine for 3 or
+  more channels) summed into a stack array of 16 while SOUNDTOUCH_MAX_CHANNELS is 32. The samples pass the rate
+  transposer and its anti-alias filter even at rate 1.0, so only aa=0 avoided it. The
+  SoundTouch clone of the release builds (master after 2.3.3, with the 16 -> 32 channel increase) had the limit
+  raised but not the array; fixed upstream in SoundTouch 2.4.1, which the release builds use now.
+  More than 32 channels: TimeStretch now gives "at most 32 audio channels are supported" before it starts;
+  SoundTouch's own error came from inside the constructor and left the buffers allocated.
+  Existed since 3.7.4.
 - Fix: SSRC: the sample counts were int: a request of more than 2^31 samples (count x channels, e.g. 1.5 hours of
   8 channel 48 kHz audio in one call) overflowed (UB). GetAudio splits a request into pieces of one second now;
   the pieces continue each other, so nothing is computed twice. Also: when the source audio threw an error in the
