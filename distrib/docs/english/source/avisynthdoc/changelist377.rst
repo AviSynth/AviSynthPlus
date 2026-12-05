@@ -22,24 +22,28 @@ The most important changes since 3.7.6; details in the sections below.
 - Frame cache and Prefetch: AvsPmod bookmarks are cached again but even better (regression of 3.7.6), stepping back after playing
   no longer eats memory (#379), Prefetch follows any constant step (SelectEven, playing backward), random seeking is quicker,
   two filters reading one source a few frames apart (ScriptClip switching between a TDecimate and a ChangeFPS branch)
-  are cached again (regression of 3.7.6); Subtitle and Text on 4:2:0/4:2:2 no longer copy the frame (3.7.6 regression).
+  are cached again (regression of 3.7.6); Subtitle and Text on 4:2:0/4:2:2 no longer copy the frame (3.7.6 regression);
+  a clip made while another host thread draws a frame (AvsPmod Fast Clip) gets its caches (refresh froze for minutes).
 - Non-ASCII names on a non-UTF-8 code page work again: autoload of ``.avsi`` files (#462), ``LoadPlugin`` from a
   folder like ``C:\Videók\`` (regressions of 3.7.6); ``ScriptDir``/``ScriptName`` were cut on CJK and UTF-8 code pages.
 - Crash fixes: conversions to 32 bit float (AVX2) on narrow clips, closing a script with ``Prefetch``, YUVA to RGB on
-  aarch64, ``LoadPlugin("")``, Histogram ``audiolevels``, and more.
+  aarch64, ``LoadPlugin("")``, Histogram ``audiolevels``, TimeStretch with 17-32 audio channels, arrays past 32767
+  elements, and more.
 - Output changes (by design): chroma mask kernels of Overlay, Layer, Subtitle and Text on subsampled formats;
   32 bit float limited range levels and rounding now match ConvertBits; YUV <-> RGB to float is always calculated in float.
 - Same output on every CPU: several C vs SIMD vs NEON differences and random (unset) planes fixed.
 - NaN or infinite float parameters of the built-in filters are an error now.
 - New: ``_Range`` frame property (H.273 numbers, ``_ColorRange`` is its alias), ``AudioStats``, ``ListAutoloadedFunctions``.
 - New: indexed assignment of array elements, ``a[i] = v``, ``d["key"] = v``, ``a[] = v`` (append); reading ``a[i]`` and
-  ``a = ArraySet(a, ...)`` no longer copy the whole array (array of 10000: 0.94 ms -> 0.5 µs per read).
+  ``a = ArraySet(a, ...)`` no longer copy the whole array: a read or set on 10 / 100 / 1000 elements took
+  5-6 / 14-20 / 95-157 µs, now 0.2 µs; ``ArraySize(a)`` copies nothing, ``a = ArraySort(a)`` sorts in place.
 - New: UTF-8 scripts with BOM: ``Import`` and ``Eval`` accept them, and their file names and texts are taken as UTF-8
   without ``utf8=true``. See :ref:`script encoding <syntax-script-encoding>`.
 - Plugin authors: Linux/macOS core exports only the C API now, use ``AVS_PLUGIN_EXPORT`` with ``-fvisibility=hidden``;
   the C API loader moved from the installed headers to the ``FilterSDK/c_loader`` samples.
 - Windows packages: the default build is for Windows 10 and later, Windows 7 has its own ``_win7`` installer; the XP
-  installer installs its VC++ redistributable now (it never did); no ``DevIL.dll`` in the system folder any more.
+  installer installs its VC++ redistributable now (it never did); no ``DevIL.dll`` in the system folder any more;
+  every x86/x64 installer also comes without the bundled VC++ redistributable (``_no_vcredist``).
 
 Additions, changes
 ~~~~~~~~~~~~~~~~~~
@@ -63,8 +67,23 @@ Additions, changes
   ``a = ArraySet(a, ...)``, ``ArrayAdd``, ``ArrayIns``, ``ArrayDel`` with the same variable on both sides change the
   stored array in place (before: about four whole-array copies). The results are the same as before; when a plugin
   or script function replaces one of these functions, or the variable comes from another scope, the original call
-  runs. Array of 10000 elements, per operation: read 0.94 ms -> 0.5 µs, set 1.6 ms -> below 2 µs, 3 levels deep
-  2.7 ms -> 0.4 µs, append 0.88 ms -> 30 µs. See :doc:`Arrays <script_ref/script_ref_arrays>`.
+  runs. Per operation, before -> now (i7-11700):
+
+  ======================  ==============  ==============  ===============  ==================
+  operation               10 elements     100 elements    1000 elements    10000 elements
+  ======================  ==============  ==============  ===============  ==================
+  read ``a[i]``           5.4 -> 0.18 µs  14 -> 0.18 µs   95 -> 0.18 µs    940 -> 0.5 µs
+  set ``a[i] = v``        6.1 -> 0.2 µs   20 -> 0.2 µs    157 -> 0.2 µs    1600 -> below 2 µs
+  append ``a[] = v``      5.3 -> 0.23 µs  13 -> 0.6 µs    80 -> 3.5 µs     880 -> 30 µs
+  dictionary, n keys      18 -> 1.5 µs    134 -> 5.6 µs   1280 -> 51 µs
+  ``ArraySize(a)``        4.2 -> 0.16 µs  15 -> 0.2 µs    65 -> <1 µs      720 -> <1 µs
+  ``a = ArraySort(a)``    5.0 -> 0.4 µs   20 -> 4.4 µs    175 -> 63 µs     2400 -> 1350 µs
+  ======================  ==============  ==============  ===============  ==================
+
+  Append: the average while the array grows from 0 to n. 3 levels deep (100x10x10): 2.7 ms -> 0.4 µs.
+  ``ArraySize(a)`` and ``ArraySort(a)`` of a variable read the stored array (passing an array to a function copied
+  it about five times), and ``a = ArraySort(a)`` sorts it in place; ArraySort: shuffled integers, the rest is the sort.
+  See :doc:`Arrays <script_ref/script_ref_arrays>`.
 - UTF-8 scripts with BOM: a script file or text that starts with a UTF-8 BOM is a UTF-8 script. ``Import`` (before:
   refused on Windows) and ``Eval`` (before: syntax error, also ``Import`` on Linux/macOS) skip the BOM. In such a script
   an optional ``bool utf8`` parameter that the script did not pass gets ``true`` (``Import``, ``Exist``,

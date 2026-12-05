@@ -9,9 +9,31 @@ For online documentation check https://avisynthplus.readthedocs.io/en/latest/
 Actual:
 https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/changelist377.html
 
+20261205 3.7.6.r5111 (pre 3.7.7)
+--------------------------------
+All changes since r5092, in short (details: "3.7.7 development" below):
+- AvsPmod (Fast Clip, gispos, doom9 p=2053182): a clip made on one host thread while another host thread was inside
+  a frame request got no frame caches: the refresh did not return for minutes and playback stayed slow. The
+  per-call state is kept per OS thread now (existed since 3.6.0).
+- Frame cache: a branch used for a few seconds keeps its source frames while another branch runs alone for minutes
+  (ScriptClip switching TDecimate / ChangeFPS, doom9 p=2053179): clip2 after 60 s of clip1 18-20 -> 4.5 ms per frame.
+- Arrays: indexed assignment a[i] = v, a[i, j] = v, d["key"] = v, a[] = v (append), global g[i] = v; reads and the
+  ArraySet family no longer copy the whole array. Per operation, before -> now, 10 / 100 / 1000 elements:
+  read 5.4 / 14 / 95 us -> 0.2 us, set 6 / 20 / 157 us -> 0.2 us, append 5 / 13 / 80 us -> 0.2 / 0.6 / 3.5 us.
+  ArraySize(a) copies nothing (4 / 15 / 65 us -> below 1 us), a = ArraySort(a) sorts in place.
+  More than 32767 elements: an error instead of a crash (since 3.6.0).
+- UTF-8 scripts with BOM: Import and Eval accept them, and file names and texts in them are UTF-8 without
+  utf8=true; a utf8 parameter for every core function and bundled plugin that takes a file name. Interface 14.2.
+- Fixes: AviSource("x.avs") under Prefetch ("Not supported frame data transfer" with OnCPU in the opened script);
+  TimeStretch with 17-32 audio channels crashed (SoundTouch 2.4.1, since 3.7.4); WriteFileEnd ignored "local";
+  AddAutoloadDir kept a folder twice; macOS/Linux hosts built with libc++ can catch AvisynthError and NotFound
+  again (missed since r5024 exports only the C API).
+- Windows installers: each x86/x64 installer has a _no_vcredist twin without the VC++ redistributable (install it
+  yourself; links in the release notes). ImageSeq's DevIL chain: xz 5.8.5, libdeflate 1.27 (XP: 1.25).
+
 20261201 3.7.6.r5092 (pre 3.7.7)
 --------------------------------
-TL;DR, the most important changes since r5024 (details below):
+TL;DR, the most important changes since r5024 (details: "3.7.7 development" below):
 - Expr, new JIT code generators:
   - aarch64 (Linux, Windows on ARM64, macOS): NEON JIT instead of the C interpreter, for everything
     the x86 JIT handles; 4-9x faster for simple expressions, 12-35x for relative pixel kernels (Raspberry Pi 5).
@@ -49,7 +71,7 @@ TL;DR, the most important changes since r5024 (details below):
 
 20261123 3.7.6.r5024 (pre 3.7.7)
 --------------------------------
-TL;DR, the most important changes since 3.7.6 (details below):
+TL;DR, the most important changes since 3.7.6 (details: "3.7.7 development" below):
 - Frame cache and Prefetch: AvsPmod bookmarks are cached again (regression of 3.7.6), stepping back after playing
   no longer eats memory (#379), Prefetch follows any constant step (SelectEven, playing backward), random seeking
   is quicker.
@@ -67,6 +89,10 @@ TL;DR, the most important changes since 3.7.6 (details below):
   the C API loader moved from the installed headers to the FilterSDK/c_loader samples.
 - Windows packages: the default build is for Windows 10 and later, Windows 7 has its own _win7 installer; the XP
   installer installs its VC++ redistributable now (it never did); no DevIL.dll in the system folder any more.
+
+3.7.7 development (r5024 and later): additions, changes, bugfixes
+-----------------------------------------------------------------
+Every change of the 3.7.7 pre-releases in detail, in one place (the short lists above say which build has what).
 
 Additions, changes:
 - Expr, x64, AVX-512 (F, CD, BW, DQ, VL: SetMaxCPU level avx512base): the JIT code uses zmm registers, 16 pixels per
@@ -167,17 +193,30 @@ Additions, changes:
     arguments fit the built-in function and the variable is in the scope the result is stored to; otherwise
     the original call runs (same result and error messages as before). Add, insert and delete reallocate one
     level and move its elements instead of copying them.
+  - ArraySize(a) and ArraySort(a) of a variable (also a.ArraySize()) read the stored array: ArraySize copies
+    nothing, ArraySort only its result. Passing an array to a function copied it about five times (the variable
+    read, the argument list, Invoke), so even ArraySize was O(n): while (i < ArraySize(a)) over 10000 elements
+    spent about 7 s in ArraySize alone. a = ArraySort(a) (also global g = ArraySort(g)) sorts the stored array in
+    place: the elements are moved to their places, nothing is copied. The order is the one of ArraySort (same
+    code, ArraySortOrder); mixed types, a non-array or a non-variable run the original call (same messages).
   The stored array has no other owner (every copy is a deep copy), so the in-place change is visible only through
   the variable; global variables are changed under the variable table lock (ScriptClip under Prefetch).
-  A plugin or script function named ArrayGet, ArraySet, ArrayAdd, ArrayIns or ArrayDel, or a function value in a
-  variable of that name, turns the in-place path off for that name: the original call runs.
+  A plugin or script function named ArrayGet, ArraySet, ArrayAdd, ArrayIns, ArrayDel, ArraySize or ArraySort, or a
+  function value in a variable of that name, turns the in-place path off for that name: the original call runs.
   One difference: a = ArraySet(a, f(), i) read a before calling f(), now after; it matters only if f() changes a.
-  x64 MSVC, array of 10000 integers, per operation, before -> now:
-    y = a[i]                                 0.94 ms -> 0.5 us
-    a = ArraySet(a, v, i) / a[i] = v          1.6 ms -> below 2 us
-    a = ArraySet(a, v, i, j, k) (100x10x10)   2.7 ms -> 0.4 us
-    a = ArrayAdd(a, v) / a[] = v             0.88 ms -> 30 us (average over 0..10000 elements)
-    d = ArraySet(d, v, "key"), 1000 keys      1.3 ms -> 43 us (the linear key search remains)
+  x64 MSVC, per operation, before -> now (us = microseconds; a before-value grows with the array size, as the
+  whole array was copied; append: the average while the array grows from 0 to n):
+                                       n = 10          n = 100         n = 1000         n = 10000
+    y = a[i]                           5.4 -> 0.18 us   14 -> 0.18 us    95 -> 0.18 us   940 -> 0.5 us
+    a = ArraySet(a, v, i) / a[i] = v   6.1 -> 0.2 us    20 -> 0.2 us    157 -> 0.2 us   1600 -> below 2 us
+    a = ArrayAdd(a, v) / a[] = v       5.3 -> 0.23 us   13 -> 0.6 us     80 -> 3.5 us    880 -> 30 us
+    d = ArraySet(d, v, "key"), n keys   18 -> 1.5 us   134 -> 5.6 us   1280 -> 51 us     (linear key search remains)
+    ArraySize(a)                       4.2 -> 0.16 us   15 -> 0.2 us     65 -> <1 us     720 -> <1 us
+    b = ArraySort(a), shuffled ints    5.1 -> 0.8 us    23 -> 8 us      165 -> 87 us    2500 -> 1700 us
+    a = ArraySort(a), shuffled ints    5.0 -> 0.4 us    20 -> 4.4 us    175 -> 63 us    2400 -> 1350 us
+    a = ArraySet(a, v, i, j, k), 100x10x10 elements: 2.7 ms -> 0.4 us
+  So a loop over 1000 elements reading and setting each one took about 0.25 s before, now 0.4 ms. What remains of
+  ArraySort is the sort itself.
 - UTF-8 scripts with BOM: a script file or text that starts with a UTF-8 BOM (EF BB BF) is a UTF-8 script.
   Before, Import refused it on Windows ("UTF-8 source files with BOM are not supported, re-save script with ANSI
   or UTF8 w/o BOM encoding!"); on Linux/macOS, and in Eval on every OS, the BOM was a syntax error (non-ASCII byte
@@ -417,6 +456,13 @@ Build environment:
   <name>_macOS_10.15+_universal-filesonly.tar.xz (one architecture: _macOS_11.0+_arm64 / _macOS_10.15+_x86_64);
   installer: <name>_macOS_10.15+_universal.pkg; both in <name>-SHA256SUMS.txt. The Windows packs and
   installers are made only when Windows variants are built (a macOS-only run needs no Inno Setup).
+- New: make_release.bat -VcRedist both|redistonly|noredistonly (default both): every x86/x64 Windows installer
+  also as <name>_no_vcredist<suffix>.exe, without the bundled VC++ redistributable (XP installer 33.3 -> 13.6 MB),
+  with <name>-release-notes-vcredist.md: the runtime each one needs (Windows 10/11, Windows 7: 14.44, XP: 14.27 or
+  14.28) and its download links. ARM64 and macOS packages are not affected.
+- make_release.bat: DEPS_BUILD=auto rebuilds a dependency chain when a pinned tag moved (before: only commit pins
+  were compared); stage "upstream" (also at the start of deps) reports newer upstream releases, report only.
+  Pins: xz 5.8.5, libdeflate 1.27 (XP stays at 1.25); SoundTouch 2.4.1.
 - Fix: make_release.bat -Stages a,b / -Variants a,b: powershell -File passed the comma list as one string, so
   "unknown variant 'a,b'"; the lists are split now. The documented "-Variants x64-v145,arm64" did not work
   through the .bat before.
