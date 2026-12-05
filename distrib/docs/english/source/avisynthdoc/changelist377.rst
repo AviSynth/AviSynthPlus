@@ -36,7 +36,9 @@ The most important changes since 3.7.6; details in the sections below.
 - New: ``_Range`` frame property (H.273 numbers, ``_ColorRange`` is its alias), ``AudioStats``, ``ListAutoloadedFunctions``.
 - New: indexed assignment of array elements, ``a[i] = v``, ``d["key"] = v``, ``a[] = v`` (append); reading ``a[i]`` and
   ``a = ArraySet(a, ...)`` no longer copy the whole array: a read or set on 10 / 100 / 1000 elements took
-  5-6 / 14-20 / 95-157 µs, now 0.2 µs; ``ArraySize(a)`` copies nothing, ``a = ArraySort(a)`` sorts in place.
+  5-6 / 14-20 / 95-157 µs, now 0.2 µs; ``ArraySize(a)`` copies nothing, ``a = ArraySort(a)`` sorts in place;
+  an array passed to a script function is copied once (before: 13 times), to a built-in or plugin function twice
+  (before: 9 times).
 - New: UTF-8 scripts with BOM: ``Import`` and ``Eval`` accept them, and their file names and texts are taken as UTF-8
   without ``utf8=true``. See :ref:`script encoding <syntax-script-encoding>`.
 - Plugin authors: Linux/macOS core exports only the C API now, use ``AVS_PLUGIN_EXPORT`` with ``-fvisibility=hidden``;
@@ -82,7 +84,13 @@ Additions, changes
 
   Append: the average while the array grows from 0 to n. 3 levels deep (100x10x10): 2.7 ms -> 0.4 µs.
   ``ArraySize(a)`` and ``ArraySort(a)`` of a variable read the stored array (passing an array to a function copied
-  it about five times), and ``a = ArraySort(a)`` sorts it in place; ArraySort: shuffled integers, the rest is the sort.
+  it 9 times), and ``a = ArraySort(a)`` sorts it in place; ArraySort: shuffled integers, the rest is the sort.
+  Function calls: an array argument is copied once, when the variable is read (built-in and plugin functions: twice,
+  the filter keeps its arguments); before 13 times to a script function, 24 when it returned the parameter, 9 to a
+  built-in function; ``b = a`` once instead of 5 times. Values are moved now where a temporary was copied (a
+  core-only move of ``AVSValue``, no interface change: plugins receive the same arguments). Per call at
+  10 / 100 / 1000 elements: ``f(a)`` 5.9 / 18 / 119 µs -> 4.9 / 4.9 / 15 µs, ``IsArray(a)`` 4.5 / 14 / 76 µs ->
+  3.5 / 4.9 / 21 µs, ``b = a`` 0.5 / 3.5 / 32 µs -> 0.2 / 0.9 / 9 µs.
   See :doc:`Arrays <script_ref/script_ref_arrays>`.
 - UTF-8 scripts with BOM: a script file or text that starts with a UTF-8 BOM is a UTF-8 script. ``Import`` (before:
   refused on Windows) and ``Eval`` (before: syntax error, also ``Import`` on Linux/macOS) skip the BOM. In such a script

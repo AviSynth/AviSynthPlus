@@ -228,11 +228,28 @@ public:
       return false;
    }
 
+   // true: a new variable. One copy of val (before: up to three, the pair, the map node and an assignment).
    bool Set(const char* name, const AVSValue& val)
    {
-      std::pair<ValueMap::iterator, bool> ret = variables.insert(ValueMap::value_type(name, val));
-      ret.first->second = val;
-      return ret.second;
+      ValueMap::iterator v = variables.find(name);
+      if (v != variables.end()) {
+         v->second = val;
+         return false;
+      }
+      variables.emplace(name, val);
+      return true;
+   }
+
+   // The same, val is moved in (left void)
+   bool Set(const char* name, AVSValue&& val)
+   {
+      ValueMap::iterator v = variables.find(name);
+      if (v != variables.end()) {
+         v->second = std::move(val);
+         return false;
+      }
+      variables.emplace(name, std::move(val));
+      return true;
    }
 
    // The stored value itself, nullptr if not found. For in-place access (VarTable::Access) only.
@@ -280,6 +297,12 @@ public:
    {
       std::lock_guard<std::mutex> lock(var_mutex); // avoid concurrency for global variables
       return VarFrame::Set(name, val);
+   }
+
+   bool Set(const char* name, AVSValue&& val)
+   {
+      std::lock_guard<std::mutex> lock(var_mutex); // avoid concurrency for global variables
+      return VarFrame::Set(name, std::move(val));
    }
 
    char* SaveString(const char* s, int len = -1, bool escape = false) {
@@ -380,6 +403,16 @@ public:
          return globalFrames.back()->Set(name, val);
       }
       return topFrame->Set(name, val);
+   }
+
+   // Set / SetGlobal, val is moved in (left void)
+   bool SetMove(const char* name, AVSValue& val, bool global)
+   {
+      if (!global)
+         return stackFrames.back()->Set(name, std::move(val));
+      if (globalFrames.size() > 0)
+         return globalFrames.back()->Set(name, std::move(val));
+      return topFrame->Set(name, std::move(val));
    }
 
    // In-place access to a stored variable (script array element get/set without copying the array).

@@ -906,7 +906,8 @@ public:
   /* INeoEnv */
   bool Invoke_(AVSValue *result, const AVSValue& implicit_last,
     const char* name, const Function *f, const AVSValue& args, const char* const* arg_names,
-    InternalEnvironment* env_thread, bool is_runtime, int script_utf8 = InternalEnvironment::SCRIPT_UTF8_KEEP);
+    InternalEnvironment* env_thread, bool is_runtime, int script_utf8 = InternalEnvironment::SCRIPT_UTF8_KEEP,
+    bool* args_moved = nullptr);
 
   PDevice GetDevice(AvsDeviceType device_type, int device_index) const;
   int SetMemoryMax(AvsDeviceType type, int index, int mem);
@@ -2045,9 +2046,9 @@ public:
   // King of all Invoke versions: no-throw Invoke + implicit last + funtion name + function definition
   bool __stdcall Invoke_(AVSValue *result, const AVSValue& implicit_last,
     const char* name, const Function *f, const AVSValue& args, const char* const* arg_names,
-    int script_utf8)
+    int script_utf8, bool* args_moved)
   {
-    return core->Invoke_(result, implicit_last, name, f, args, arg_names, this, IsRuntime(), script_utf8);
+    return core->Invoke_(result, implicit_last, name, f, args, arg_names, this, IsRuntime(), script_utf8, args_moved);
   }
 
   bool __stdcall MakeWritable(PVideoFrame* pvf)
@@ -2496,6 +2497,12 @@ public:
   {
     if (DISPATCH(closing)) return -1;
     return DISPATCH(var_table).Access(name, scope, [fn, ctx](AVSValue& v) { return fn(v, ctx); });
+  }
+
+  bool __stdcall SetVarMove(const char* name, AVSValue& val, bool global)
+  {
+    if (DISPATCH(closing)) return true; // as SetVar
+    return DISPATCH(var_table).SetMove(name, val, global);
   }
 
   bool __stdcall IsBuiltinOverridden(const char* name)
@@ -5137,6 +5144,36 @@ static size_t Flatten(const AVSValue& src, AVSValue* dst, size_t index, int leve
   return index;
 }
 
+// Flatten (top level) for an owned argument array: the unnamed arguments are moved, not copied.
+static void FlattenMove(AVSValue& src, AVSValue* dst, const char* const* arg_names) {
+  if (src.IsArray()) {
+    AVSValue* elements = src.ArrayDataMutable();
+    size_t index = 0;
+    for (int i = 0; i < src.ArraySize(); ++i)
+      if (!arg_names || arg_names[i] == 0)
+        dst[index++] = std::move(elements[i]);
+  }
+  else
+    dst[0] = std::move(src);
+}
+
+// FlattenMove undone: the values go back to src, moved (or copied: then dst keeps them as well)
+static void FlattenGiveBack(AVSValue& src, AVSValue* dst, const char* const* arg_names, bool copy) {
+  if (src.IsArray()) {
+    AVSValue* elements = src.ArrayDataMutable();
+    size_t index = 0;
+    for (int i = 0; i < src.ArraySize(); ++i)
+      if (!arg_names || arg_names[i] == 0) {
+        if (copy) elements[i] = dst[index++];
+        else elements[i] = std::move(dst[index++]);
+      }
+  }
+  else if (copy)
+    src = dst[0];
+  else
+    src = std::move(dst[0]);
+}
+
 const Function* ScriptEnvironment::Lookup(const char* search_name, const AVSValue* args, size_t num_args,
   bool& pstrict, size_t args_names_count, const char* const* arg_names, IScriptEnvironment2* ctx)
 {
@@ -5296,8 +5333,10 @@ static int FindUtf8BoolParam(const char* param_types)
 
 bool ScriptEnvironment::Invoke_(AVSValue *result, const AVSValue& implicit_last,
   const char* name, const Function *f, const AVSValue& args, const char* const* arg_names,
-  InternalEnvironment* env_thread, bool is_runtime, int script_utf8)
+  InternalEnvironment* env_thread, bool is_runtime, int script_utf8, bool* args_moved)
 {
+  if (args_moved)
+    *args_moved = false;
 
   const int args_names_count = (arg_names && args.IsArray()) ? args.ArraySize() : 0;
 
@@ -5319,7 +5358,16 @@ bool ScriptEnvironment::Invoke_(AVSValue *result, const AVSValue& implicit_last,
   // flatten unnamed args
   std::vector<AVSValue> args2(args2_count + 1, AVSValue());
   args2[0] = implicit_last;
-  Flatten(args, args2.data() + 1, 0, 0, arg_names);
+  // args_moved: the caller's own array (see InternalEnvironment::Invoke_), moved; given back below if needed
+  AVSValue* owned_args = args_moved ? const_cast<AVSValue*>(&args) : nullptr;
+  if (owned_args)
+    FlattenMove(*owned_args, args2.data() + 1, arg_names);
+  else
+    Flatten(args, args2.data() + 1, 0, 0, arg_names);
+  auto give_back = [&](bool copy) {
+    if (owned_args)
+      FlattenGiveBack(*owned_args, args2.data() + 1, arg_names, copy);
+  };
 
 #ifdef LISTARGUMENTS
   // debug list of Invoke arguments before-after flattening
@@ -5336,8 +5384,10 @@ bool ScriptEnvironment::Invoke_(AVSValue *result, const AVSValue& implicit_last,
     // check arguments
     if (!this->CheckArguments(f, args2.data() + 1, args2_count, strict, args_names_count, arg_names)) {
       if (!implicit_last.Defined() ||
-        !this->CheckArguments(f, args2.data(), args2_count + 1, strict, args_names_count, arg_names))
+        !this->CheckArguments(f, args2.data(), args2_count + 1, strict, args_names_count, arg_names)) {
+        give_back(false);
         return false;
+      }
       argbase = 0;
       args2_count += 1;
     }
@@ -5352,12 +5402,16 @@ bool ScriptEnvironment::Invoke_(AVSValue *result, const AVSValue& implicit_last,
     f = this->Lookup(name, args2.data() + 1, args2_count, strict, args_names_count, arg_names, env_thread);
     if (!f)
     {
-      if (!implicit_last.Defined())
+      if (!implicit_last.Defined()) {
+        give_back(false);
         return false;
+      }
       // search function definitions with implicite "last" given
       f = this->Lookup(name, args2.data(), args2_count + 1, strict, args_names_count, arg_names, env_thread);
-      if (!f)
+      if (!f) {
+        give_back(false);
         return false;
+      }
       argbase = 0;
       args2_count += 1;
     }
@@ -5371,6 +5425,16 @@ bool ScriptEnvironment::Invoke_(AVSValue *result, const AVSValue& implicit_last,
   // (see comment Issue20200818 later).
   // Expression evaluator would catch NotFound and reissue _Invoke with a forced implicit_last in args.
 
+  // Owned arguments: the caller retries with "last" on a NotFound from the call (see CallEvaluated).
+  // A script function never lets one out (every call in its body turns it into an error): its
+  // arguments are used up. Otherwise, when a retry can come, they are copied back (as Flatten did).
+  if (owned_args) {
+    if (!AVSFunction::IsScriptFunction(f) && implicit_last.IsClip())
+      give_back(true);
+    else
+      *args_moved = true;
+  }
+
   // Step #3: Unnamed arguments
 
   // combine unnamed args into arrays
@@ -5379,6 +5443,10 @@ bool ScriptEnvironment::Invoke_(AVSValue *result, const AVSValue& implicit_last,
 
   std::vector<AVSValue> args3;
   std::vector<bool> args3_really_filled;
+
+  // From here on args2 is read only for its clips (MT chain detection below), the other values are
+  // moved into args3, not copied. Clips are copied (a reference count).
+  auto take = [](AVSValue& v) -> AVSValue { return v.IsClip() ? AVSValue(v) : AVSValue(std::move(v)); };
 
   bool last_was_named = false;
   while (*p) {
@@ -5429,7 +5497,7 @@ bool ScriptEnvironment::Invoke_(AVSValue *result, const AVSValue& implicit_last,
 
         if(p[1] == '+' && args2[argbase + src_index].ArraySize() == 0) // one or more
           ThrowError("An array with zero element size was given to function %s which expects a 'one-or-more' style array argument", name);
-        args3.push_back(args2[argbase + src_index]); // can't delete args2 early because of this
+        args3.push_back(take(args2[argbase + src_index]));
         args3_really_filled.push_back(true); // valid array content
         src_index++;
       }
@@ -5526,9 +5594,14 @@ bool ScriptEnvironment::Invoke_(AVSValue *result, const AVSValue& implicit_last,
               // Fixme cosmetics: Maybe this one even cannot be reached, because an unnamed compulsory parameter cannot be 'zero or more' array
             }
           }
-          else
-            // create a proper array from the list of elements
-            args3.push_back(AVSValue(args2.data() + argbase + start, (int)size)); // can't delete args2 early because of this
+          else {
+            // create a proper array from the list of elements (moved; clips copied back to args2, see take)
+            AVSValue* list = args2.data() + argbase + start;
+            args3.push_back(AVSValue::ArrayFromMoved(list, (int)size));
+            for (size_t i = 0; i < size; i++)
+              if (args3.back()[(int)i].IsClip())
+                list[i] = args3.back()[(int)i];
+          }
 
           if (last_was_named && size > 0)
             args3_really_filled.push_back(true); // valid array content
@@ -5554,7 +5627,7 @@ bool ScriptEnvironment::Invoke_(AVSValue *result, const AVSValue& implicit_last,
         else 
 #endif
         {
-          args3.push_back(args2[argbase + src_index]);
+          args3.push_back(take(args2[argbase + src_index]));
         }
         args3_really_filled.push_back(true);
       }
@@ -5644,7 +5717,6 @@ bool ScriptEnvironment::Invoke_(AVSValue *result, const AVSValue& implicit_last,
     }
   }
 
-  std::vector<AVSValue>(args3).shrink_to_fit();
 
   // Step #5: a call written in a UTF-8 script (one that starts with a BOM): an optional [utf8]b
   // parameter that the script did not pass gets true. Core and plugin functions read their
@@ -5666,8 +5738,8 @@ bool ScriptEnvironment::Invoke_(AVSValue *result, const AVSValue& implicit_last,
   // end of parameter matching and parsing
 
   if(is_runtime) {
-    // Invoked by a thread or GetFrame
-    AVSValue funcArgs(args3.data(), (int)args3.size());
+    // Invoked by a thread or GetFrame. args3 is not used after this: moved, not copied
+    AVSValue funcArgs = AVSValue::ArrayFromMoved(args3.data(), (int)args3.size());
 
     // 2.5 and pre-V11 C plugins get long and double converted, like in FilterConstructor
     if (f->isPluginAvs25 || f->isPluginPreV11C)
@@ -5678,7 +5750,7 @@ bool ScriptEnvironment::Invoke_(AVSValue *result, const AVSValue& implicit_last,
     else if (f->isPluginPreV11C)
       *result = f->apply(funcArgs, f->user_data, (IScriptEnvironment*)((IScriptEnvironment_AvsPreV11C*)env_thread));
     else
-      *result = f->apply(funcArgs, f->user_data, env_thread);
+      *result = f->apply(std::move(funcArgs), f->user_data, env_thread); // by value: moved in, not copied
     return true;
   }
 
@@ -5876,7 +5948,7 @@ bool ScriptEnvironment::Invoke_(AVSValue *result, const AVSValue& implicit_last,
       LogMsgOnce(ticket, LOGLEVEL_WARNING, "An MT-mode is set for %s() but it is a script function. You can only set the MT-mode for binary filters, for scripted functions it will be ignored.", f->name);
     }
 
-    *result = funcCtor->InstantiateFilter();
+    *result = funcCtor->InstantiateFilter(true); // called once: the arguments are moved, not copied
 #ifdef _DEBUG
     _RPT1(0, "ScriptEnvironment::Invoke done funcCtor->InstantiateFilter %s\r\n", name);
 #endif
@@ -5953,7 +6025,7 @@ bool ScriptEnvironment::Invoke_(AVSValue *result, const AVSValue& implicit_last,
         // Add our own MT-mode's information to the parent.
         invoke_stack.top()->Accumulate(mtmode);
 
-        *result = fret;
+        *result = std::move(fret);
       }
       else
       {
@@ -6053,7 +6125,7 @@ bool ScriptEnvironment::Invoke_(AVSValue *result, const AVSValue& implicit_last,
     } // if (fret.IsClip())
     else
     {
-      *result = fret;
+      *result = std::move(fret);
     }
 
     // static device check

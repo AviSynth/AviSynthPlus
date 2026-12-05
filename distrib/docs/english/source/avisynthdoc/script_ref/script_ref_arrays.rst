@@ -91,7 +91,7 @@ variable itself; scripts see the same values as before.
      - the whole array, about 4 times
      - one array level is reallocated and its elements are moved, not copied
    * - ``ArraySize(a)``
-     - the whole array, about 5 times (passing an array to a function copies it)
+     - the whole array, 9 times (passing an array to a function copies it, see below)
      - nothing
    * - ``b = ArraySort(a)``
      - the whole array, about 9 times
@@ -99,6 +99,18 @@ variable itself; scripts see the same values as before.
    * - ``a = ArraySort(a)``
      - the whole array, about 9 times
      - nothing: the elements are moved to their sorted places
+   * - ``b = a``
+     - the whole array, 5 times
+     - once
+   * - ``x = f(a)``, ``f`` a script function
+     - the whole array, 13 times
+     - once (reading ``a``)
+   * - ``b = f(a)``, ``f`` returns its parameter (``return x``)
+     - the whole array, 24 times
+     - twice (reading ``a``, and ``return x`` reading ``x``)
+   * - ``x = IsArray(a)``, ``b = ArrayAdd(a, v)``: a built-in or plugin function
+     - the whole array, 9 times (``ArrayAdd``: 18)
+     - twice (reading ``a``; the filter keeps its arguments, ``MT_MULTI_INSTANCE`` may create it again)
 
 .. list-table:: Measured, one operation, before 3.7.7 -> 3.7.7 (x64, MSVC build; µs = microseconds)
    :header-rows: 1
@@ -143,10 +155,32 @@ variable itself; scripts see the same values as before.
      - 20 -> 4.4 µs
      - 175 -> 63 µs
      - 2400 -> 1350 µs
+   * - ``b = a``
+     - 0.52 -> 0.18 µs
+     - 3.5 -> 0.9 µs
+     - 32 -> 9 µs
+     - 310 -> 10 µs
+   * - ``x = IsArray(a)`` (a built-in function)
+     - 4.5 -> 3.5 µs
+     - 14 -> 4.9 µs
+     - 76 -> 21 µs
+     -
+   * - ``x = f(a)``, ``function f(val x) { return 0 }``
+     - 5.9 -> 4.9 µs
+     - 18 -> 4.9 µs
+     - 119 -> 15 µs
+     -
+   * - ``b = f(a)``, ``function f(val x) { return x }``
+     - 7.5 -> 4.9 µs
+     - 31 -> 5.8 µs
+     - 198 -> 23 µs
+     -
 
 ``a = ArraySet(a, v, i, j, k)`` / ``a[i, j, k] = v`` on 100 x 10 x 10 elements: 2.7 ms -> 0.4 µs.
 A loop that reads and sets each element of a 1000 element array took about 0.25 s, now 0.4 ms;
 ``while (i < ArraySize(a))`` over 10000 elements spent about 7 s in ``ArraySize`` alone, now nothing.
+A function call itself costs about 5 µs: with 10 elements an array argument makes a call 15-35% quicker,
+from about 100 elements on its cost no longer grows with the array size.
 
 How it works:
 
@@ -175,6 +209,10 @@ How it works:
      - the original function call, unchanged
    * - ``b = ArraySet(a, ...)`` (a different variable)
      - the original function call: ``b`` gets a changed copy, ``a`` stays unchanged
+   * - any function call with an array argument, ``b = a``
+     - the variable is read once (a copy); from there the value is moved, not copied, through the
+       argument list into the function's parameter, and the result into the variable. Functions,
+       plugins included, receive the same arguments as before; the caller's array stays unchanged.
 
 One difference in evaluation order: ``a = ArraySet(a, f(), i)`` used to read ``a`` before calling ``f()``;
 now ``f()`` and the indexes are evaluated first. It only matters if ``f()`` changes ``a`` itself.

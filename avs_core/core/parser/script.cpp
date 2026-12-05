@@ -402,14 +402,19 @@ AVSValue ScriptFunction::Execute(AVSValue args, void* user_data, IScriptEnvironm
 {
   ScriptFunction* self = (ScriptFunction*)user_data;
   env->PushContext();
-  for (int i=0; i<args.ArraySize(); ++i)
-    env->SetVar(self->param_names[i], 
-      // Same as in ScriptFunction::Execute and AVSValue FunctionInstance::Execute
+  // args is this call's own copy: the values are moved into the parameter variables
+  if (!args.IsArray())
+    args = AVSValue(&args, 1); // (always an array from Invoke_; args[i] of a single value is the value)
+  AVSValue* argv = args.ArrayDataMutable();
+  for (int i=0; i<args.ArraySize(); ++i) {
+    // Same as in ScriptFunction::Execute and AVSValue FunctionInstance::Execute
 
-      // int/long args passed to float parameters are converted to 64 bit double.
-      // Not to 32 bit float: then arithmetic between two such parameters would be done in float.
-      (self->param_floats[i] && args[i].IsInt()) ? AVSValue((double)args[i].AsLong()) : args[i]
-    );
+    // int/long args passed to float parameters are converted to 64 bit double.
+    // Not to 32 bit float: then arithmetic between two such parameters would be done in float.
+    if (self->param_floats[i] && argv[i].IsInt())
+      argv[i] = AVSValue((double)argv[i].AsLong());
+    static_cast<InternalEnvironment*>(env)->SetVarMove(self->param_names[i], argv[i], false);
+  }
 
   AVSValue result;
   try {
@@ -3037,9 +3042,12 @@ AVSValue ArrayIns(AVSValue args, void* user_data, IScriptEnvironment* env)
       env->ThrowError("%s: index %d out of range (array size is %d)", funcname, action_pos, orig_size);
   }
 
-  // copy before insertion/replace point
+  // args is this call's own copy: the elements are moved into the new array, not copied
+  AVSValue* src = args.ArrayDataMutable()[0].ArrayDataMutable();
+
+  // before insertion/replace point
   for (int i = 0; i < action_pos; i++)
-    new_val[i] = args[0][i]; // avs+: automatic deep copy
+    new_val[i] = std::move(src[i]);
 
   if (
     ((mode == REPLACE || mode == INSERT || mode == DEL) && index_count > 1) ||
@@ -3049,38 +3057,40 @@ AVSValue ArrayIns(AVSValue args, void* user_data, IScriptEnvironment* env)
     if (current_index < 0 || current_index >= orig_size)
       env->ThrowError("%s: index %d out of range (array size is %d)", funcname, current_index, orig_size);
     // for multi-level array recursion is needed because there is no exact reference to an inner element
+    // the inner array: APPEND has moved it to new_val already, the others not yet (action_pos == current_index)
+    AVSValue& inner = mode == APPEND ? new_val[current_index] : src[current_index];
     if (mode == DEL) {
-      AVSValue params[2] = { args[0][current_index], index_count <= 1 ? AVSValue(nullptr, 0) : AVSValue(&indexes[1], index_count - 1) };
+      AVSValue params[2] = { std::move(inner), index_count <= 1 ? AVSValue(nullptr, 0) : AVSValue(&indexes[1], index_count - 1) };
       new_val[current_index] = env->Invoke(funcname, AVSValue(params, 2)); // recursively
     }
     else {
-      AVSValue params[3] = { args[0][current_index], args[1], index_count <= 1 ? AVSValue(nullptr, 0) : AVSValue(&indexes[1], index_count - 1) };
+      AVSValue params[3] = { std::move(inner), args[1], index_count <= 1 ? AVSValue(nullptr, 0) : AVSValue(&indexes[1], index_count - 1) };
       new_val[current_index] = env->Invoke(funcname, AVSValue(params, 3)); // recursively
     }
     mode = REPLACE;
   }
   else if (mode != DEL) {
-    new_val[action_pos] = args[1];
+    new_val[action_pos] = std::move(args.ArrayDataMutable()[1]); // the new element: ours as well
   }
 
-  // copy from after insertion/replace/delete point
+  // after insertion/replace/delete point
   if (mode == DEL) {
     for (int i = action_pos + 1; i < orig_size; i++)
-      new_val[i - 1] = args[0][i]; // avs+: automatic deep copy
+      new_val[i - 1] = std::move(src[i]);
   }
   else if (mode == REPLACE) {
     for (int i = action_pos+1; i < orig_size; i++)
-      new_val[i] = args[0][i]; // avs+: automatic deep copy
+      new_val[i] = std::move(src[i]);
   }
   else {
     for (int i = action_pos; i < orig_size; i++)
-      new_val[i + 1] = args[0][i]; // avs+: automatic deep copy
+      new_val[i + 1] = std::move(src[i]);
   }
 
   if(new_size == 0)
     return AVSValue(nullptr, 0); // zero array
 
-  return AVSValue(new_val.data(), new_size);
+  return AVSValue::ArrayFromMoved(new_val.data(), new_size);
 }
 
 AVSValue ArraySetByKey(AVSValue args, void* user_data, IScriptEnvironment* env)

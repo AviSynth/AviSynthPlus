@@ -68,20 +68,23 @@ void ArgsTo32bit(AVSValue& args, bool deep)
     ValueTo32bit(const_cast<AVSValue&>(args[i]), deep);
 }
 
-AVSValue FilterConstructor::InstantiateFilter() const
+AVSValue FilterConstructor::InstantiateFilter(bool last_use) const
 {
   // funcArgs is passed to the function as an array.
   // Calls the plugin's instance creator, which is usually Filter_Create(AVSValue args, void *user_data, IScriptEnvironment *env)
   // or create_c_filter
-  AVSValue funcArgs(CtorArgs.data(), (int)CtorArgs.size());
+  AVSValue funcArgs = last_use ?
+    AVSValue::ArrayFromMoved(CtorArgs.data(), (int)CtorArgs.size()) :
+    AVSValue(CtorArgs.data(), (int)CtorArgs.size());
   ScriptUtf8Scope script_utf8_scope(ScriptUtf8);
   if (Func->isPluginAvs25 || Func->isPluginPreV11C)
     ArgsTo32bit(funcArgs, Func->isPluginPreV11C);
 
-  AVSValue retval = Func->apply(funcArgs, Func->user_data, 
-    Func->isPluginAvs25 ? (IScriptEnvironment *)Env25 : 
-    Func->isPluginPreV11C ? (IScriptEnvironment*)EnvPreV11C : 
-    Env);
+  // apply takes the arguments by value: moved in, not copied (a 2.5 plugin: copied, funcArgs is read below)
+  AVSValue retval = Func->isPluginAvs25 ?
+    Func->apply(funcArgs, Func->user_data, (IScriptEnvironment*)Env25) :
+    Func->apply(std::move(funcArgs), Func->user_data,
+      Func->isPluginPreV11C ? (IScriptEnvironment*)EnvPreV11C : Env);
   // pass back proper ScriptEnvironment, because a 2.5 plugin e.g. GRunT can back-Invoke ScriptClip
   if (Func->isPluginAvs25)
   {

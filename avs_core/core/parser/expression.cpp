@@ -75,8 +75,8 @@ AVSValue ExpRootBlock::Evaluate(IScriptEnvironment* env)
   try {
     retval = exp->Evaluate(env);
   }
-  catch (const ReturnExprException &e) {
-    retval = e.value;
+  catch (ReturnExprException &e) {
+    retval = std::move(e.value); // the exception object is ours, nothing else reads it
   }
 
   return retval;
@@ -614,7 +614,8 @@ AVSValue ExpVariableReference::Evaluate(IScriptEnvironment* env)
 
 AVSValue ExpAssignment::Evaluate(IScriptEnvironment* env)
 {
-  env->SetVar(lhs, rhs->Evaluate(env));
+  AVSValue val = rhs->Evaluate(env);
+  static_cast<InternalEnvironment*>(env)->SetVarMove(lhs, val, false); // no copy of the value
   if (withret) {
     AVSValue last;
     AVSValue result;
@@ -635,7 +636,8 @@ AVSValue ExpAssignment::Evaluate(IScriptEnvironment* env)
 
 AVSValue ExpGlobalAssignment::Evaluate(IScriptEnvironment* env)
 {
-  env->SetGlobalVar(lhs, rhs->Evaluate(env));
+  AVSValue val = rhs->Evaluate(env);
+  static_cast<InternalEnvironment*>(env)->SetVarMove(lhs, val, true); // no copy of the value
   return AVSValue();
 }
 
@@ -671,17 +673,24 @@ static AVSValue CallEvaluated(IScriptEnvironment* env, const char* real_name, co
   AVSValue implicit_last = oop_notation ? AVSValue() : env2->GetVarDef("last");
   args[0] = implicit_last;
   bool notfound = false;
+  // The arguments are moved into the array, not copied, and Invoke_ may move them on (args_moved).
+  // When they are still there (no function matched, or a retry may follow), they go back for the second try.
+  AVSValue arg_array = AVSValue::ArrayFromMoved(args.data() + 1, arg_expr_count);
+  bool args_moved = false;
   try
   { // Invoke can always throw by calling a constructor of a filter that throws
     // first give args with implicite_last as a separate parameter
     // and w/o implicit_last in the args array
     if (env2->Invoke_(&result, implicit_last,
-      real_name, real_func, AVSValue(args.data() + 1, arg_expr_count), arg_expr_names, utf8 ? 1 : 0))
+      real_name, real_func, arg_array, arg_expr_names, utf8 ? 1 : 0, &args_moved))
       return result;
   }
   catch (const IScriptEnvironment::NotFound&) {
-    notfound = true;
+    notfound = !args_moved; // used up (a script function was called): no retry, the error below
   }
+  AVSValue* moved = arg_array.ArrayDataMutable();
+  for (int a = 0; a < arg_expr_count; ++a)
+    args[a + 1] = std::move(moved[a]);
 
   if (notfound && implicit_last.IsClip())
   {
@@ -1317,20 +1326,24 @@ const char* FunctionInstance::ToString(IScriptEnvironment* env)
   }
 }
 
-AVSValue FunctionInstance::Execute(const AVSValue& args, IScriptEnvironment* env)
+AVSValue FunctionInstance::Execute(AVSValue& args, IScriptEnvironment* env)
 {
   env->PushContext();
   for (int i = 0; i < pdef->var_count; ++i) {
-    env->SetVar(pdef->var_names[i], var_data[i]);
+    env->SetVar(pdef->var_names[i], var_data[i]); // captured: copied, the function can be called again
   }
-  for (int i = 0; i<args.ArraySize(); ++i)
-    env->SetVar(pdef->param_names[i],
-      // Same as in ScriptFunction::Execute and AVSValue FunctionInstance::Execute
-          
-      // int/long args passed to float parameters are converted to 64 bit double.
-      // Not to 32 bit float: then arithmetic between two such parameters would be done in float.
-      (pdef->param_floats[i] && args[i].IsInt()) ? AVSValue((double)args[i].AsLong()) : args[i]
-    );
+  if (!args.IsArray())
+    args = AVSValue(&args, 1); // (always an array from Invoke_; args[i] of a single value is the value)
+  AVSValue* argv = args.ArrayDataMutable();
+  for (int i = 0; i<args.ArraySize(); ++i) {
+    // Same as in ScriptFunction::Execute and AVSValue FunctionInstance::Execute
+
+    // int/long args passed to float parameters are converted to 64 bit double.
+    // Not to 32 bit float: then arithmetic between two such parameters would be done in float.
+    if (pdef->param_floats[i] && argv[i].IsInt())
+      argv[i] = AVSValue((double)argv[i].AsLong());
+    static_cast<InternalEnvironment*>(env)->SetVarMove(pdef->param_names[i], argv[i], false);
+  }
 
   AVSValue result;
   try {

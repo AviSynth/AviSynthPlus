@@ -359,9 +359,12 @@ public:
   // parameters get true while it is set, so a plugin that wraps a core filter (GRunT's ScriptClip, WriteFile)
   // passes it on. Hosts calling from outside a script: the flag is false.
   enum { SCRIPT_UTF8_KEEP = -1 };
+  // args_moved, non-null (script calls, CallEvaluated): the caller owns args (a non-const array) and does
+  // not need them after the call: the unnamed arguments may be moved out instead of copied. *args_moved:
+  // false if args are intact (always when false is returned), true if they were used up.
   virtual bool __stdcall Invoke_(AVSValue *result, const AVSValue& implicit_last,
     const char* name, const Function *f, const AVSValue& args, const char* const* arg_names,
-    int script_utf8 = SCRIPT_UTF8_KEEP) = 0;
+    int script_utf8 = SCRIPT_UTF8_KEEP, bool* args_moved = nullptr) = 0;
 
   virtual InternalEnvironment* __stdcall NewThreadScriptEnvironment(int thread_id) = 0;
 
@@ -381,6 +384,8 @@ public:
   // true if a call by this name may not reach the built-in function: a function value in a variable,
   // or a plugin or script function of the same name exists
   virtual bool __stdcall IsBuiltinOverridden(const char* name) = 0;
+  // SetVar (global: SetGlobalVar), val is moved into the variable and left void
+  virtual bool __stdcall SetVarMove(const char* name, AVSValue& val, bool global) = 0;
 };
 
 // Sets the per-thread "called from a UTF-8 script" flag (GetScriptUtf8) for the duration of a call.

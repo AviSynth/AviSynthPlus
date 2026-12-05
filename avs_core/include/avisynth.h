@@ -1575,6 +1575,12 @@ public:
   AVSValue*       ArrayDataMutable(); // the elements of an array, nullptr if not an array
   void            ArrayReplaceStorage(AVSValue* new_array, int new_size); // frees the old element storage (with its elements)
 
+  // Core only moves (no layout change: plugins and the C API copy through AVS_Linkage as before).
+  // The source is left void. noexcept: std::vector<AVSValue> moves its elements when it grows.
+  AVSValue(AVSValue&& other) noexcept;
+  AVSValue&       operator=(AVSValue&& other) noexcept;
+  static AVSValue ArrayFromMoved(AVSValue* src, int size); // an array taking over src[0..size-1] (left void)
+
 #endif
 }; // end class AVSValue
 

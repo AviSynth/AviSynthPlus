@@ -602,7 +602,7 @@ public:
     CaptureVars ret = { pdef->var_count, pdef->var_names, var_data };
     return ret;
   }
-  AVSValue Execute(const AVSValue& args, IScriptEnvironment* env);
+  AVSValue Execute(AVSValue& args, IScriptEnvironment* env); // args: this call's own copy, moved into the parameters
   static AVSValue Execute_(AVSValue args, void* user_data, IScriptEnvironment* env);
 
 private:

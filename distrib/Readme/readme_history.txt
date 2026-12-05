@@ -9,6 +9,14 @@ For online documentation check https://avisynthplus.readthedocs.io/en/latest/
 Actual:
 https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/changelist377.html
 
+20261205 3.7.6.r5112 (pre 3.7.7)
+--------------------------------
+All changes since r5111, in short (details: "3.7.7 development" below):
+- Arrays passed to functions are no longer copied over and over: to a script function 13 whole-array copies per
+  call, now 1 (the variable read); to a built-in or plugin function 9, now 2; b = a 5, now 1. Per call at
+  10 / 100 / 1000 elements: f(a) 5.9 / 18 / 119 us -> 4.9 / 4.9 / 15 us, IsArray(a) 4.5 / 14 / 76 us ->
+  3.5 / 4.9 / 21 us. A core-only AVSValue move, no interface change: plugins receive the same arguments.
+
 20261205 3.7.6.r5111 (pre 3.7.7)
 --------------------------------
 All changes since r5092, in short (details: "3.7.7 development" below):
@@ -194,9 +202,9 @@ Additions, changes:
     the original call runs (same result and error messages as before). Add, insert and delete reallocate one
     level and move its elements instead of copying them.
   - ArraySize(a) and ArraySort(a) of a variable (also a.ArraySize()) read the stored array: ArraySize copies
-    nothing, ArraySort only its result. Passing an array to a function copied it about five times (the variable
-    read, the argument list, Invoke), so even ArraySize was O(n): while (i < ArraySize(a)) over 10000 elements
-    spent about 7 s in ArraySize alone. a = ArraySort(a) (also global g = ArraySort(g)) sorts the stored array in
+    nothing, ArraySort only its result. Passing an array to a built-in function copied it 9 times (the variable
+    read, the argument list, Invoke, see "Function calls" below), so even ArraySize was O(n):
+    while (i < ArraySize(a)) over 10000 elements spent about 7 s in ArraySize alone. a = ArraySort(a) (also global g = ArraySort(g)) sorts the stored array in
     place: the elements are moved to their places, nothing is copied. The order is the one of ArraySort (same
     code, ArraySortOrder); mixed types, a non-array or a non-variable run the original call (same messages).
   The stored array has no other owner (every copy is a deep copy), so the in-place change is visible only through
@@ -217,6 +225,36 @@ Additions, changes:
     a = ArraySet(a, v, i, j, k), 100x10x10 elements: 2.7 ms -> 0.4 us
   So a loop over 1000 elements reading and setting each one took about 0.25 s before, now 0.4 ms. What remains of
   ArraySort is the sort itself.
+  Function calls (r5112): passing an array to a function copied it many times. Whole-array copies per call, counted
+  in a core with a copy counter: b = a 5; a built-in function, e.g. IsArray(a), 9; b = ArrayAdd(a, v) 18; a script
+  function f(a) 13; b = f(a) when f returns its parameter 24; f(a, a) 27; a script function calling another
+  one with it 26. Where they came from: the variable table stored a value with up to three copies (a pair, the map
+  node, then an assignment once more); every temporary was copied, AVSValue had no move; Invoke copied the
+  arguments into the flattened list, into the matched list, and once more into a temporary that was thrown away
+  (shrink_to_fit of a copy); the filter constructor copied them for the call, and the call copied them again into
+  the by-value args parameter; a script function stored its parameters with SetVar (copy + the three above).
+  Now AVSValue has a move constructor and move assignment in the core-only part of avisynth.h (BUILDING_AVSCORE,
+  no layout or interface change; plugins and the C API copy through AVS_Linkage as before), and the core moves:
+  - the result of an expression into a variable (assignments, script function parameters),
+  - the arguments of a script call through Invoke (given back when no function matches, or copied back when a
+    retry with the implicit last can still follow, as for Animate),
+  - a script function's arguments into its parameters (its constructor is called once),
+  - the arguments into the by-value args parameter of the function, the result out of it, and a return value
+    out of the return statement,
+  - the elements of ArrayAdd, ArrayIns, ArraySet and ArrayDel into their result (b = ArrayAdd(a, v)).
+  Copies now: b = a 1, a script function f(a) 1, b = f(a) returning its parameter 2 (return x reads x), a
+  built-in or plugin function 2 (the filter keeps its arguments: MT_MULTI_INSTANCE may create it again), f(a, a) 2.
+  Functions, plugins included, receive the same values, arrays assembled from comma lists (c+, i*, .*) as well;
+  the caller's array stays unchanged. Clip arguments get fewer AddRef/Release round trips the same way.
+  Per call, before -> now (x64 MSVC):
+                                       n = 10           n = 100          n = 1000
+    b = a                              0.52 -> 0.18 us   3.5 -> 0.9 us     32 -> 9 us
+    IsArray(a)                          4.5 -> 3.5 us     14 -> 4.9 us     76 -> 21 us
+    f(a), function f(val x) {return 0}  5.9 -> 4.9 us     18 -> 4.9 us    119 -> 15 us
+    b = f(a), f returns its parameter   7.5 -> 4.9 us     31 -> 5.8 us    198 -> 23 us
+    b = ArrayAdd(a, 1)                  6.6 -> 4.4 us     22 -> 7.9 us    161 -> 38 us
+  A call itself costs about 5 us: with 10 elements an array argument makes a call 15-35% quicker, from about
+  100 elements on its cost no longer grows with the array size.
 - UTF-8 scripts with BOM: a script file or text that starts with a UTF-8 BOM (EF BB BF) is a UTF-8 script.
   Before, Import refused it on Windows ("UTF-8 source files with BOM are not supported, re-save script with ANSI
   or UTF8 w/o BOM encoding!"); on Linux/macOS, and in Eval on every OS, the BOM was a syntax error (non-ASCII byte

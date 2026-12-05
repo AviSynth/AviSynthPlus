@@ -1206,6 +1206,36 @@ void AVSValue::ArrayReplaceStorage(AVSValue* new_array, int new_size) {
   array_size = (short)new_size;
 }
 
+AVSValue::AVSValue(AVSValue&& other) noexcept {
+  type = other.type;
+  array_size = other.array_size;
+  clip = other.clip; // the largest member of the union (see Assign2): takes every member
+  other.type = 'v';
+  other.array_size = 0;
+  other.clip = nullptr;
+}
+
+AVSValue& AVSValue::operator=(AVSValue&& other) noexcept {
+  if (this != &other) {
+    AVSValue old(std::move(*this)); // released at the end: other may be an element of this array (v = std::move(v[0]))
+    SwapContent(other);              // this takes other's content, other is left void (as old left this)
+  }
+  return *this;
+}
+
+AVSValue AVSValue::ArrayFromMoved(AVSValue* src, int size) {
+  if (src == nullptr || size < 0)
+    size = 0; // as CONSTRUCTOR8
+  AVSValue* elements = new AVSValue[size];
+  for (int i = 0; i < size; i++)
+    elements[i] = std::move(src[i]);
+  AVSValue result;
+  result.type = 'a';
+  result.array_size = (short)size;
+  result.array = elements;
+  return result;
+}
+
 // end class AVSValue
 
 /**********************************************************************/
