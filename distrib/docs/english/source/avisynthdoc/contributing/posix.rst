@@ -641,6 +641,18 @@ right lines in /etc/apt/sources.list.
     sudo apt-get install nasm libsdl2-dev
 
 ffmpeg needs at least nasm 2.14, we have 2.16.03-1 on November 2026 Raspbian.
+
+For the minimal x264 + AviSynth build below these packages are enough
+(tested on Debian 13 Raspbian and Ubuntu 26.04, December 2026); ``libsdl2-dev``
+is only needed for ffplay:
+
+::
+
+    sudo apt-get install build-essential nasm pkg-config libx264-dev libsdl2-dev
+
+The list below is for the full build of the ffmpeg compilation guide (libass,
+lame, vorbis, ...); configure only uses those libraries when they are enabled.
+
 other prerequisites:
 
 ffmpeg-pre.sh
@@ -704,6 +716,18 @@ Finally FFmpeg build with avisynth, here I set only x264 and avisynth, a rather 
     PATH="$HOME/bin:$PATH" make -j4 && \
     make install && \
     hash -r
+
+Build time with the ffmpeg snapshot of December 2026 (N-129563): 9.5 minutes on
+a Raspberry Pi 5 with ``make -j4``, 6 minutes in a 4-core Hyper-V Ubuntu VM on Win11 i7-11700.
+
+configure checks the AviSynth+ headers ``avisynth/avisynth_c.h`` and
+``avisynth/avs/version.h``; AviSynth+'s ``make install`` puts them in
+``/usr/local/include``. If AviSynth+ was installed with another prefix
+(``-DCMAKE_INSTALL_PREFIX``), configure stops with
+``ERROR: avisynth/avisynth_c.h avisynth/avs/version.h not found``: add the
+include folder to the cflags, e.g.
+``--extra-cflags="-I$HOME/ffmpeg_build/include -I<prefix>/include"``,
+and at run time point ``LD_LIBRARY_PATH`` to ``<prefix>/lib`` (see Troubleshooting).
 
 
 macOS
@@ -775,27 +799,42 @@ Now, which ffplay (or ffmpeg) should report /home/<yourhome>/bin/ffplay (/ffmpeg
 
 Create the script in a directory, for ease of testing.
 
+Since November 2026 FFmpeg no longer recognizes a script by its ``.avs``
+extension: the AviSynth demuxer must be asked for with ``-f avisynth`` before
+``-i``. This is a security measure on FFmpeg's side (commit 0af7c262a1,
+"avformat/avisynth: do not select the demuxer by file extension", 2026-11-15):
+a crafted file with an ``.avs`` extension could run code through AviSynth+.
+The change is in the git master (9.2-dev) and was backported to the maintained
+releases: FFmpeg 9.1, 9.0.3, 8.1.4, 8.0.4 and 7.1.6 already have it (9.0 - 9.0.2,
+8.1 - 8.1.3, 8.0 - 8.0.3 and older releases don't), the 6.1, 5.1 and 4.4 branches
+get it with their next point release. ``-f avisynth`` works with every FFmpeg
+version, so it is safe to always use it.
+
 To play the script::
 
-    ffplay -i test.avs
+    ffplay -f avisynth -i test.avs
 
 To convert as usual::
 
-    ffmpeg -i test.avs [encoding options]
+    ffmpeg -f avisynth -i test.avs [encoding options]
 
 Benchmark::
 
-    ffmpeg -benchmark -i test.avs -f null -
+    ffmpeg -benchmark -f avisynth -i test.avs -f null -
 
 Stream to a GUI, e.g. to VLC Media Player on a Raspberry Pi.
 Choose "Open Network Stream" from menu, and enter ``udp://@127.0.0.1:10000`` 
 for the network url.
 ::
 
-    ffmpeg -i test.avs -pix_fmt yuv420p -f mpegts udp://127.0.0.1:10000
+    ffmpeg -f avisynth -i test.avs -pix_fmt yuv420p -f mpegts udp://127.0.0.1:10000
 
 
 Troubleshooting:
+
+- ffmpeg reports ``Invalid data found when processing input`` for a script:
+  ``-f avisynth`` is missing before ``-i`` (needed since FFmpeg 9.1, 9.0.3, 8.1.4,
+  8.0.4 and 7.1.6, see above).
 
 - ffmpeg reports an unknown error. One possible reason is that libavisynth.so could
   not be loaded; the ``$LD_LIBRARY_PATH`` environment variable may be empty.
