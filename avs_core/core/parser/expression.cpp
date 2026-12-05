@@ -772,7 +772,7 @@ AVSValue ExpFunctionCall::CallWithArgs(IScriptEnvironment* env, std::vector<AVSV
 namespace {
 
 enum {
-  AE_OK = 0, AE_NOT_ARRAY, AE_RANGE, AE_KEY_NOT_FOUND, AE_DICT_FORMAT, AE_BAD_INDEX, AE_SIZE_LIMIT
+  AE_OK = 0, AE_NOT_ARRAY, AE_RANGE, AE_KEY_NOT_FOUND, AE_DICT_FORMAT, AE_BAD_INDEX, AE_SIZE_LIMIT, AE_SORT_TYPES
 };
 
 struct ArrayError {
@@ -889,6 +889,38 @@ static int ArrayPeekFn(AVSValue& var, void* p)
   return 0;
 }
 
+struct QueryCtx {
+  int kind;
+  AVSValue result;
+};
+
+// VarAccessFn for ExpArrayQuery: 0 = done, else not handled here (the caller runs the original call,
+// which gives the result or the error message).
+static int ArrayQueryFn(AVSValue& var, void* p)
+{
+  QueryCtx* c = static_cast<QueryCtx*>(p);
+  if (!var.IsArray())
+    return 1;
+  const int size = var.ArraySize();
+  if (c->kind == ExpArrayQuery::Q_SIZE) {
+    c->result = size;
+    return 0;
+  }
+  std::vector<std::pair<const AVSValue*, int>> order;
+  if (ArraySortOrder(var, order) != ARRAYSORT_OK)
+    return 1;
+  // the result is the only copy: built in place, as AVSValue(elements, size) would copy each element again
+  AVSValue result(nullptr, 0);
+  if (size > 0) {
+    AVSValue* sorted = new AVSValue[size];
+    for (int i = 0; i < size; i++)
+      sorted[i] = *order[i].first;
+    result.ArrayReplaceStorage(sorted, size);
+  }
+  c->result.SwapContent(result);
+  return 0;
+}
+
 struct ModifyCtx {
   int op;
   const AVSValue* idx;
@@ -906,6 +938,23 @@ static int ArrayModifyFn(AVSValue& var, void* p)
 {
   ModifyCtx* c = static_cast<ModifyCtx*>(p);
   ArrayError& err = c->err;
+  if (c->op == ExpArrayModify::OP_SORT) {
+    // a = ArraySort(a): the elements are moved to their sorted places, nothing is copied
+    if (!var.IsArray())
+      return err.code = AE_NOT_ARRAY;
+    std::vector<std::pair<const AVSValue*, int>> order;
+    if (ArraySortOrder(var, order) != ARRAYSORT_OK)
+      return err.code = AE_SORT_TYPES;
+    const int size = var.ArraySize();
+    if (size == 0)
+      return AE_OK;
+    AVSValue* old = var.ArrayDataMutable();
+    AVSValue* sorted = new AVSValue[size];
+    for (int i = 0; i < size; i++)
+      sorted[i].SwapContent(old[order[i].second]);
+    var.ArrayReplaceStorage(sorted, size); // the old storage holds only emptied values now
+    return AE_OK;
+  }
   const int path = c->op == ExpArrayModify::OP_APPEND ? c->count : c->count - 1;
   AVSValue* cur = &var;
   if (Walk(cur, c->idx, path, err) != AE_OK)
@@ -1019,10 +1068,26 @@ AVSValue ExpArrayGet::Evaluate(IScriptEnvironment* env)
 }
 
 
+AVSValue ExpArrayQuery::Evaluate(IScriptEnvironment* env)
+{
+  InternalEnvironment* env2 = static_cast<InternalEnvironment*>(env);
+  ExpFunctionCall* c = call->AsFunctionCall();
+  if (!env2->IsBuiltinOverridden(c->GetName())) {
+    QueryCtx ctx{ kind, AVSValue() };
+    if (env2->VarAccess(var, VarTable::ACCESS_READ, ArrayQueryFn, &ctx) == 0)
+      return ctx.result;
+  }
+  return call->Evaluate(env);
+}
+
+
 bool ExpArrayModify::LegacyArgsMatch(const std::vector<AVSValue>& idx) const
 {
-  // the built-in signatures: ArraySet "..i+" and "..s", ArrayAdd "..i*", ArrayIns "..i+", ArrayDel ".i+" and ".s"
+  // the built-in signatures: ArraySet "..i+" and "..s", ArrayAdd "..i*", ArrayIns "..i+", ArrayDel ".i+" and ".s",
+  // ArraySort "."
   const int count = (int)idx.size();
+  if (op == OP_SORT)
+    return count == 0;
   if (count == 1 && idx[0].IsString())
     return op == OP_SET || op == OP_DELETE;
   if (count == 0 && op != OP_APPEND)
@@ -1048,7 +1113,7 @@ void ExpArrayModify::CallLegacy(IScriptEnvironment* env, AVSValue& val, std::vec
   std::vector<AVSValue> args(call->GetArgCount() + 1);
   int k = 1;
   args[k++] = call->GetArg(0)->Evaluate(env); // the array, as the original call reads it
-  if (op != OP_DELETE)
+  if (op != OP_DELETE && op != OP_SORT)
     args[k++] = val;
   for (const AVSValue& v : idx)
     args[k++] = v;

@@ -3183,26 +3183,20 @@ bool customCompareString(const std::pair<const AVSValue*, int>& a, const std::pa
   return std::strcmp((a.first)->AsString(), (b.first)->AsString()) < 0;
 }
 
-AVSValue ArraySort(AVSValue args, void* user_data, IScriptEnvironment* env)
+// Shared by ArraySort and the in-place ArraySort of a variable (expression.cpp): the same order and checks.
+int ArraySortOrder(const AVSValue& arr, std::vector<std::pair<const AVSValue*, int>>& order)
 {
-  // [0] array to sort;
-
-  if (!args[0].IsArray())
-    env->ThrowError("ArraySort error: array type required.");
-
-  const auto size = args[0].ArraySize();
-
+  const int size = arr.ArraySize();
+  order.resize(size);
   if (size == 0)
-    return AVSValue(nullptr, 0); // zero array
-
-  std::vector<std::pair<const AVSValue*, int>> indexedArr(size);
+    return ARRAYSORT_OK;
 
   // Create a pair of (element reference, index) with type checks
   // Note: integers and float can be mixed, sort by the broadest type
-  AvsValueType finalType = (args[0][0]).GetType();
+  AvsValueType finalType = arr[0].GetType();
   for (int i = 0; i < size; ++i) {
-    indexedArr[i] = { &args[0][i], i };
-    AvsValueType currentType = indexedArr[i].first->GetType();
+    order[i] = { &arr[i], i };
+    AvsValueType currentType = order[i].first->GetType();
     if (finalType == AvsValueType::VALUE_TYPE_INT && currentType == AvsValueType::VALUE_TYPE_LONG)
     {
       // promote int to long; note: since v11: long (int64) exists
@@ -3221,11 +3215,11 @@ AVSValue ArraySort(AVSValue args, void* user_data, IScriptEnvironment* env)
     // cannot mix bools, ints and strings
     if (finalType == AvsValueType::VALUE_TYPE_STRING) {
       if (currentType != AvsValueType::VALUE_TYPE_STRING)
-        env->ThrowError("ArraySort: array contains different basic types, string expected.");
+        return ARRAYSORT_STRING_EXPECTED;
     }
     else if (finalType == AvsValueType::VALUE_TYPE_BOOL) {
       if (currentType != AvsValueType::VALUE_TYPE_BOOL)
-        env->ThrowError("ArraySort: array contains different basic types, bool expected.");
+        return ARRAYSORT_BOOL_EXPECTED;
     }
     else {
       // int-like or float-like
@@ -3233,21 +3227,43 @@ AVSValue ArraySort(AVSValue args, void* user_data, IScriptEnvironment* env)
         currentType != AvsValueType::VALUE_TYPE_LONG &&
         currentType != AvsValueType::VALUE_TYPE_FLOAT &&
         currentType != AvsValueType::VALUE_TYPE_DOUBLE)
-        env->ThrowError("ArraySort: array contains different basic types, number expected.");
+        return ARRAYSORT_NUMBER_EXPECTED;
     }
   }
 
   switch(finalType){
-  case AvsValueType::VALUE_TYPE_BOOL: std::sort(indexedArr.begin(), indexedArr.end(), customCompareBool); break;
+  case AvsValueType::VALUE_TYPE_BOOL: std::sort(order.begin(), order.end(), customCompareBool); break;
   case AvsValueType::VALUE_TYPE_INT:
   case AvsValueType::VALUE_TYPE_LONG:
-    std::sort(indexedArr.begin(), indexedArr.end(), customCompareInt); break;
+    std::sort(order.begin(), order.end(), customCompareInt); break;
   case AvsValueType::VALUE_TYPE_FLOAT:
   case AvsValueType::VALUE_TYPE_DOUBLE:
-    std::sort(indexedArr.begin(), indexedArr.end(), customCompareFloat); break;
-  case AvsValueType::VALUE_TYPE_STRING: std::sort(indexedArr.begin(), indexedArr.end(), customCompareString); break;
+    std::sort(order.begin(), order.end(), customCompareFloat); break;
+  case AvsValueType::VALUE_TYPE_STRING: std::sort(order.begin(), order.end(), customCompareString); break;
   default:
-    env->ThrowError("ArraySort: unsupported data type");
+    return ARRAYSORT_UNSUPPORTED;
+  }
+  return ARRAYSORT_OK;
+}
+
+AVSValue ArraySort(AVSValue args, void* user_data, IScriptEnvironment* env)
+{
+  // [0] array to sort;
+
+  if (!args[0].IsArray())
+    env->ThrowError("ArraySort error: array type required.");
+
+  const auto size = args[0].ArraySize();
+
+  if (size == 0)
+    return AVSValue(nullptr, 0); // zero array
+
+  std::vector<std::pair<const AVSValue*, int>> indexedArr;
+  switch (ArraySortOrder(args[0], indexedArr)) {
+  case ARRAYSORT_STRING_EXPECTED: env->ThrowError("ArraySort: array contains different basic types, string expected.");
+  case ARRAYSORT_BOOL_EXPECTED: env->ThrowError("ArraySort: array contains different basic types, bool expected.");
+  case ARRAYSORT_NUMBER_EXPECTED: env->ThrowError("ArraySort: array contains different basic types, number expected.");
+  case ARRAYSORT_UNSUPPORTED: env->ThrowError("ArraySort: unsupported data type");
   }
 
   // copy the results once

@@ -493,16 +493,37 @@ private:
 };
 
 
+// ArraySize(a) and ArraySort(a) (also a.ArraySize(), a.ArraySort()) of a plain variable: read from the stored
+// array, without the copies of the array that passing it as an argument makes. ArraySize copies nothing,
+// ArraySort only its result. The original call runs when the function is overridden (plugin, script function,
+// function variable), when the variable is not found (an argless function of that name) or not an array, and
+// when ArraySort finds mixed types: same result and error messages as before.
+class ExpArrayQuery : public Expression
+{
+public:
+  enum { Q_SIZE = 0, Q_SORT = 1 };
+  ExpArrayQuery(int _kind, const char* _var, const PExpression& _call) : kind(_kind), var(_var), call(_call) {}
+  virtual AVSValue Evaluate(IScriptEnvironment* env);
+  // the wrapped call, so a = ArraySort(a) is recognized by the in-place rewrite as well
+  virtual ExpFunctionCall* AsFunctionCall() { return call->AsFunctionCall(); }
+
+private:
+  const int kind;
+  const char* const var;
+  PExpression call;
+};
+
+
 // In-place array element change of a variable:
 //   a[i, j] = v / a[i] := v / a["key"] = v / a[] = v / a[i][] = v (append) / global a[i] = v
-// and the rewritten statements a = ArraySet(a, ...), ArrayAdd, ArrayIns, ArrayDel (legacy != nullptr).
+// and the rewritten statements a = ArraySet(a, ...), ArrayAdd, ArrayIns, ArrayDel, ArraySort (legacy != nullptr).
 // Order: the right side, then the indexes, then the variable. The right side is always an owned copy,
 // so a[2, 3] = a[3] and a[0] = a are safe. The stored array has no other owner (arrays are deep-copied),
 // so changing it in place is invisible except through the variable itself.
 class ExpArrayModify : public Expression
 {
 public:
-  enum { OP_SET = 0, OP_APPEND = 1, OP_INSERT = 2, OP_DELETE = 3 };
+  enum { OP_SET = 0, OP_APPEND = 1, OP_INSERT = 2, OP_DELETE = 3, OP_SORT = 4 };
   ExpArrayModify(int _op, const char* _name, const std::vector<PExpression>& _indexes, const PExpression& _value,
     bool _is_global, bool _withret, const PExpression& _legacy)
     : op(_op), name(_name), indexes(_indexes), value(_value), is_global(_is_global), withret(_withret), legacy(_legacy) {}
@@ -515,10 +536,10 @@ private:
   const int op;
   const char* const name;
   std::vector<PExpression> indexes;
-  PExpression value; // empty for OP_DELETE
+  PExpression value; // empty for OP_DELETE and OP_SORT
   const bool is_global;
   const bool withret; // := returns the assigned value
-  PExpression legacy; // the original ArraySet/ArrayAdd/ArrayIns/ArrayDel call of a rewritten statement
+  PExpression legacy; // the original ArraySet/ArrayAdd/ArrayIns/ArrayDel/ArraySort call of a rewritten statement
 };
 
 

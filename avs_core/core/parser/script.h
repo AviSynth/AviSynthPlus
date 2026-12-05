@@ -324,6 +324,10 @@ AVSValue ArrayIns(AVSValue args, void*, IScriptEnvironment* env);
 AVSValue ArraySetByKey(AVSValue args, void*, IScriptEnvironment* env);
 AVSValue ArrayDel(AVSValue args, void*, IScriptEnvironment* env);
 AVSValue ArraySort(AVSValue args, void*, IScriptEnvironment* env);
+// The order ArraySort gives: order[i].second is the source position of the i-th element of the result
+// (order[i].first points to it). Returns an ARRAYSORT_* code, the error ArraySort would throw.
+enum { ARRAYSORT_OK = 0, ARRAYSORT_STRING_EXPECTED, ARRAYSORT_BOOL_EXPECTED, ARRAYSORT_NUMBER_EXPECTED, ARRAYSORT_UNSUPPORTED };
+int ArraySortOrder(const AVSValue& arr, std::vector<std::pair<const AVSValue*, int>>& order);
 
 AVSValue Is440(AVSValue args, void*, IScriptEnvironment* env);
 AVSValue IsYA(AVSValue args, void*, IScriptEnvironment* env);

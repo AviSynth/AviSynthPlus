@@ -524,7 +524,8 @@ static PExpression MakeIndexedAssignment(ExpArrayGet* target, const PExpression&
   return new ExpArrayModify(op, target->GetBaseName(), target->GetIndexes(), rhs, is_global, withret, PExpression());
 }
 
-// a = ArraySet(a, v, i...), ArrayAdd(a, v, i...), ArrayIns(a, v, i...), ArrayDel(a, i...), also a = a.ArraySet(v, i):
+// a = ArraySet(a, v, i...), ArrayAdd(a, v, i...), ArrayIns(a, v, i...), ArrayDel(a, i...), ArraySort(a),
+// also a = a.ArraySet(v, i):
 // the same variable on both sides. The node changes the array in place when the built-in function is called
 // and the variable is in the scope the result goes to; otherwise it runs the original call.
 static PExpression TryArrayCallRewrite(const char* name, const PExpression& rhs, bool is_global)
@@ -539,6 +540,7 @@ static PExpression TryArrayCallRewrite(const char* name, const PExpression& rhs,
   else if (!lstrcmpi(fn, "ArrayAdd") && n >= 2) { op = ExpArrayModify::OP_APPEND; first_index = 2; }
   else if (!lstrcmpi(fn, "ArrayIns") && n >= 3) { op = ExpArrayModify::OP_INSERT; first_index = 2; }
   else if (!lstrcmpi(fn, "ArrayDel") && n >= 2) { op = ExpArrayModify::OP_DELETE; first_index = 1; }
+  else if (!lstrcmpi(fn, "ArraySort") && n == 1) { op = ExpArrayModify::OP_SORT; first_index = 1; }
   else
     return PExpression();
   const char* src = call->GetArg(0)->GetLvalue();
@@ -547,7 +549,7 @@ static PExpression TryArrayCallRewrite(const char* name, const PExpression& rhs,
   std::vector<PExpression> indexes;
   for (int i = first_index; i < n; i++)
     indexes.push_back(call->GetArg(i));
-  const PExpression value = op == ExpArrayModify::OP_DELETE ? PExpression() : call->GetArg(1);
+  const PExpression value = op == ExpArrayModify::OP_DELETE || op == ExpArrayModify::OP_SORT ? PExpression() : call->GetArg(1);
   return new ExpArrayModify(op, name, indexes, value, is_global, false, rhs);
 }
 
@@ -919,6 +921,13 @@ PExpression ScriptParser::ParseCall(PExpression left, PExpression context, bool 
     // implicite "last" will be passed on by ExpFunctionCall::Evaluate
     const bool oop_notation_aka_disable_implicite_last = !!context || isArraySpecifier;
     left = new ExpFunctionCall(name, left, args, arg_names, i, oop_notation_aka_disable_implicite_last, utf8);
+    // ArraySize(a), ArraySort(a) of a plain variable: read from the stored array (ExpArrayQuery)
+    if (name && !isArraySpecifier && i == 1 && !arg_names[0] && args[0]->GetLvalue()) {
+      if (!lstrcmpi(name, "ArraySize"))
+        left = new ExpArrayQuery(ExpArrayQuery::Q_SIZE, args[0]->GetLvalue(), left);
+      else if (!lstrcmpi(name, "ArraySort"))
+        left = new ExpArrayQuery(ExpArrayQuery::Q_SORT, args[0]->GetLvalue(), left);
+    }
   }
 
   if (tokenizer.IsOperator('(')) {

@@ -90,28 +90,63 @@ variable itself; scripts see the same values as before.
    * - ``a = ArrayAdd(a, v)``, ``a[] = v``, ``a = ArrayIns(a, v, i)``, ``a = ArrayDel(a, i)``
      - the whole array, about 4 times
      - one array level is reallocated and its elements are moved, not copied
+   * - ``ArraySize(a)``
+     - the whole array, about 5 times (passing an array to a function copies it)
+     - nothing
+   * - ``b = ArraySort(a)``
+     - the whole array, about 9 times
+     - the sorted result only
+   * - ``a = ArraySort(a)``
+     - the whole array, about 9 times
+     - nothing: the elements are moved to their sorted places
 
-.. list-table:: Measured, one operation, array of 10000 integers (x64, MSVC build)
+.. list-table:: Measured, one operation, before 3.7.7 -> 3.7.7 (x64, MSVC build; µs = microseconds)
    :header-rows: 1
 
-   * - Operation (source)
-     - Before 3.7.7
-     - 3.7.7
+   * - Operation
+     - 10 elements
+     - 100 elements
+     - 1000 elements
+     - 10000 elements
    * - ``y = a[i]``
-     - 0.94 ms
-     - 0.5 µs
+     - 5.4 -> 0.18 µs
+     - 14 -> 0.18 µs
+     - 95 -> 0.18 µs
+     - 940 -> 0.5 µs
    * - ``a = ArraySet(a, v, i)`` / ``a[i] = v``
-     - 1.6 ms
-     - below 2 µs
-   * - ``a = ArraySet(a, v, i, j, k)`` / ``a[i, j, k] = v`` (100 x 10 x 10)
-     - 2.7 ms
-     - 0.4 µs
-   * - ``a = ArrayAdd(a, v)`` / ``a[] = v``, average over 0..10000 elements
-     - 0.88 ms
-     - 30 µs
-   * - ``d = ArraySet(d, v, "key")`` / ``d["key"] = v``, 1000 keys
-     - 1.3 ms
-     - 43 µs (the key search remains)
+     - 6.1 -> 0.2 µs
+     - 20 -> 0.2 µs
+     - 157 -> 0.2 µs
+     - 1600 -> below 2 µs
+   * - ``a = ArrayAdd(a, v)`` / ``a[] = v``, average while the array grows from 0 to n
+     - 5.3 -> 0.23 µs
+     - 13 -> 0.6 µs
+     - 80 -> 3.5 µs
+     - 880 -> 30 µs
+   * - ``d = ArraySet(d, v, "key")`` / ``d["key"] = v``, n keys (the key search remains)
+     - 18 -> 1.5 µs
+     - 134 -> 5.6 µs
+     - 1280 -> 51 µs
+     -
+   * - ``ArraySize(a)``
+     - 4.2 -> 0.16 µs
+     - 15 -> 0.2 µs
+     - 65 -> below 1 µs
+     - 720 -> below 1 µs
+   * - ``b = ArraySort(a)``, shuffled integers
+     - 5.1 -> 0.8 µs
+     - 23 -> 8 µs
+     - 165 -> 87 µs
+     - 2500 -> 1700 µs
+   * - ``a = ArraySort(a)``, shuffled integers (what remains is the sort itself)
+     - 5.0 -> 0.4 µs
+     - 20 -> 4.4 µs
+     - 175 -> 63 µs
+     - 2400 -> 1350 µs
+
+``a = ArraySet(a, v, i, j, k)`` / ``a[i, j, k] = v`` on 100 x 10 x 10 elements: 2.7 ms -> 0.4 µs.
+A loop that reads and sets each element of a 1000 element array took about 0.25 s, now 0.4 ms;
+``while (i < ArraySize(a))`` over 10000 elements spent about 7 s in ``ArraySize`` alone, now nothing.
 
 How it works:
 
@@ -127,13 +162,16 @@ How it works:
    * - ``a[...] = v``, ``a[] = v``
      - the stored array is changed in place. If ``a`` is not in the scope the result goes to (a global
        read inside a function), a copy is changed and stored as a local variable.
-   * - ``a = ArraySet(a, ...)``, ``ArrayAdd``, ``ArrayIns``, ``ArrayDel``, also ``a = a.ArraySet(...)``:
-       the same variable on both sides
+   * - ``ArraySize(a)``, ``ArraySort(a)``, also ``a.ArraySize()``, ``a`` is a variable
+     - read from the stored variable. If ``a`` is not a variable or not an array, or ``ArraySort`` finds
+       mixed types, it is the original call, with the same result or error message.
+   * - ``a = ArraySet(a, ...)``, ``ArrayAdd``, ``ArrayIns``, ``ArrayDel``, ``ArraySort``, also
+       ``a = a.ArraySet(...)``: the same variable on both sides
      - changed in place when the arguments fit the built-in function and the variable is in the
        scope the result goes to. Otherwise the original function call runs, with the same result
        or error message.
    * - any of the above when a plugin or script function with the same name (``ArrayGet``,
-       ``ArraySet``...) exists
+       ``ArraySet``, ``ArraySize``, ``ArraySort``...) or a function variable of that name exists
      - the original function call, unchanged
    * - ``b = ArraySet(a, ...)`` (a different variable)
      - the original function call: ``b`` gets a changed copy, ``a`` stays unchanged
@@ -284,6 +322,9 @@ ArraySize
 Returns the size of the parameter.
 For getting the size of a subarray, pass the inner element.
 
+``ArraySize(a)`` of a variable reads the size of the stored array without copying it (3.7.7), so it can
+be used in a loop condition, e.g. ``while (i < ArraySize(a))``.
+
 ArraySort
 ^^^^^^^^^
 ::
@@ -297,6 +338,9 @@ Different basic types cannot be mixed inside the array, e.g. elements must be al
 Integer and floating point values can be mixed however.
 
 The original array remains untouched.
+
+``a = ArraySort(a)`` (the same variable on both sides) sorts the stored array in place, and
+``b = ArraySort(a)`` sorts from it with one copy, the result (3.7.7). The order is the same as before.
 
 ::
 
