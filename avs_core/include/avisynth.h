@@ -1510,7 +1510,9 @@ public:
 private:
 
   short type;  // 'a'rray, 'c'lip, 'b'ool, 'i'nt, 'f'loat, 's'tring, 'v'oid, fu'n'ction, 'l'ong, 'd'ouble
-  short array_size;
+               // 'A': an array of more than 32767 elements (IsArray, ArraySize, GetType: an array)
+  short array_size; // 'A' (large array): 32767, ArraySize() gives the true size
+  // sizeof(AVSValue): 16 on 64 bit (4 unused bytes before the union), 8 on 32 bit (no spare bytes)
   union {
     IClip* clip;
     bool boolean;
@@ -1574,6 +1576,16 @@ public:
   void            SwapContent(AVSValue& other); // raw swap of the two values: nothing copied, released or freed
   AVSValue*       ArrayDataMutable(); // the elements of an array, nullptr if not an array
   void            ArrayReplaceStorage(AVSValue* new_array, int new_size); // frees the old element storage (with its elements)
+
+  // Array element storage (core only). Up to 32767 elements: type 'a', array_size is the size, as plugins and
+  // the inline C API helpers read it. More: type 'A' (a reader testing type == 'a' sees no array), array_size
+  // 32767, the size in a header element in front of the elements (in storage the core allocated: only 'A' values
+  // are read there). IsArray, ArraySize, GetType and operator[] handle both. Element storage that an owned array
+  // takes over (SetArrayStorage, ArrayReplaceStorage) must come from ArrayStorageNew.
+  static constexpr int ArrayMaxSize = 0x7FFFFFFE; // the size is an int, and one more must not overflow
+  static AVSValue* ArrayStorageNew(int size);
+  static void      ArrayStorageDelete(const AVSValue* elements, bool large); // large: the array had type 'A'
+  void             SetArrayStorage(AVSValue* elements, int size); // this becomes the array: type, size, pointer
 
   // Core only moves (no layout change: plugins and the C API copy through AVS_Linkage as before).
   // The source is left void. noexcept: std::vector<AVSValue> moves its elements when it grows.

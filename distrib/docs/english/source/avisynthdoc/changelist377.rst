@@ -38,11 +38,12 @@ The most important changes since 3.7.6; details in the sections below.
   ``a = ArraySet(a, ...)`` no longer copy the whole array: a read or set on 10 / 100 / 1000 elements took
   5-6 / 14-20 / 95-157 µs, now 0.2 µs; ``ArraySize(a)`` copies nothing, ``a = ArraySort(a)`` sorts in place;
   an array passed to a script function is copied once (before: 13 times), to a built-in or plugin function twice
-  (before: 9 times).
+  (before: 9 times); arrays can have more than 32767 elements.
 - New: UTF-8 scripts with BOM: ``Import`` and ``Eval`` accept them, and their file names and texts are taken as UTF-8
   without ``utf8=true``. See :ref:`script encoding <syntax-script-encoding>`.
 - Plugin authors: Linux/macOS core exports only the C API now, use ``AVS_PLUGIN_EXPORT`` with ``-fvisibility=hidden``;
-  the C API loader moved from the installed headers to the ``FilterSDK/c_loader`` samples.
+  the C API loader moved from the installed headers to the ``FilterSDK/c_loader`` samples. Arrays of more than 32767
+  elements: C plugins read them with the API functions (``avs_get_array_size``...), not the struct fields.
 - Windows packages: the default build is for Windows 10 and later, Windows 7 has its own ``_win7`` installer; the XP
   installer installs its VC++ redistributable now (it never did); no ``DevIL.dll`` in the system folder any more;
   every x86/x64 installer also comes without the bundled VC++ redistributable (``_no_vcredist``).
@@ -91,6 +92,13 @@ Additions, changes
   core-only move of ``AVSValue``, no interface change: plugins receive the same arguments). Per call at
   10 / 100 / 1000 elements: ``f(a)`` 5.9 / 18 / 119 µs -> 4.9 / 4.9 / 15 µs, ``IsArray(a)`` 4.5 / 14 / 76 µs ->
   3.5 / 4.9 / 21 µs, ``b = a`` 0.5 / 3.5 / 32 µs -> 0.2 / 0.9 / 9 µs.
+  Arrays of more than 32767 elements: an array level can have up to 2147483646 elements (memory permitting), the
+  "array size limit (32767)" errors are gone. Up to 32767 elements nothing changes for plugins; a larger array has
+  the internal type ``'A'`` (the size field is 16 bit) and is an array for the interface: C++ ``IsArray``,
+  ``ArraySize``, ``GetType``, ``operator[]`` (C++ plugins need no rebuild), C ``avs_val_is_array``,
+  ``avs_get_array_size``, ``avs_get_array_elt``, ``avs_val_get_type``. Reading the ``AVS_Value`` fields directly
+  (inline ``avs_is_array``, ``avs_array_size``) shows no array. AviSynth 2.5 and pre-V11 C plugins get an error
+  when such an array is passed to them. See :ref:`avs_get_array_size <c_avs_get_array_size>`.
   See :doc:`Arrays <script_ref/script_ref_arrays>`.
 - UTF-8 scripts with BOM: a script file or text that starts with a UTF-8 BOM is a UTF-8 script. ``Import`` (before:
   refused on Windows) and ``Eval`` (before: syntax error, also ``Import`` on Linux/macOS) skip the BOM. In such a script
@@ -458,8 +466,8 @@ Some were found by AddressSanitizer (ASan) builds: memory access outside the fra
 loop. Most need an unusual parameter or input.
 
 - Fix: ``ArrayAdd``, ``ArrayIns`` and ``ArraySet`` with a new dictionary key past 32767 elements stored a negative
-  array size (the size is a 16 bit number): crash at the next use. Now an error: "the array size limit (32767) is
-  reached". Existed since 3.6.0.
+  array size (the size is a 16 bit number): crash at the next use. Now arrays can have more than 32767 elements
+  (see Arrays above). Existed since 3.6.0.
 - Fix: TimeStretch with 17-32 audio channels crashed the host (any ``tempo``, ``rate`` or ``pitch``, unless
   ``aa=0``): SoundTouch's anti-alias filter wrote past a stack buffer of 16 channels. Fixed upstream in
   SoundTouch 2.4.1, which the release builds use now. More than 32 channels (the SoundTouch limit): a clear

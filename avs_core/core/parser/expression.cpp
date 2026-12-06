@@ -846,12 +846,12 @@ static int Resize(AVSValue& arr, int pos, int delta, AVSValue* in, AVSValue* out
 {
   const int size = arr.ArraySize();
   const int new_size = size + delta;
-  if (new_size > 32767) { // AVSValue::array_size is a short
+  if (new_size > AVSValue::ArrayMaxSize) {
     err.size = size;
     return err.code = AE_SIZE_LIMIT;
   }
   AVSValue* old = arr.ArrayDataMutable();
-  AVSValue* fresh = new AVSValue[new_size];
+  AVSValue* fresh = AVSValue::ArrayStorageNew(new_size);
   if (delta > 0) {
     for (int j = 0; j < pos; j++) fresh[j].SwapContent(old[j]);
     fresh[pos].SwapContent(*in);
@@ -921,7 +921,7 @@ static int ArrayQueryFn(AVSValue& var, void* p)
   // the result is the only copy: built in place, as AVSValue(elements, size) would copy each element again
   AVSValue result(nullptr, 0);
   if (size > 0) {
-    AVSValue* sorted = new AVSValue[size];
+    AVSValue* sorted = AVSValue::ArrayStorageNew(size);
     for (int i = 0; i < size; i++)
       sorted[i] = *order[i].first;
     result.ArrayReplaceStorage(sorted, size);
@@ -958,7 +958,7 @@ static int ArrayModifyFn(AVSValue& var, void* p)
     if (size == 0)
       return AE_OK;
     AVSValue* old = var.ArrayDataMutable();
-    AVSValue* sorted = new AVSValue[size];
+    AVSValue* sorted = AVSValue::ArrayStorageNew(size);
     for (int i = 0; i < size; i++)
       sorted[i].SwapContent(old[order[i].second]);
     var.ArrayReplaceStorage(sorted, size); // the old storage holds only emptied values now
@@ -1208,7 +1208,7 @@ AVSValue ExpArrayModify::Evaluate(IScriptEnvironment* env)
   case AE_DICT_FORMAT:
     env->ThrowError("Script error: array element assignment: '%s': a key lookup needs an array of [string, any] elements", name);
   case AE_SIZE_LIMIT:
-    env->ThrowError("Script error: array element assignment: '%s': the array size limit (32767) is reached", name);
+    env->ThrowError("Script error: array element assignment: '%s': the array size limit (%d) is reached", name, AVSValue::ArrayMaxSize);
   default:
     env->ThrowError("Script error: array element assignment: '%s': an index must be an integer or a string", name);
   }

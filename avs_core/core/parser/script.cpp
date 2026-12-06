@@ -3027,8 +3027,8 @@ AVSValue ArrayIns(AVSValue args, void* user_data, IScriptEnvironment* env)
     mode == INSERT && index_count == 1 ? orig_size + 1 :
     orig_size; // replace and recursive other cases
 
-  if (new_size > 32767) // AVSValue::array_size is a short
-    env->ThrowError("%s: the array size limit (32767) is reached", funcname);
+  if (new_size > AVSValue::ArrayMaxSize)
+    env->ThrowError("%s: the array size limit (%d) is reached", funcname, AVSValue::ArrayMaxSize);
 
   std::vector<AVSValue> new_val(new_size);
 
@@ -3159,8 +3159,8 @@ AVSValue ArraySetByKey(AVSValue args, void* user_data, IScriptEnvironment* env)
   // Have to copy the original array even when replacing an existing value,
   // we cannot modify the original array in place.
   const int new_size = (found >= 0) ? size : size + 1;
-  if (new_size > 32767) // AVSValue::array_size is a short
-    env->ThrowError("%s: the array size limit (32767) is reached", funcname);
+  if (new_size > AVSValue::ArrayMaxSize)
+    env->ThrowError("%s: the array size limit (%d) is reached", funcname, AVSValue::ArrayMaxSize);
   std::vector<AVSValue> new_val(new_size);
   for (int i = 0; i < size; i++)
     new_val[i] = args[0][i]; // avs+: automatic deep copy

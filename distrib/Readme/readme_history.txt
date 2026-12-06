@@ -9,13 +9,18 @@ For online documentation check https://avisynthplus.readthedocs.io/en/latest/
 Actual:
 https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/changelist377.html
 
-20261205 3.7.6.r5112 (pre 3.7.7)
+20261206 3.7.6.r5114 (pre 3.7.7)
 --------------------------------
 All changes since r5111, in short (details: "3.7.7 development" below):
 - Arrays passed to functions are no longer copied over and over: to a script function 13 whole-array copies per
   call, now 1 (the variable read); to a built-in or plugin function 9, now 2; b = a 5, now 1. Per call at
   10 / 100 / 1000 elements: f(a) 5.9 / 18 / 119 us -> 4.9 / 4.9 / 15 us, IsArray(a) 4.5 / 14 / 76 us ->
   3.5 / 4.9 / 21 us. A core-only AVSValue move, no interface change: plugins receive the same arguments.
+- Arrays can have more than 32767 elements per level (up to 2147483646, memory permitting; before: an error
+  since r5024, a crash before that). Plugins see such arrays through the API: C++ plugins (IsArray, ArraySize,
+  operator[] through AVS_Linkage) without a rebuild, C plugins with avs_val_is_array, avs_get_array_size,
+  avs_get_array_elt (V11). Reading the AVS_Value fields directly (inline avs_is_array, avs_array_size) shows
+  no array. AviSynth 2.5 and pre-V11 C plugins get an error when such an array is passed to them.
 
 20261205 3.7.6.r5111 (pre 3.7.7)
 --------------------------------
@@ -204,8 +209,8 @@ Additions, changes:
   - ArraySize(a) and ArraySort(a) of a variable (also a.ArraySize()) read the stored array: ArraySize copies
     nothing, ArraySort only its result. Passing an array to a built-in function copied it 9 times (the variable
     read, the argument list, Invoke, see "Function calls" below), so even ArraySize was O(n):
-    while (i < ArraySize(a)) over 10000 elements spent about 7 s in ArraySize alone. a = ArraySort(a) (also global g = ArraySort(g)) sorts the stored array in
-    place: the elements are moved to their places, nothing is copied. The order is the one of ArraySort (same
+    while (i < ArraySize(a)) over 10000 elements spent about 7 s in ArraySize alone.
+    a = ArraySort(a) (also global g = ArraySort(g)) sorts the stored array in place: the elements are moved to their places, nothing is copied. The order is the one of ArraySort (same
     code, ArraySortOrder); mixed types, a non-array or a non-variable run the original call (same messages).
   The stored array has no other owner (every copy is a deep copy), so the in-place change is visible only through
   the variable; global variables are changed under the variable table lock (ScriptClip under Prefetch).
@@ -255,6 +260,27 @@ Additions, changes:
     b = ArrayAdd(a, 1)                  6.6 -> 4.4 us     22 -> 7.9 us    161 -> 38 us
   A call itself costs about 5 us: with 10 elements an array argument makes a call 15-35% quicker, from about
   100 elements on its cost no longer grows with the array size.
+  Arrays of more than 32767 elements (r5114): an array level can have up to 2147483646 elements (memory
+  permitting: 16 bytes per element on 64 bit, 8 bytes on 32 bit, where long and double are stored behind a
+  pointer); the "array size limit (32767) is reached" errors of a[] = v, ArrayAdd,
+  ArrayIns and ArraySet are gone. The size member of AVSValue / AVS_Value is a 16 bit short, and the layout
+  cannot change (plugins hold values by value; 32 bit builds have no spare bytes), so:
+  - up to 32767 elements nothing changes: type 'a', array_size is the size;
+  - more: type 'A', array_size 32767, the size is an int in a header element in front of the elements, in
+    storage the core allocated. Only 'A' values are read there, and only the core makes them: an array a C
+    plugin builds in its own memory (avs_new_value_array) is never read outside its buffer.
+  The interface reports 'A' as an array: IsArray, ArraySize, GetType (VALUE_TYPE_ARRAY), operator[] and copying
+  in C++ (through AVS_Linkage, so C++ plugins handle large arrays without a rebuild); avs_val_is_array,
+  avs_get_array_size, avs_get_array_elt, avs_val_get_type in C (V11). Code that reads the fields directly (the
+  inline avs_is_array and avs_array_size, a cast of the C++ object) sees no array. A plugin that works with
+  arrays uses the API functions. avs_get_array_elt (API) tested the type field itself, it sees 'A' now.
+  Plugins built for an older interface (AviSynth 2.5, C before V11) read arrays only through the fields: an
+  array of more than 32767 elements passed to them is an error ("An array of more than 32767 elements cannot
+  be passed to a plugin built for an older interface"), as an argument, an Invoke result or a GetVar value,
+  where the core already narrows long and double for them. Invoke25 uses the same conversion now, and the C
+  avs_get_var_try catches the error (before: no try, an error from the core went through the C boundary).
+  Before 3.7.4 (V11) the C interface had no deep copied arrays at all: avs_copy_value copied the struct only,
+  avs_release_value did not free arrays, and there were no API getters.
 - UTF-8 scripts with BOM: a script file or text that starts with a UTF-8 BOM (EF BB BF) is a UTF-8 script.
   Before, Import refused it on Windows ("UTF-8 source files with BOM are not supported, re-save script with ANSI
   or UTF8 w/o BOM encoding!"); on Linux/macOS, and in Eval on every OS, the BOM was a syntax error (non-ASCII byte
@@ -996,8 +1022,8 @@ Bugfixes, crash or hang on unusual parameters or input:
   loop. Most need an unusual parameter or input.
 - Fix: ArrayAdd, ArrayIns and ArraySet with a new dictionary key past 32767 elements stored a negative array size
   (AVSValue::array_size is a short, the constructor cast the int size): crash at the next use, e.g. ArraySize or
-  reading an element. Now an error: "ArrayAdd: the array size limit (32767) is reached"; the new a[] = v gives
-  the same limit. Existed since 3.6.0.
+  reading an element. Test builds r5024-r5111: an error ("the array size limit (32767) is reached"); since r5114
+  such arrays work (see "Arrays of more than 32767 elements" above). Existed since 3.6.0.
 - Fix: TimeStretch with 17-32 audio channels crashed the host (stack buffer overflow, 0xC0000409), with any
   tempo, rate or pitch: SoundTouch's anti-alias filter (FIRFilter::evaluateFilterMulti, the C routine for 3 or
   more channels) summed into a stack array of 16 while SOUNDTOUCH_MAX_CHANNELS is 32. The samples pass the rate

@@ -59,7 +59,10 @@ Rules:
   ``a[2, 3] = a[3]`` work: the right side is a copy.
 - Inside a function, a variable that exists only in the global scope is copied into a local variable,
   exactly as ``a = ArraySet(a, ...)`` does. ``global a[i] = v`` changes the global one.
-- The array size limit is 32767 elements per level.
+- An array level can have up to 2147483646 elements (max signed 32 bit - 1) (before 3.7.7: 32767); in
+  practice memory is the limit: 16 bytes per element on 64 bit, 8 bytes on 32 bit (plus the strings, clips
+  and inner arrays the elements point to). Plugins see arrays of more than 32767 elements only through the
+  API functions, see :ref:`avs_get_array_size <c_avs_get_array_size>`.
 
 Speed: reading and writing elements without copying the array
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

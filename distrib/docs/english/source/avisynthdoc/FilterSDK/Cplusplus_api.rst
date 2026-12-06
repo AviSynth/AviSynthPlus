@@ -2945,6 +2945,12 @@ despite the rather pessimistic "never be supported" note.
       VALUE_TYPE_ARRAY = 'a'
     };
 
+``GetType`` returns only these values. An array of more than 32767 elements (3.7.7) is ``VALUE_TYPE_ARRAY``
+as well, although the core stores it with an internal type letter ``'A'`` (the size does not fit the 16 bit
+size member). ``IsArray``, ``ArraySize``, ``operator[]`` and copying handle such arrays; only code that reads
+the private members directly (a cast of the object, or a header with inline member bodies, e.g. 2.5) sees
+the ``'A'`` letter and no array.
+
 
 .. _cplusplus_avsvalueasfunction:
 

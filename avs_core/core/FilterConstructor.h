@@ -8,7 +8,8 @@
 // long and double converted in place to 32 bit int and float. deep: array elements as well (pre-V11 C)
 void ArgsTo32bit(AVSValue& args, bool deep);
 // The same for a single value (e.g. avs_invoke results)
-void ValueTo32bit(AVSValue& v, bool deep);
+// Both throw AvisynthError for an array of more than 32767 elements, which these plugins cannot read.
+void ValueToCompat32bitNoLargeArrays(AVSValue& v, bool deep);
 
 class FilterConstructor
 {

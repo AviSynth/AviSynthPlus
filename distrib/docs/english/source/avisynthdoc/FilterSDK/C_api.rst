@@ -2425,6 +2425,15 @@ avs_get_array_size
 Returns the number of elements of an array value. Nothing to release.
 Call it on array values only (``avs_val_is_array``); a non-array value returns 1, but debug builds assert.
 
+Arrays of more than 32767 elements (3.7.7): only the API functions see them as arrays. Their ``type`` field is
+``'A'`` and their ``array_size`` field is 32767 (it is a 16 bit number), so the inline ``avs_is_array`` and
+``avs_array_size``, and any code reading the fields, do not see an array. A plugin that works with arrays
+uses ``avs_val_is_array``, ``avs_get_array_size``, ``avs_get_array_elt`` and ``avs_val_get_type``.
+Up to 32767 elements nothing changed: ``type`` is ``'a'`` and ``array_size`` is the size.
+A plugin built for an interface before V11 (and an AviSynth 2.5 plugin) cannot read such an array at all:
+passing one to it, as an argument, an ``avs_invoke`` result or a variable (``avs_get_var``), is an error
+("An array of more than 32767 elements cannot be passed to a plugin built for an older interface").
+
 .. _c_avs_val_defined:
 
 avs_val_defined
@@ -2505,7 +2514,9 @@ v14. Returns the type of the value as one of the ``AVS_VALUE_TYPE_xxx`` constant
     AVS_VALUE_TYPE_ARRAY = 'a',     // array of AVS_Value
     AVS_VALUE_TYPE_ERROR = 'e'      // error message string, C interface only
 
-Use it instead of reading the ``type`` field of ``AVS_Value`` directly.
+Use it instead of reading the ``type`` field of ``AVS_Value`` directly. An array of more than 32767 elements
+(3.7.7) is ``AVS_VALUE_TYPE_ARRAY`` here, although its ``type`` field is ``'A'``: see
+:ref:`avs_get_array_size <c_avs_get_array_size>`.
 
 .. _c_avs_prop_get_int_saturated:
 

@@ -1525,28 +1525,28 @@ public:
   AVSValue __stdcall GetVar25(const char* name)
   {
     AVSValue val = GetVar(name);
-    ValueTo32bit(val, false);
+    ValueToCompat32bitNoLargeArrays(val, false);
     return val;
   }
 
   AVSValue __stdcall GetVarDef25(const char* name, const AVSValue& def)
   {
     AVSValue val = GetVarDef(name, def);
-    ValueTo32bit(val, false);
+    ValueToCompat32bitNoLargeArrays(val, false);
     return val;
   }
 
   AVSValue __stdcall GetVarPreV11C(const char* name)
   {
     AVSValue val = GetVar(name);
-    ValueTo32bit(val, true);
+    ValueToCompat32bitNoLargeArrays(val, true);
     return val;
   }
 
   AVSValue __stdcall GetVarDefPreV11C(const char* name, const AVSValue& def)
   {
     AVSValue val = GetVarDef(name, def);
-    ValueTo32bit(val, true);
+    ValueToCompat32bitNoLargeArrays(val, true);
     return val;
   }
 
@@ -1554,7 +1554,7 @@ public:
   {
     if (!GetVarTry(name, val))
       return false;
-    ValueTo32bit(*val, true);
+    ValueToCompat32bitNoLargeArrays(*val, true);
     return true;
   }
 
@@ -1957,11 +1957,9 @@ public:
     if (!success)
       throw NotFound();
 
-    // 2.5 plugins don't know about long and double types.
-    if (result.GetType() == AvsValueType::VALUE_TYPE_LONG) // real 64 bit integer
-      result = result.AsInt();
-    else if (result.GetType() == AvsValueType::VALUE_TYPE_DOUBLE) // real 64 bit double
-      result = result.AsFloatf();
+    // 2.5 plugins don't know about long and double types (top level, as GetVar25), nor arrays
+    // of more than 32767 elements (an error)
+    ValueToCompat32bitNoLargeArrays(result, false);
 
     return result;
   }
@@ -1988,8 +1986,8 @@ public:
     // Only C callers get here (pre-V11 C plugin, or C host requesting a version below 11):
     // they reach the elements without an API call, the old avisynth_c.h inline avs_array_elt
     // reads v.d.array[index] directly.
-    // Converted in place, result is our own deep copied value (see ValueTo32bit).
-    ValueTo32bit(result, true);
+    // Converted in place, result is our own deep copied value (see ValueToCompat32bitNoLargeArrays).
+    ValueToCompat32bitNoLargeArrays(result, true);
     return result;
   }
 

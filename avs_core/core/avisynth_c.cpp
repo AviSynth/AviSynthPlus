@@ -1141,7 +1141,8 @@ const AVS_Value * AVSC_CC avs_get_as_array(AVS_Value v) { return v.d.array; }
 extern "C"
 AVS_Value AVSC_CC avs_get_array_elt(AVS_Value v, int index) 
 { // just a dumb data copy, no ref counting, no resource handling
-  return avs_is_array(v) ? v.d.array[index] : v;
+  // IsArray: also an array of more than 32767 elements (type 'A'), which the inline avs_is_array does not see
+  return ((const AVSValue*)&v)->IsArray() ? v.d.array[index] : v;
 }
 extern "C"
 int AVSC_CC avs_get_array_size(AVS_Value v) { return ((AVSValue*)&v)->ArraySize(); }
@@ -1798,10 +1799,15 @@ int AVSC_CC avs_get_var_try(AVS_ScriptEnvironment * p, const char* name, AVS_Val
 {
   p->error = 0;
   AVSValue v0;
-  const bool success = p->env->GetVarTry(name, &v0);
-  if (success) {
-    new ((AVSValue*)val) AVSValue(v0);
-    return 1;
+  try {
+    // a pre-V11 C plugin: the value is converted for it, an array it cannot read is an error (ValueToCompat32bitNoLargeArrays)
+    if (p->env->GetVarTry(name, &v0)) {
+      new ((AVSValue*)val) AVSValue(v0);
+      return 1;
+    }
+  }
+  catch (const AvisynthError& err) {
+    p->error = err.msg;
   }
   return 0;
 }

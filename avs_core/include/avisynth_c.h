@@ -1187,7 +1187,10 @@ typedef struct AVS_Value AVS_Value;
 struct AVS_Value {
   short type;  // 'a'rray, 'c'lip, 'b'ool, 'i'nt, 'f'loat, 'd'ouble, 's'tring, 'v'oid, or 'l'ong, or fu'n'ction
                // for some function 'e'rror
-  short array_size;
+               // 'A': an array of more than 32767 elements (made by the core). Only the API sees it as an
+               // array: avs_val_is_array, avs_get_array_size, avs_get_array_elt, avs_val_get_type
+  short array_size; // 'A': 32767, not the size
+  // sizeof(AVS_Value): 16 on 64 bit (4 unused bytes before the union), 8 on 32 bit (no spare bytes)
   union {
     void * clip; // do not use directly, use avs_take_clip
     char boolean;
@@ -1248,6 +1251,8 @@ AVSC_INLINE int avs_is_float(AVS_Value v) { return v.type == 'd' || v.type == 'f
 // v11: new: for strict 64-bit 'long' content only
 AVSC_INLINE int avs_is_floatf_strict(AVS_Value v) { return v.type == 'f'; }
 AVSC_INLINE int avs_is_string(AVS_Value v) { return v.type == 's'; }
+// Arrays of more than 32767 elements (type 'A') are not arrays for the inline avs_is_array and avs_array_size:
+// use avs_val_is_array and avs_get_array_size
 AVSC_INLINE int avs_is_array(AVS_Value v) { return v.type == 'a'; }
 AVSC_INLINE int avs_is_error(AVS_Value v) { return v.type == 'e'; }
 // Intentionally no inline for function type, use the API

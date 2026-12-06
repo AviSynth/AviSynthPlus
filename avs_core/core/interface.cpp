@@ -906,14 +906,13 @@ AVSValue::AVSValue(const AVSValue& a, int size)          { CONSTRUCTOR8(&a, size
 AVSValue::AVSValue(const AVSValue* a, int size)          { CONSTRUCTOR8(a, size); }
 void AVSValue::CONSTRUCTOR8(const AVSValue* a, int size)
 {
-  type = 'a';
   if (a == nullptr || size < 0)
-    size = 0; // no source elements: empty array, array_size must match the allocation
-  array_size = (short)size;
-  array = new AVSValue[size]; // even for size = 0 a valid ptr is given
+    size = 0; // no source elements: empty array, the size must match the allocation
+  AVSValue* elements = ArrayStorageNew(size); // even for size = 0 a valid ptr is given
   for (int i = 0; i < size; i++) {
-    const_cast<AVSValue*>(array)[i].Assign(&a[i], true); // init from source
+    elements[i].Assign(&a[i], true); // init from source
   }
+  SetArrayStorage(elements, size); // traditional 'short' size to max 32767, array internal type to 'a'/'A'
 }
 
 AVSValue::AVSValue(const AVSValue& v)                    { CONSTRUCTOR9(v); }
@@ -955,7 +954,7 @@ void AVSValue::DESTRUCTOR()
   }
 #endif
   if (IsArray() && array) {
-    delete[] array; // calls AVSValue destructors for all elements
+    ArrayStorageDelete(array, type == 'A'); // calls AVSValue destructors for all elements
     array = nullptr;
   }
 }
@@ -966,7 +965,7 @@ void AVSValue::MarkArrayAsNonDeepCopy()
   // to prevent destructor from freeing up the allocated array 
   // and its elements.
   // Set just before releasing AVSValue.
-  if (type == 'a')
+  if (IsArray())
   {
     type = 'v';
     array_size = 0;
@@ -997,7 +996,7 @@ bool AVSValue::IsLongStrict() const { return type == 'l'; }
 bool AVSValue::IsFloat() const { return type == 'd' || type == 'f' || type == 'i' || type == 'l'; }
 bool AVSValue::IsFloatfStrict() const { return type == 'f'; }
 bool AVSValue::IsString() const { return type == 's'; }
-bool AVSValue::IsArray() const { return type == 'a'; }
+bool AVSValue::IsArray() const { return type == 'a' || type == 'A'; } // 'A': more than 32767 elements
 bool AVSValue::IsFunction() const { return type == 'n'; }
 
 PClip AVSValue::AsClip() const { _ASSERTE(IsClip()); return IsClip()?clip:0; }
@@ -1100,12 +1099,16 @@ const char* AVSValue::AsString(const char* def) const { return AVSValue::AsStrin
 
 PFunction AVSValue::AsFunction() const { _ASSERTE(IsFunction()); return IsFunction() ? function : 0; }
 
-int AVSValue::ArraySize() const { _ASSERTE(IsArray()) ; return IsArray() ? array_size : 1; }
+int AVSValue::ArraySize() const {
+  _ASSERTE(IsArray());
+  // 'A': the size is in the header element in front of the elements (see ArrayStorageNew)
+  return type == 'a' ? array_size : type == 'A' ? array[-1].integer : 1;
+}
 
 const AVSValue& AVSValue::operator[](int index) const     { return OPERATOR_INDEX(index); }
 const AVSValue& AVSValue::OPERATOR_INDEX(int index) const {
-  _ASSERTE(IsArray() && index>=0 && index<array_size);
-  return (IsArray() && index>=0 && index<array_size) ? array[index] : *this;
+  _ASSERTE(IsArray() && index>=0 && index<ArraySize());
+  return (IsArray() && index>=0 && index<ArraySize()) ? array[index] : *this;
 }
 
 // This Assign can deep-copy array elements
@@ -1128,6 +1131,7 @@ void AVSValue::Assign2(const AVSValue* src, bool init, bool no_deep_arrays) {
   const bool shouldReleaseClip = !init && IsClip() && clip;
   const bool shouldReleaseFunction = !init && IsFunction() && function;
   const bool shouldReleaseArray = !init && IsArray() && array && !no_deep_arrays;
+  const bool releaseLargeArray = type == 'A';
 #if !(UINTPTR_MAX >= 0xffffffffffffffff)
   const bool shouldReleaseDouble = !init && type == 'd' && double_pt_ptr;
   const bool shouldReleaseLong = !init && type == 'l' && longlong_ptr;
@@ -1145,8 +1149,10 @@ void AVSValue::Assign2(const AVSValue* src, bool init, bool no_deep_arrays) {
     // If an existing array were freed before this point, it would break the
     // value = value[x] case where the source value[x] is not an array.
     // Even for size == 0, this returns a valid pointer.
-    AVSValue* tmp = new AVSValue[array_size];
-    for (int i = 0; i < array_size; i++)
+    // type and array_size are src's already; ArrayStorageNew writes the size header of an 'A' array.
+    const int size = src->ArraySize();
+    AVSValue* tmp = ArrayStorageNew(size);
+    for (int i = 0; i < size; i++)
       tmp[i].Assign(&src->array[i], true); // init from source
     array = tmp;
   }
@@ -1173,7 +1179,7 @@ void AVSValue::Assign2(const AVSValue* src, bool init, bool no_deep_arrays) {
   if (shouldReleaseFunction)
     ((IFunction*)prev_pointer_to_release)->Release();
   if (shouldReleaseArray)
-    delete[](AVSValue*)(prev_pointer_to_release);
+    ArrayStorageDelete((const AVSValue*)prev_pointer_to_release, releaseLargeArray);
   // deallocates former array memory + calls destructor of AVSValue elements
 #if !(UINTPTR_MAX >= 0xffffffffffffffff)
   if (shouldReleaseDouble)
@@ -1183,7 +1189,7 @@ void AVSValue::Assign2(const AVSValue* src, bool init, bool no_deep_arrays) {
 #endif
 }
 
-AvsValueType AVSValue::GetType() const { return (AvsValueType)type; }
+AvsValueType AVSValue::GetType() const { return type == 'A' ? VALUE_TYPE_ARRAY : (AvsValueType)type; }
 
 void AVSValue::SwapContent(AVSValue& other) {
   std::swap(type, other.type);
@@ -1195,15 +1201,42 @@ void AVSValue::SwapContent(AVSValue& other) {
 }
 
 AVSValue* AVSValue::ArrayDataMutable() {
-  // the elements were allocated by new AVSValue[] (Assign2, CONSTRUCTOR8), they are not const objects
+  // the elements were allocated by ArrayStorageNew (Assign2, CONSTRUCTOR8...), they are not const objects
   return IsArray() ? const_cast<AVSValue*>(array) : nullptr;
 }
 
 void AVSValue::ArrayReplaceStorage(AVSValue* new_array, int new_size) {
-  _ASSERTE(IsArray() && new_size >= 0 && new_size <= 32767);
-  delete[] const_cast<AVSValue*>(array);
-  array = new_array;
-  array_size = (short)new_size;
+  _ASSERTE(IsArray() && new_size >= 0);
+  ArrayStorageDelete(array, type == 'A');
+  SetArrayStorage(new_array, new_size);
+}
+
+// Element storage of an owned array. More than 32767 elements (type 'A'): one more element in front of them,
+// an int holding the size (array_size is a short). Only values of type 'A' are read there, and only the core
+// makes them: an array a plugin built in its own memory ('a', avs_new_value_array) is never read outside it.
+AVSValue* AVSValue::ArrayStorageNew(int size) {
+  if (size < 0)
+    size = 0;
+  if (size <= 32767)
+    return new AVSValue[size]; // even for size = 0 a valid ptr is given
+  AVSValue* block = new AVSValue[(size_t)size + 1];
+  block[0].type = 'i';
+  block[0].integer = size;
+  return block + 1;
+}
+
+void AVSValue::ArrayStorageDelete(const AVSValue* elements, bool large) {
+  if (elements)
+    delete[] (large ? elements - 1 : elements); // calls the destructors of the elements (and of the header)
+}
+
+void AVSValue::SetArrayStorage(AVSValue* elements, int size) {
+  // elements: from ArrayStorageNew(size). Plugins and the inline C API helpers read type and array_size directly:
+  // up to 32767 elements they are as always, above that the type is 'A' (no array for them) and array_size capped
+  _ASSERTE(size >= 0);
+  type = size <= 32767 ? 'a' : 'A';
+  array_size = (short)(size <= 32767 ? size : 32767);
+  array = elements;
 }
 
 AVSValue::AVSValue(AVSValue&& other) noexcept {
@@ -1226,13 +1259,11 @@ AVSValue& AVSValue::operator=(AVSValue&& other) noexcept {
 AVSValue AVSValue::ArrayFromMoved(AVSValue* src, int size) {
   if (src == nullptr || size < 0)
     size = 0; // as CONSTRUCTOR8
-  AVSValue* elements = new AVSValue[size];
+  AVSValue* elements = ArrayStorageNew(size);
   for (int i = 0; i < size; i++)
     elements[i] = std::move(src[i]);
   AVSValue result;
-  result.type = 'a';
-  result.array_size = (short)size;
-  result.array = elements;
+  result.SetArrayStorage(elements, size);
   return result;
 }
 

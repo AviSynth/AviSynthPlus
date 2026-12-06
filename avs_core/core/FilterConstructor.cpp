@@ -39,7 +39,10 @@ FilterConstructor::FilterConstructor(IScriptEnvironment2 * env,
 // Changing the elements is safe: funcArgs is a private copy, the caller's arrays stay untouched.
 // deep: array elements as well, at any depth (pre-V11 C plugins). Not for 2.5 plugins, which
 // do not know deep copied arrays.
-void ValueTo32bit(AVSValue& v, bool deep)
+// An array of more than 32767 elements (type 'A') is an error: these plugins read arrays only through
+// the struct fields (type 'a', the 16 bit array_size), they cannot see it. Checked where the
+// conversion looks: the top level, and with deep the elements at any depth.
+void ValueToCompat32bitNoLargeArrays(AVSValue& v, bool deep)
 {
   switch (v.GetType()) {
   case AvsValueType::VALUE_TYPE_LONG:
@@ -49,11 +52,14 @@ void ValueTo32bit(AVSValue& v, bool deep)
     v = v.AsFloatf();
     break;
   case AvsValueType::VALUE_TYPE_ARRAY:
+    if (v.ArraySize() > 32767)
+      throw AvisynthError("An array of more than 32767 elements cannot be passed to a plugin built for an older "
+        "interface (AviSynth 2.5, or a C plugin before V11): it reads arrays of at most 32767 elements.");
     if (deep) {
       // operator[] returns a const reference to the stored element. const_cast keeps it a reference:
       // the elements are not const objects (allocated by new AVSValue[] in Assign2).
       for (int i = 0; i < v.ArraySize(); i++)
-        ValueTo32bit(const_cast<AVSValue&>(v[i]), true);
+        ValueToCompat32bitNoLargeArrays(const_cast<AVSValue&>(v[i]), true);
     }
     break;
   default:
@@ -65,7 +71,7 @@ void ValueTo32bit(AVSValue& v, bool deep)
 void ArgsTo32bit(AVSValue& args, bool deep)
 {
   for (int i = 0; i < args.ArraySize(); i++)
-    ValueTo32bit(const_cast<AVSValue&>(args[i]), deep);
+    ValueToCompat32bitNoLargeArrays(const_cast<AVSValue&>(args[i]), deep);
 }
 
 AVSValue FilterConstructor::InstantiateFilter(bool last_use) const
