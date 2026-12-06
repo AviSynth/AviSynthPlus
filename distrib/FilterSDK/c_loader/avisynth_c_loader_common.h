@@ -62,6 +62,17 @@ extern int dl_iterate_phdr(int (*callback)(struct dl_phdr_info*, size_t, void*),
 #endif
 
 // The list of all C API functions: X(name), grouped by the interface version they appeared in.
+// V15 functions: only with an avisynth_c.h from V15 on (an older header has no types for them;
+// AVISYNTH_INTERFACE_VERSION is an enum, the preprocessor cannot test it)
+#if defined(AVSC_HEADER_INTERFACE_VERSION) && AVSC_HEADER_INTERFACE_VERSION >= 15
+#define AVSC_LOADER_FUNCTIONS_V15(X) \
+  /* V15: 16 bit float samples */ \
+  X(avs_is_float16) \
+  X(avs_is_float_sample)
+#else
+#define AVSC_LOADER_FUNCTIONS_V15(X)
+#endif
+
 #define AVSC_LOADER_FUNCTIONS(X) \
   /* V3: AviSynth 2.5 */ \
   X(avs_add_function) \
@@ -245,7 +256,8 @@ extern int dl_iterate_phdr(int (*callback)(struct dl_phdr_info*, size_t, void*),
   X(avs_invoke3_try) \
   X(avs_create_map) \
   X(avs_free_map) \
-  X(avs_apply_message)
+  X(avs_apply_message) \
+  AVSC_LOADER_FUNCTIONS_V15(X)
 
 // The V8/V9 frame property functions: has_frame_props requires V9 and all of these (none has a fallback).
 // The version alone is not enough: Win32 (x86) 3.7.1 is V9, but exports them only with decorated names
@@ -603,6 +615,9 @@ AVSC_LOADER_INLINE void AVSC_CC avs_loader_fallback_set_channel_mask(const AVS_V
 // classic AviSynth 2.6: 8 bit formats only
 AVSC_LOADER_INLINE int AVSC_CC avs_loader_fallback_component_size(const AVS_VideoInfo* p) { (void)p; return 1; }
 AVSC_LOADER_INLINE int AVSC_CC avs_loader_fallback_bits_per_component(const AVS_VideoInfo* p) { (void)p; return 8; }
+// before V15 the only float samples are 32 bit
+AVSC_LOADER_INLINE int AVSC_CC avs_loader_fallback_is_float_sample(const AVS_VideoInfo* p)
+{ return (p->pixel_type & AVS_CS_PLANAR) && (p->pixel_type & AVS_CS_SAMPLE_BITS_MASK) == AVS_CS_SAMPLE_BITS_32; }
 AVSC_LOADER_INLINE int AVSC_CC avs_loader_fallback_num_components(const AVS_VideoInfo* p)
 {
   switch (p->pixel_type) {
@@ -662,6 +677,7 @@ AVSC_LOADER_INLINE void AVSC_CC avs_loader_fallback_set_to_long(AVS_Value* v, in
 //   avs_component_size: 1, avs_bits_per_component: 8, avs_num_components: from the pixel type.
 //   avs_is_yuva, avs_is_planar_rgb(a), avs_is_rgb48/64, avs_is_440, avs_is_410, avs_is_ya, the
 //   deprecated avs_is_yuv4xxp16, avs_is_yuv4xxps, avs_is_y16, avs_is_y32: false.
+//   V15 avs_is_float16: false (no 16 bit float before V15); avs_is_float_sample: 32 bit float samples.
 //   V10.1 channel mask: avs_is_channel_mask_known false, avs_get_channel_mask 0,
 //   avs_set_channel_mask does nothing.
 // - AVS_Value, V11 functions on V3..V10: avs_val_defined, avs_val_is_xxx, avs_get_as_xxx,
@@ -682,6 +698,14 @@ AVSC_LOADER_INLINE void AVSC_CC avs_loader_fallback_set_to_long(AVS_Value* v, in
 // - ALIAS(name, older): the older function if name is missing, or avs_loader_fallback_false where
 //   the older one is missing too
 // - ALIAS_IF_EXISTS(name, older): the older function if name is missing and the older one exists
+#if defined(AVSC_HEADER_INTERFACE_VERSION) && AVSC_HEADER_INTERFACE_VERSION >= 15
+#define AVSC_LOADER_FALLBACKS_V15(FALLBACK) \
+  FALLBACK(avs_is_float16, avs_loader_fallback_false) \
+  FALLBACK(avs_is_float_sample, avs_loader_fallback_is_float_sample)
+#else
+#define AVSC_LOADER_FALLBACKS_V15(FALLBACK)
+#endif
+
 #define AVSC_LOADER_FALLBACKS(FALLBACK, ALIAS, ALIAS_IF_EXISTS) \
   ALIAS(avs_is_444, avs_is_yv24) \
   ALIAS(avs_is_422, avs_is_yv16) \
@@ -707,6 +731,7 @@ AVSC_LOADER_INLINE void AVSC_CC avs_loader_fallback_set_to_long(AVS_Value* v, in
   FALLBACK(avs_is_440, avs_loader_fallback_false) \
   FALLBACK(avs_is_410, avs_loader_fallback_false) \
   FALLBACK(avs_is_ya, avs_loader_fallback_false) \
+  AVSC_LOADER_FALLBACKS_V15(FALLBACK) \
   FALLBACK(avs_is_channel_mask_known, avs_loader_fallback_is_channel_mask_known) \
   FALLBACK(avs_get_channel_mask, avs_loader_fallback_get_channel_mask) \
   FALLBACK(avs_set_channel_mask, avs_loader_fallback_set_channel_mask) \

@@ -1707,7 +1707,25 @@ static const std::map<int, std::string> pixel_format_table =
   {VideoInfo::CS_YA12, "YA12"},
   {VideoInfo::CS_YA14, "YA14"},
   {VideoInfo::CS_YA16, "YA16"},
-  {VideoInfo::CS_YAS,  "YAS"}
+  {VideoInfo::CS_YAS,  "YAS"},
+
+  // 16 bit float (half) samples, V15
+  {VideoInfo::CS_YUV420PH  , "YUV420PH"},
+  {VideoInfo::CS_YUV422PH  , "YUV422PH"},
+  {VideoInfo::CS_YUV444PH  , "YUV444PH"},
+  {VideoInfo::CS_YUV440PH  , "YUV440PH"},
+  {VideoInfo::CS_YUV411PH  , "YUV411PH"},
+  {VideoInfo::CS_YUV410PH  , "YUV410PH"},
+  {VideoInfo::CS_YH        , "YH"},
+  {VideoInfo::CS_RGBPH     , "RGBPH"},
+  {VideoInfo::CS_RGBAPH    , "RGBAPH"},
+  {VideoInfo::CS_YUVA420PH , "YUVA420PH"},
+  {VideoInfo::CS_YUVA422PH , "YUVA422PH"},
+  {VideoInfo::CS_YUVA444PH , "YUVA444PH"},
+  {VideoInfo::CS_YUVA440PH , "YUVA440PH"},
+  {VideoInfo::CS_YUVA411PH , "YUVA411PH"},
+  {VideoInfo::CS_YUVA410PH , "YUVA410PH"},
+  {VideoInfo::CS_YAH       , "YAH"}
 };
 
 static const std::multimap<int, std::string> pixel_format_table_ex =
@@ -1747,7 +1765,24 @@ static const std::multimap<int, std::string> pixel_format_table_ex =
   {VideoInfo::CS_YUV411PS , "YUV411PF32"},
   {VideoInfo::CS_YUVA411PS, "YUVA411PF32"},
   {VideoInfo::CS_YUV410PS , "YUV410PF32"},
-  {VideoInfo::CS_YUVA410PS, "YUVA410PF32"}
+  {VideoInfo::CS_YUVA410PS, "YUVA410PF32"},
+  // 16 bit float (half), like the F32 names above (FFmpeg style: GRAYF16, YAF16, GBRPF16)
+  {VideoInfo::CS_YUV420PH  , "YUV420PF16"},
+  {VideoInfo::CS_YUV422PH  , "YUV422PF16"},
+  {VideoInfo::CS_YUV444PH  , "YUV444PF16"},
+  {VideoInfo::CS_YUV440PH  , "YUV440PF16"},
+  {VideoInfo::CS_YUV411PH  , "YUV411PF16"},
+  {VideoInfo::CS_YUV410PH  , "YUV410PF16"},
+  {VideoInfo::CS_YH        , "YF16"},
+  {VideoInfo::CS_RGBPH     , "RGBPF16"},
+  {VideoInfo::CS_RGBAPH    , "RGBAPF16"},
+  {VideoInfo::CS_YUVA420PH , "YUVA420PF16"},
+  {VideoInfo::CS_YUVA422PH , "YUVA422PF16"},
+  {VideoInfo::CS_YUVA444PH , "YUVA444PF16"},
+  {VideoInfo::CS_YUVA440PH , "YUVA440PF16"},
+  {VideoInfo::CS_YUVA411PH , "YUVA411PF16"},
+  {VideoInfo::CS_YUVA410PH , "YUVA410PF16"},
+  {VideoInfo::CS_YAH       , "YAF16"}
 };
 
 const char *GetPixelTypeName(const int pixel_type)

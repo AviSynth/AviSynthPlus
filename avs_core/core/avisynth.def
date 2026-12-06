@@ -184,3 +184,6 @@ EXPORTS
   avs_create_map = _avs_create_map@4
   avs_free_map = _avs_free_map@8
   avs_apply_message = _avs_apply_message@32
+
+  avs_is_float16 = _avs_is_float16@4
+  avs_is_float_sample = _avs_is_float_sample@4

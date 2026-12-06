@@ -263,7 +263,7 @@ bool VideoInfo::IsVPlaneFirst() const {
 }
 
 int VideoInfo::BytesFromPixels(int pixels) const {
-    const int componentSizes[8] = {1,2,4,0,0,2,2,2};
+    const int componentSizes[8] = {1,2,4,2,0,2,2,2}; // code 3: 16 bit float
     return (NumComponents() > 1) && IsPlanar() ? pixels * componentSizes[(pixel_type>>CS_Shift_Sample_Bits) & 7] : pixels * (BitsPerPixel()>>3);
     // For planar images, will return luma plane
 }
@@ -369,6 +369,8 @@ int VideoInfo::BitsPerPixel() const {
         return 16;
       case CS_Y32:
         return 32;
+      case CS_YH:
+        return 16; // 16 bit float
       case CS_YA8:
         return 16; // Y8 + A8
       case CS_YA10:
@@ -378,13 +380,15 @@ int VideoInfo::BitsPerPixel() const {
         return 32; // Y16 + A16 container
       case CS_YAS:
         return 64; // Y32f + A32f
+      case CS_YAH:
+        return 32; // Y16f + A16f
       case CS_BGR48:
         return 48;
       case CS_BGR64:
         return 64;
     }
     if (IsPlanar()) {
-      const int componentSizes[8] = {1,2,4,0,0,2,2,2};
+      const int componentSizes[8] = {1,2,4,2,0,2,2,2}; // code 3: 16 bit float
       const int S = (IsYUV() || IsYUVA()) ? GetPlaneWidthSubsampling(PLANAR_U) + GetPlaneHeightSubsampling(PLANAR_U) : 0; // planar RGBA: no subsampling
       const int fullSizePlaneCount = IsYUVA() || IsPlanarRGBA() ? 2 : 1; // alpha plane is always full size
       return (((fullSizePlaneCount << S) + 2) * (componentSizes[(pixel_type >> CS_Shift_Sample_Bits) & 7]) * 8) >> S;
@@ -456,6 +460,7 @@ int VideoInfo::NumComponents() const {
   case CS_Y14:
   case CS_Y16:
   case CS_Y32:
+  case CS_YH:
     return 1;
   case CS_YA8:
   case CS_YA10:
@@ -463,6 +468,7 @@ int VideoInfo::NumComponents() const {
   case CS_YA14:
   case CS_YA16:
   case CS_YAS:
+  case CS_YAH:
     return 2; // Y+Alpha
   case CS_BGR32:
   case CS_BGR64:
@@ -477,7 +483,7 @@ int VideoInfo::NumComponents() const {
 int VideoInfo::ComponentSize() const {
 // occupied bytes per one pixel component
   if(IsPlanar()) {
-    const int componentSizes[8] = {1,2,4,0,0,2,2,2};
+    const int componentSizes[8] = {1,2,4,2,0,2,2,2}; // code 3: 16 bit float
     return componentSizes[(pixel_type >> CS_Shift_Sample_Bits) & 7];
   }
   switch (pixel_type) {
@@ -501,7 +507,7 @@ int VideoInfo::BitsPerComponent() const {
     else if (pixel_type == CS_RAW32)
         return 32;
     // planar YUV/RGB and packed RGB
-    const int componentBitSizes[8] = {8,16,32,0,0,10,12,14};
+    const int componentBitSizes[8] = {8,16,32,16,0,10,12,14}; // code 3: 16 bit float, see IsFloat16
     return componentBitSizes[(pixel_type >> CS_Shift_Sample_Bits) & 7];
 }
 
@@ -554,6 +560,14 @@ bool VideoInfo::Is410()  const { return ((pixel_type & CS_PLANAR_MASK & ~CS_Samp
                                         ((pixel_type & CS_PLANAR_MASK & ~CS_Sample_Bits_Mask) == (CS_GENERIC_YUVA410 & CS_PLANAR_FILTER)) ; }
 bool VideoInfo::Is411()  const { return ((pixel_type & CS_PLANAR_MASK & ~CS_Sample_Bits_Mask) == (CS_GENERIC_YUV411 & CS_PLANAR_FILTER)) ||
                                         ((pixel_type & CS_PLANAR_MASK & ~CS_Sample_Bits_Mask) == (CS_GENERIC_YUVA411 & CS_PLANAR_FILTER)) ; }
+
+// V15: sample type. Only planar formats have float samples (packed RGB is 8 or 16 bit integer).
+bool VideoInfo::IsFloat16() const { return IsPlanar() && (pixel_type & CS_Sample_Bits_Mask) == CS_Sample_Bits_F16; }
+bool VideoInfo::IsFloatSample() const {
+  if (!IsPlanar()) return false;
+  const int bits = pixel_type & CS_Sample_Bits_Mask;
+  return bits == CS_Sample_Bits_32 || bits == CS_Sample_Bits_F16;
+}
 
 // end struct VideoInfo
 
@@ -1527,8 +1541,12 @@ static const AVS_Linkage avs_linkage = {    // struct AVS_Linkage {
   // V14
   &AVSValue::AsFunction,                    //   PFunction (AVSValue::*AVSValue_AsFunction)() const;
 
+  // V15
+  &VideoInfo::IsFloat16,                    //   bool    (VideoInfo::*IsFloat16)()  const;
+  &VideoInfo::IsFloatSample,                //   bool    (VideoInfo::*IsFloatSample)()  const;
+
   // a single { nullptr } initializes the whole placeholder array
-  { nullptr },                              // void          (VideoInfo::* reserved2[64 - 36])(); // Reserve pointer space for Avisynth+
+  { nullptr },                              // void          (VideoInfo::* reserved2[64 - 38])(); // Reserve pointer space for Avisynth+
 
 /**********************************************************************/
   // AviSynth Neo additions

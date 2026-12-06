@@ -548,6 +548,35 @@ What's new in the API V14
           from an ANSI Windows API). A host calling from outside a script gets no such default.
         - ``avisynth_c_loader.h``: new ``has_at_least_v14_2`` field.
 
+.. _api_v15_whats_new:
+
+What's new in the API V15
+-------------------------
+
+- C++ API (AVISYNTH_INTERFACE_VERSION = 15):
+        - 16 bit float (half precision) samples: ``CS_Sample_Bits_F16`` (sample bits code 3), the format constants
+          ``CS_YUV444PH``, ``CS_YUV422PH``, ``CS_YUV420PH``, ``CS_YUV440PH``, ``CS_YUV411PH``, ``CS_YUV410PH``,
+          ``CS_YH``, ``CS_RGBPH``, ``CS_RGBAPH``, ``CS_YUVA444PH`` ... ``CS_YUVA410PH``, ``CS_YAH``.
+          No packed RGB with 16 bit float samples.
+        - ``VideoInfo::IsFloat16`` (16 bit float samples) and ``VideoInfo::IsFloatSample`` (32 or 16 bit float
+          samples). New ``AVS_Linkage`` entries. ``BitsPerComponent()`` is 16 and ``ComponentSize()`` is 2 for
+          16 bit float, as for 16 bit integer: check ``IsFloat16()`` before a ``uint16_t`` path.
+          See :ref:`IsFloat16 <cplusplus_isfloat16>`.
+
+- C API (AVISYNTH_INTERFACE_VERSION = 15):
+        - ``AVS_CS_SAMPLE_BITS_F16`` and the ``AVS_CS_xxxPH``, ``AVS_CS_YH``, ``AVS_CS_YAH`` constants, as in C++.
+        - ``avs_is_float16``, ``avs_is_float_sample``. See :ref:`avs_is_float16 <c_avs_is_float16>`.
+        - ``AVSC_HEADER_INTERFACE_VERSION``: the interface version of the header as a preprocessor macro
+          (``AVISYNTH_INTERFACE_VERSION`` is an enum, ``#if`` cannot test it). Not defined before V15.
+        - ``avisynth_c_loader.h``: new ``has_at_least_v15`` field, the two new functions (with an
+          ``avisynth_c.h`` from V15 on). On an older AviSynth ``avs_is_float16`` is false and
+          ``avs_is_float_sample`` tells 32 bit float.
+
+- Plugins built for an older interface see a 16 bit float clip as 16 bit (``BitsPerComponent()`` 16,
+  ``ComponentSize()`` 2). If such a plugin decides by these alone, it processes the samples as 16 bit integers:
+  wrong output, no crash (the frame sizes are the same). Plugins that check ``pixel_type`` against a list
+  reject the format.
+
 
 Some history
 ------------

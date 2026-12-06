@@ -44,6 +44,8 @@ The most important changes since 3.7.6; details in the sections below.
 - Plugin authors: Linux/macOS core exports only the C API now, use ``AVS_PLUGIN_EXPORT`` with ``-fvisibility=hidden``;
   the C API loader moved from the installed headers to the ``FilterSDK/c_loader`` samples. Arrays of more than 32767
   elements: C plugins read them with the API functions (``avs_get_array_size``...), not the struct fields.
+  Interface 15: 16 bit float (half) pixel formats in the API (``CS_YUV420PH``..., ``IsFloat16``, ``IsFloatSample``);
+  no filter supports them yet.
 - Windows packages: the default build is for Windows 10 and later, Windows 7 has its own ``_win7`` installer; the XP
   installer installs its VC++ redistributable now (it never did); no ``DevIL.dll`` in the system folder any more;
   every x86/x64 installer also comes without the bundled VC++ redistributable (``_no_vcredist``).
@@ -176,6 +178,15 @@ Build environment, Interface
   The Release default is set before ``project()`` now, and CMake's default ``/EHsc`` is removed (the targets use
   ``/EHa``). The Visual Studio generator and GCC/Clang were not affected. The Release default of 3.7.5 never worked
   for MSVC; both existed since the CMake build has /EHa.
+- Interface version 15: 16 bit float (half precision) samples, the first step of Float16 support. Sample bits code 3
+  (``CS_Sample_Bits_F16``), the formats ``CS_YUV444PH``, ``CS_YUV422PH``, ``CS_YUV420PH``, ``CS_YUV440PH``,
+  ``CS_YUV411PH``, ``CS_YUV410PH``, ``CS_YH``, ``CS_RGBPH``, ``CS_RGBAPH``, ``CS_YUVA444PH`` ... ``CS_YUVA410PH``,
+  ``CS_YAH`` (C: ``AVS_CS_xxx``). ``BitsPerComponent()`` is 16 and ``ComponentSize()`` 2 for them, as for 16 bit
+  integer: new ``VideoInfo::IsFloat16`` and ``IsFloatSample`` (C: ``avs_is_float16``, ``avs_is_float_sample``)
+  tell the sample type. Frames of these formats can be created. ``avisynth_c.h``: ``AVSC_HEADER_INTERFACE_VERSION``
+  macro; C API loader: ``has_at_least_v15``. Script names ``YUV420PH`` ... ``RGBPH``, ``RGBAPH``, ``YH``, ``YAH``, and
+  aliases like the F32 ones: ``YUV420PF16`` ... ``RGBPF16``, ``YF16``, ``YAF16``. No conversions or filters yet.
+  See :ref:`API V15 <api_v15_whats_new>`.
 - Fix: MinGW/llvm-mingw builds (Windows ARM64, GCC x86/x64) had no version resource in ``AviSynth.dll``, so the
   File and Product version showed n/a. The resource is now compiled for MinGW too, as it is for MSVC. Its copyright
   sign is written as ``(C)``, because llvm-rc rejects the cp1252 character. Existed since 3.4.0.

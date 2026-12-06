@@ -4720,6 +4720,23 @@ PVideoFrame ScriptEnvironment::NewVideoFrameOnDevice(const VideoInfo& vi, int al
     case VideoInfo::CS_YA14:
     case VideoInfo::CS_YA16:
     case VideoInfo::CS_YAS:
+        // 16 bit float (half) samples, V15
+    case VideoInfo::CS_YUV444PH:
+    case VideoInfo::CS_YUV422PH:
+    case VideoInfo::CS_YUV420PH:
+    case VideoInfo::CS_YUV440PH:
+    case VideoInfo::CS_YUV411PH:
+    case VideoInfo::CS_YUV410PH:
+    case VideoInfo::CS_YH:
+    case VideoInfo::CS_RGBPH:
+    case VideoInfo::CS_RGBAPH:
+    case VideoInfo::CS_YUVA444PH:
+    case VideoInfo::CS_YUVA422PH:
+    case VideoInfo::CS_YUVA420PH:
+    case VideoInfo::CS_YUVA440PH:
+    case VideoInfo::CS_YUVA411PH:
+    case VideoInfo::CS_YUVA410PH:
+    case VideoInfo::CS_YAH:
         break;
     default:
       ThrowError("Filter Error: Filter attempted to create VideoFrame with invalid pixel_type.");

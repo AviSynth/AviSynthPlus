@@ -795,6 +795,18 @@ int AVSC_CC avs_is_411(const AVS_VideoInfo * p)
     ((p->pixel_type & AVS_CS_PLANAR_MASK & ~AVS_CS_SAMPLE_BITS_MASK) == (AVS_CS_GENERIC_YUVA411 & AVS_CS_PLANAR_FILTER));
 }
 
+extern "C"
+int AVSC_CC avs_is_float16(const AVS_VideoInfo * p)
+{
+  return ((const VideoInfo*)p)->IsFloat16();
+}
+
+extern "C"
+int AVSC_CC avs_is_float_sample(const AVS_VideoInfo * p)
+{
+  return ((const VideoInfo*)p)->IsFloatSample();
+}
+
 
 
 /////////////////////////////////////////////////////////////////////

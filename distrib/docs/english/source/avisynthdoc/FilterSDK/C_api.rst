@@ -273,6 +273,10 @@ a double, and ``avs_invoke`` results and variables (``avs_get_var``) keep them t
   | ``avs_is_ya``; deprecated ``avs_is_yuv4xxp16``,          |                                                 |
   | ``avs_is_yuv4xxps``, ``avs_is_y16``, ``avs_is_y32``      |                                                 |
   +----------------------------------------------------------+-------------------------------------------------+
+  | ``avs_is_float16`` (V15)                                 | false: no 16 bit float before V15               |
+  +----------------------------------------------------------+-------------------------------------------------+
+  | ``avs_is_float_sample`` (V15)                            | true for 32 bit float planar formats            |
+  +----------------------------------------------------------+-------------------------------------------------+
   | ``avs_is_channel_mask_known``, ``avs_get_channel_mask``, | false, 0, does nothing                          |
   | ``avs_set_channel_mask`` (V10.1)                         |                                                 |
   +----------------------------------------------------------+-------------------------------------------------+
@@ -992,6 +996,10 @@ Quick list
 | avs_free_map                        | AVS_Map               | 14    |
 +-------------------------------------+-----------------------+-------+
 | avs_apply_message                   | AVS_ScriptEnvironment | 14    |
++-------------------------------------+-----------------------+-------+
+| avs_is_float16                      | AVS_VideoInfo         | 15    |
++-------------------------------------+-----------------------+-------+
+| avs_is_float_sample                 | AVS_VideoInfo         | 15    |
 +-------------------------------------+-----------------------+-------+
 
 
@@ -1768,6 +1776,9 @@ See also: :doc:`VideoInfo struct <VideoInfo>`
 avs_bits_per_component
 ----------------------
 
+16 bit float samples (V15) return 16 as well, like 16 bit integer: check
+:ref:`avs_is_float16 <c_avs_is_float16>`.
+
 See also: :doc:`VideoInfo struct <VideoInfo>`
 
 .. _c_avs_is_444:
@@ -1836,6 +1847,28 @@ avs_is_411
 
 avs_is_ya
 ---------
+
+.. _c_avs_is_float16:
+
+avs_is_float16, avs_is_float_sample
+-----------------------------------
+
+::
+
+    int avs_is_float16(const AVS_VideoInfo * p); // V15
+    int avs_is_float_sample(const AVS_VideoInfo * p); // V15
+
+``avs_is_float16`` returns true for 16 bit float (half precision) samples: the ``AVS_CS_xxxPH``, ``AVS_CS_YH``
+and ``AVS_CS_YAH`` formats. ``avs_is_float_sample`` returns true for float samples of any size, 32 or 16 bit.
+
+``avs_bits_per_component`` is 16 and ``avs_component_size`` is 2 for 16 bit float, the same as for 16 bit
+integer: check ``avs_is_float16`` before a ``uint16_t`` path, and ``avs_is_float_sample`` instead of
+``avs_bits_per_component(vi) == 32`` to choose a float path.
+
+API functions, no inline versions. On an AviSynth before V15 they are missing; the C loader's fallbacks
+(``avisynth_c_loader.h``) give false and "32 bit float" there.
+
+See also: :ref:`IsFloat16 <cplusplus_isfloat16>`
 
 .. _c_avs_subframe_planar_a:
 

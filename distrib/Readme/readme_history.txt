@@ -9,7 +9,7 @@ For online documentation check https://avisynthplus.readthedocs.io/en/latest/
 Actual:
 https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/changelist377.html
 
-20261206 3.7.6.r5114 (pre 3.7.7)
+20261206 3.7.6.r5115 (pre 3.7.7)
 --------------------------------
 All changes since r5111, in short (details: "3.7.7 development" below):
 - Arrays passed to functions are no longer copied over and over: to a script function 13 whole-array copies per
@@ -21,6 +21,10 @@ All changes since r5111, in short (details: "3.7.7 development" below):
   operator[] through AVS_Linkage) without a rebuild, C plugins with avs_val_is_array, avs_get_array_size,
   avs_get_array_elt (V11). Reading the AVS_Value fields directly (inline avs_is_array, avs_array_size) shows
   no array. AviSynth 2.5 and pre-V11 C plugins get an error when such an array is passed to them.
+- Interface version 15: 16 bit float (half) pixel formats in the API, the first step of Float16 support: the
+  constants (CS_YUV420PH..., C: AVS_CS_YUV420PH...), VideoInfo::IsFloat16 / IsFloatSample (C: avs_is_float16,
+  avs_is_float_sample), frames of these formats can be created. Script names YUV420PH ... RGBPH, YH, YAH with
+  FFmpeg-style aliases YUV420PF16 ... RGBPF16, YF16, YAF16 (like the F32 ones). No filter supports them yet.
 
 20261205 3.7.6.r5111 (pre 3.7.7)
 --------------------------------
@@ -558,6 +562,31 @@ Build environment:
   BOM, so a host can check before it puts a BOM in front of the text it passes to Eval (older versions refuse it):
   AEP_INTERFACE_VERSION > 14, or 14 with AEP_INTERFACE_BUGFIX >= 2. C API loader: new has_at_least_v14_2.
   See https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/FilterSDK/FilterSDK.html#what-s-new-in-the-api-v14
+- Interface version 15 (AVISYNTH_INTERFACE_VERSION = 15, bugfix version 0): 16 bit float (half precision)
+  samples, the first step of Float16 support.
+  - pixel_type sample bits code 3 (was reserved): CS_Sample_Bits_F16. Formats CS_YUV444PH, CS_YUV422PH,
+    CS_YUV420PH, CS_YUV440PH, CS_YUV411PH, CS_YUV410PH, CS_YH, CS_RGBPH, CS_RGBAPH, CS_YUVA444PH ... CS_YUVA410PH,
+    CS_YAH; no packed RGB. C API: AVS_CS_SAMPLE_BITS_F16, AVS_CS_xxxPH, AVS_CS_YH, AVS_CS_YAH.
+  - BitsPerComponent() is 16 and ComponentSize() is 2 for them, as for 16 bit integer, so neither tells the
+    sample type: new VideoInfo::IsFloat16 (16 bit float) and VideoInfo::IsFloatSample (32 or 16 bit float), two
+    new AVS_Linkage entries. Built with an older header or run on an older core: IsFloat16 false,
+    IsFloatSample = BitsPerComponent() == 32. C API: avs_is_float16, avs_is_float_sample.
+  - NumComponents, BitsPerPixel, RowSize, BMPSize as for the 16 bit integer twin; NewVideoFrame accepts the
+    new formats.
+  - avisynth_c.h: AVSC_HEADER_INTERFACE_VERSION, the header's interface version as a preprocessor macro (the
+    AVISYNTH_INTERFACE_VERSION enum cannot be tested with #if). C API loader: has_at_least_v15, the two new
+    functions with an avisynth_c.h from V15 on (it still compiles with a V14 header), fallbacks on older
+    cores: avs_is_float16 false, avs_is_float_sample true for 32 bit float.
+  - Older plugins see such a clip as 16 bit (BitsPerComponent 16, ComponentSize 2): one that decides by these
+    alone would process it as 16 bit integer (wrong output, no crash: same frame sizes). One that compares
+    pixel_type with a list rejects it.
+  - Script names (PixelType, ColorSpaceNameToPixelType, pixel_type parameters): YUV444PH, YUV422PH, YUV420PH,
+    YUV440PH, YUV411PH, YUV410PH, YH, RGBPH, RGBAPH, YUVA444PH ... YUVA410PH, YAH (VapourSynth style: H half,
+    S single); aliases like the existing F32 ones (FFmpeg style: GRAYF16, YAF16, GBRPF16): YUV444PF16 ...
+    YUVA410PF16, RGBPF16, RGBAPF16, YF16, YAF16. PixelType returns the H name.
+  - Not yet: Info, BuildPixelType, ConvertBits and the other conversions, Expr, filters (they would take the
+    samples as 16 bit integers).
+  See https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/FilterSDK/FilterSDK.html#what-s-new-in-the-api-v15
 - C API loader moved from the installed headers to the FilterSDK/c_loader samples.
   Copy the chosen loader and avisynth_c_loader_common.h into your project.
   CMake location: share/doc/avisynth/examples/c_loader.

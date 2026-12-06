@@ -140,6 +140,7 @@ Properties and constants
       CS_Sample_Bits_14    = 7 << CS_Shift_Sample_Bits,
       CS_Sample_Bits_16    = 1 << CS_Shift_Sample_Bits,
       CS_Sample_Bits_32    = 2 << CS_Shift_Sample_Bits,
+      CS_Sample_Bits_F16   = 3 << CS_Shift_Sample_Bits, // 16 bit float (half), V15
     
       CS_PLANAR_MASK       = CS_PLANAR | CS_INTERLEAVED | CS_YUV | CS_BGR | CS_YUVA
                              | CS_Sample_Bits_Mask | CS_Sub_Width_Mask | CS_Sub_Height_Mask,
@@ -258,6 +259,25 @@ Properties and constants
       CS_YUVA444PS  = CS_GENERIC_YUVA444 | CS_Sample_Bits_32,  // YUVA 4:4:4 32bit samples
       CS_YUVA422PS  = CS_GENERIC_YUVA422 | CS_Sample_Bits_32,  // YUVA 4:2:2 32bit samples
       CS_YUVA420PS  = CS_GENERIC_YUVA420 | CS_Sample_Bits_32,  // YUVA 4:2:0 32bit samples
+
+      // 16 bit float (half) samples, V15. BitsPerComponent() 16, ComponentSize() 2: check IsFloat16()
+      CS_YUV444PH   = CS_GENERIC_YUV444  | CS_Sample_Bits_F16, // YUV 4:4:4 16bit float samples
+      CS_YUV422PH   = CS_GENERIC_YUV422  | CS_Sample_Bits_F16, // YUV 4:2:2 16bit float samples
+      CS_YUV420PH   = CS_GENERIC_YUV420  | CS_Sample_Bits_F16, // YUV 4:2:0 16bit float samples
+      CS_YUV440PH   = CS_GENERIC_YUV440  | CS_Sample_Bits_F16, // YUV 4:4:0 16bit float samples
+      CS_YUV411PH   = CS_GENERIC_YUV411  | CS_Sample_Bits_F16, // YUV 4:1:1 16bit float samples
+      CS_YUV410PH   = CS_GENERIC_YUV410  | CS_Sample_Bits_F16, // YUV 4:1:0 16bit float samples
+      CS_YH         = CS_GENERIC_Y       | CS_Sample_Bits_F16, // Y   4:0:0 16bit float samples
+      CS_RGBPH      = CS_GENERIC_RGBP    | CS_Sample_Bits_F16, // Planar RGB 16bit float samples
+      CS_RGBAPH     = CS_GENERIC_RGBAP   | CS_Sample_Bits_F16, // Planar RGBA 16bit float samples
+      CS_YUVA444PH  = CS_GENERIC_YUVA444 | CS_Sample_Bits_F16, // YUVA 4:4:4 16bit float samples
+      CS_YUVA422PH  = CS_GENERIC_YUVA422 | CS_Sample_Bits_F16, // YUVA 4:2:2 16bit float samples
+      CS_YUVA420PH  = CS_GENERIC_YUVA420 | CS_Sample_Bits_F16, // YUVA 4:2:0 16bit float samples
+      CS_YUVA440PH  = CS_GENERIC_YUVA440 | CS_Sample_Bits_F16, // YUVA 4:4:0 16bit float samples
+      CS_YUVA411PH  = CS_GENERIC_YUVA411 | CS_Sample_Bits_F16, // YUVA 4:1:1 16bit float samples
+      CS_YUVA410PH  = CS_GENERIC_YUVA410 | CS_Sample_Bits_F16, // YUVA 4:1:0 16bit float samples
+      CS_YAH        = CS_GENERIC_YA      | CS_Sample_Bits_F16  // Y plus alpha 4:0:0 16bit float samples
+      // no packed RGB with 16 bit float samples
     };
 
 
@@ -410,6 +430,31 @@ Added in v13:
 These functions will return true if the clip has the specific YUV colorspace.
 Is440, Is410, and Is411 also return true for alpha-bearing variants.  IsYA
 is the alpha-bearing version.
+
+
+.. _cplusplus_isfloat16:
+
+IsFloat16 / IsFloatSample (AviSynth+)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Added in v15:
+
+::
+
+    bool IsFloat16() const;
+    bool IsFloatSample() const;
+
+``IsFloat16`` returns true if the samples are 16 bit floats (half precision, the ``CS_xxxPH``, ``CS_YH`` and
+``CS_YAH`` formats). ``IsFloatSample`` returns true for float samples of any size: 32 bit or 16 bit.
+
+A 16 bit float format has ``BitsPerComponent() == 16`` and ``ComponentSize() == 2``, the same as a 16 bit
+integer format. So neither of them tells the sample type alone: before taking a ``uint16_t`` path, check
+``IsFloat16()``; to choose a float path, check ``IsFloatSample()`` instead of ``BitsPerComponent() == 32``.
+The ``pixel_type`` differs from the 16 bit integer one (sample bits code 3, ``CS_Sample_Bits_F16``), so a plugin
+that compares ``pixel_type`` with a list of supported formats rejects it.
+
+Built with an older header or run on an AviSynth before v15: ``IsFloat16`` is false, ``IsFloatSample`` is
+``BitsPerComponent() == 32``.
 
 
 IsYUVA / IsPlanarRGB / IsPlanarRGBA (AviSynth+)
@@ -933,6 +978,8 @@ Basically this depends on the bit depth.
 +----------------------+---------------+
 | 10-16                | 2             |
 +----------------------+---------------+
+| 16 bit float (v15)   | 2             |
++----------------------+---------------+
 | 32 bit float         | 4             |
 +----------------------+---------------+
 
@@ -948,6 +995,8 @@ This will return the bit depth: 8-16 or 32.
 
 Note: Avisynth+ does not support all bit depths: 
 only 8, 10, 12, 14, 16 and 32.
+
+16 bit float samples (v15) return 16 as well, like 16 bit integer: check :ref:`IsFloat16 <cplusplus_isfloat16>`.
 
 
 
