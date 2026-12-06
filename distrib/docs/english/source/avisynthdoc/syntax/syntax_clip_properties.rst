@@ -213,13 +213,13 @@ Returns true if the clip has video, false otherwise (type: bool).
 
 -   ComponentSize (clip) (Avisynth+)
 
-Returns 1 for 8 bit, 2 for 10-16 bits, 4 for 32 bit float pixel 
+Returns 1 for 8 bit, 2 for 10-16 bits and 16 bit float, 4 for 32 bit float pixel
 formats (type: int).
 
 -   BitsPerComponent (clip) (Avisynth+)
 
 Returns 8, 10, 12, 14, 16 or 32: the actual bit depth of the video format
-(type: int).
+(type: int). 16 bit float formats return 16, as 16 bit integer ones do: use IsFloat16 to tell them apart.
 
 -   NumComponents (clip) (Avisynth+)
 
@@ -263,6 +263,16 @@ independently), false otherwise (type: bool).
 -   IsYA (clip) (v3.7.6)
 
 Returns true if the clip is 4:0:0:α, false otherwise (type: bool).
+
+-   IsFloat16 (clip) (v3.7.7)
+
+Returns true if the clip has 16 bit float (half precision) samples, e.g. YUV420PH, RGBPH, YH, YAH
+(type: bool).
+
+-   IsFloatSample (clip) (v3.7.7)
+
+Returns true if the clip has float samples, 32 bit or 16 bit (type: bool). Use it instead of
+``BitsPerComponent(c) == 32`` to tell whether a clip is float.
 
 
 

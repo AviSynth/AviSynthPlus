@@ -122,6 +122,10 @@ enum MANAGE_CACHE_KEYS
 
 const char *GetPixelTypeName(const int pixel_type); // in script.c
 int GetPixelTypeFromName(const char *pixeltypename); // in script.c
+// A "bits" parameter (type "."): an int is an integer bit depth (32: 32 bit float, as always),
+// a float value is a float format: 16.0 means 16 bit float (*is_float16 = true), 32.0 means 32 bit float.
+// Throws for other float values and for non-numbers. The caller checks the returned bit depth.
+int GetBitsArg(const AVSValue& bits, const char* filter_name, bool* is_float16, IScriptEnvironment* env); // in script.c
 const char* GetAVSTypeName(AVSValue value); // in script.c
 int GetDeviceTypes(const PClip& child); // in DeviceManager.cpp
 size_t GetFrameHead(const PVideoFrame& vf); // in DeviceManager.cpp

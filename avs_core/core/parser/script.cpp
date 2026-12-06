@@ -341,7 +341,7 @@ extern const AVSFunction Script_functions[] = {
 #endif
 
   { "IsFloatUvZeroBased", BUILTIN_FUNC_PREFIX, "", IsFloatUvZeroBased }, // 180516-
-  { "BuildPixelType", BUILTIN_FUNC_PREFIX, "[family]s[bits]i[chroma]i[compat]b[oldnames]b[sample_clip]c", BuildPixelType }, // 180517-
+  { "BuildPixelType", BUILTIN_FUNC_PREFIX, "[family]s[bits].[chroma]i[compat]b[oldnames]b[sample_clip]c", BuildPixelType }, // 180517-; bits: 16.0 = 16 bit float (V15)
   { "VarExist", BUILTIN_FUNC_PREFIX, "s", VarExist }, // 180606-
 
 
@@ -378,6 +378,8 @@ extern const AVSFunction Script_functions[] = {
   { "IsYA",   BUILTIN_FUNC_PREFIX, "c", IsYA },
   { "Is410",  BUILTIN_FUNC_PREFIX, "c", Is410 },
   { "Is411",  BUILTIN_FUNC_PREFIX, "c", Is411 },
+  { "IsFloat16", BUILTIN_FUNC_PREFIX, "c", IsFloat16 }, // V15
+  { "IsFloatSample", BUILTIN_FUNC_PREFIX, "c", IsFloatSample }, // V15
 
   { 0 }
 };
@@ -1813,6 +1815,26 @@ int GetPixelTypeFromName(const char *pixeltypename)
 }
 
 
+int GetBitsArg(const AVSValue& bits, const char* filter_name, bool* is_float16, IScriptEnvironment* env)
+{
+  *is_float16 = false;
+  if (bits.IsInt()) // 'i' or 'l'; 32 is 32 bit float, as always
+    return (int)bits.AsLong();
+  if (!bits.IsFloat())
+    env->ThrowError("%s: 'bits' must be a number", filter_name);
+  // a float value means a float format: 16.0 (16 bit float) or 32.0 (32 bit float)
+  const double b = bits.AsFloat();
+  if (b == 16.0) {
+    *is_float16 = true;
+    return 16;
+  }
+  if (b == 32.0)
+    return 32;
+  env->ThrowError("%s: a float 'bits' value means a float format, 16.0 (16 bit float) or 32.0 (32 bit float), not %g",
+    filter_name, b);
+  return 0;
+}
+
 AVSValue PixelType (AVSValue args, void*, IScriptEnvironment*) {
   return GetPixelTypeName(VI(args[0]).pixel_type);
 }
@@ -2735,9 +2757,9 @@ AVSValue IsFloatUvZeroBased(AVSValue args, void*, IScriptEnvironment*)
 
 AVSValue BuildPixelType(AVSValue args, void*, IScriptEnvironment* env)
 {
-  //  { "BuildPixelType", BUILTIN_FUNC_PREFIX, "[family]s[bits]i[chroma]i[compat]b[oldnames]b[sample_clip]c", BuildPixelType }, // 180517-
+  //  { "BuildPixelType", BUILTIN_FUNC_PREFIX, "[family]s[bits].[chroma]i[compat]b[oldnames]b[sample_clip]c", BuildPixelType }, // 180517-
   // family: YUV, YUVA, RGB, RGBA, Y, YA
-  // bits: 8, 10, 12, 14, 16, 32
+  // bits: 8, 10, 12, 14, 16, 32 (int); 16.0 for 16 bit float, 32.0 is the same as 32 (V15)
   // chroma: for YUV(A) 420,422,444,411,440,410. Ignored for RGB(A), Y and YA
   // compat (default false): returns packed rgb formats for 8/16 bits (RGB default: planar RGB)
   // oldnames (default false): returns YV12/YV16/YV24/YV411/YUV9 instead of
@@ -2794,11 +2816,14 @@ AVSValue BuildPixelType(AVSValue args, void*, IScriptEnvironment* env)
     env->ThrowError("BuildPixelType error: wrong 'family'.", family.c_str());
 
   int bits;
+  bool float16 = false;
   if (!args[1].Defined() && hasTemplate) {
     // no bits parameter: get it from template sample_clip
-    bits = args[5].AsClip()->GetVideoInfo().BitsPerComponent();
+    const VideoInfo& vi_t = args[5].AsClip()->GetVideoInfo();
+    bits = vi_t.BitsPerComponent();
+    float16 = vi_t.IsFloat16();
   } else {
-    bits = args[1].AsInt();
+    bits = GetBitsArg(args[1], "BuildPixelType", &float16, env);
   }
 
   if (bits != 8 && bits != 10 && bits != 12 && bits != 14 && bits != 16 && bits != 32)
@@ -2838,8 +2863,8 @@ AVSValue BuildPixelType(AVSValue args, void*, IScriptEnvironment* env)
   // e.g. return YV12 instead of YUV420P8
   const bool oldNames = args[4].AsBool(false);
 
-  if(compat && bits != 8 && bits != 16)
-    env->ThrowError("BuildPixelType error: 'compat'=true requires bits=8 or 16 for RGB(A).");
+  if(compat && ((bits != 8 && bits != 16) || float16))
+    env->ThrowError("BuildPixelType error: 'compat'=true requires bits=8 or 16 (integer) for RGB(A).");
 
   if (compat) {
     if (isRGB && bits == 8)
@@ -2879,6 +2904,8 @@ AVSValue BuildPixelType(AVSValue args, void*, IScriptEnvironment* env)
 
   if (bits == 32)
     format += (isY ? "32" : "S"); // no "YS", only "Y32", though the alias exists
+  else if (float16)
+    format += "H"; // YUV420PH, RGBPH, YH, YAH
   else
     format = format + std::to_string(bits);
 
@@ -3324,3 +3351,5 @@ AVSValue Is440(AVSValue args, void*, IScriptEnvironment*) {  return VI(args[0]).
 AVSValue IsYA(AVSValue args, void*, IScriptEnvironment*)  {  return VI(args[0]).IsYA(); }
 AVSValue Is410(AVSValue args, void*, IScriptEnvironment*) {  return VI(args[0]).Is410(); }
 AVSValue Is411(AVSValue args, void*, IScriptEnvironment*) {  return VI(args[0]).Is411(); }
+AVSValue IsFloat16(AVSValue args, void*, IScriptEnvironment*) { return VI(args[0]).IsFloat16(); }
+AVSValue IsFloatSample(AVSValue args, void*, IScriptEnvironment*) { return VI(args[0]).IsFloatSample(); }

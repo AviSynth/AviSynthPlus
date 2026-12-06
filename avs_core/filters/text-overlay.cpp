@@ -2226,7 +2226,7 @@ PVideoFrame FilterInfo::GetFrame(int n, IScriptEnvironment* env)
       tlen = snprintf(text, sizeof(text),
         "Frame: %8u of %-8u\n"                                //  28
         "Time: %02" PRIu64 ":%02d:%02d.%03d of %02" PRIu64 ":%02d:%02d.%03d\n"  //  35
-        "ColorSpace: %s, BitsPerComponent: %u\n"              //  18=13+5
+        "ColorSpace: %s, BitsPerComponent: %u%s\n"            //  18=13+5, " (float)" for 16 bit float
 //        "Bits per component: %2u\n"                           //  22
         "Width:%4u pixels, Height:%4u pixels\n"              //  39
         "Frames per second: %7.4f (%u/%u)\n"                  //  51=31+20
@@ -2240,6 +2240,7 @@ PVideoFrame FilterInfo::GetFrame(int n, IScriptEnvironment* env)
 (vLenInMsecs / (60 * 60 * 1000)), (int)((vLenInMsecs / (60 * 1000)) % 60), (int)((vLenInMsecs / 1000) % 60), (int)(vLenInMsecs % 1000)
 , c_space
 , vii.BitsPerComponent()
+, vii.IsFloat16() ? " (float)" : ""
 , vii.width, vii.height
 , (float)vii.fps_numerator / (float)vii.fps_denominator, vii.fps_numerator, vii.fps_denominator
 , vii.IsFieldBased() ? t_YES : t_NO

@@ -231,6 +231,8 @@ GenericVideoFilter(_child), child444(nullptr) {
       env->ThrowError("Overlay: invalid pixel_type!");
 
     outputVi.pixel_type = output_pixel_type; // override output pixel format
+    if (outputVi.IsFloat16()) // temporary, until 16 bit float output is supported
+      env->ThrowError("Overlay: 16 bit float output format is not supported yet");
     if(outputVi.BitsPerComponent() != inputVi.BitsPerComponent())
       env->ThrowError("Overlay: output bitdepth should be the same as input's!");
   }

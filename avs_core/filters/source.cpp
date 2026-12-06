@@ -34,6 +34,7 @@
 
 
 #include "../core/internal.h"
+#include "../core/float16.h"
 #include "../core/strings.h"
 #include "../convert/convert_matrix.h"
 #include "../convert/convert_helper.h"
@@ -169,7 +170,12 @@ static PVideoFrame CreateBlankFrame(const VideoInfo& vi, int color, int mode, co
         int height = frame->GetHeight(plane);
         switch (pixelsize) {
         case 1: fill_plane<uint8_t>(dstp, height, rowsize, pitch, clamp(colors[color_index], 0, 0xFF)); break;
-        case 2: fill_plane<uint16_t>(dstp, height, rowsize, pitch, clamp(colors[color_index], 0, (1 << vi.BitsPerComponent()) - 1)); break;
+        case 2:
+          if (vi.IsFloat16()) // values as-is, like 32 bit float
+            fill_plane<uint16_t>(dstp, height, rowsize, pitch, float_to_half(colors_f[color_index]));
+          else
+            fill_plane<uint16_t>(dstp, height, rowsize, pitch, clamp(colors[color_index], 0, (1 << vi.BitsPerComponent()) - 1));
+          break;
         case 4: fill_plane<float>(dstp, height, rowsize, pitch, colors_f[color_index]); break;
         }
       }
@@ -196,7 +202,7 @@ static PVideoFrame CreateBlankFrame(const VideoInfo& vi, int color, int mode, co
           case PLANAR_U: val_i = (color_yuv >> 8) & 0xff; break;
           case PLANAR_V: val_i = color_yuv & 0xff; break;
           }
-          if (bits_per_pixel != 32)
+          if (!vi.IsFloatSample())
             val_i = val_i << (bits_per_pixel - 8);
         }
         else {
@@ -207,7 +213,7 @@ static PVideoFrame CreateBlankFrame(const VideoInfo& vi, int color, int mode, co
           case PLANAR_G: val_i = (color >> 8) & 0xff; break;
           case PLANAR_B: val_i = color & 0xff; break;
           }
-          if (bits_per_pixel != 32)
+          if (!vi.IsFloatSample())
             val_i = rgbcolor8to16(val_i, max_pixel_value);
         }
 
@@ -215,23 +221,30 @@ static PVideoFrame CreateBlankFrame(const VideoInfo& vi, int color, int mode, co
         BYTE *dstp = frame->GetWritePtr(plane);
         int size = frame->GetPitch(plane) * frame->GetHeight(plane);
 
-        switch (pixelsize) {
-        case 1:
-          memset(dstp, val_i, size);
-          break;
-        case 2:
-          val_i = clamp(val_i, 0, (1 << vi.BitsPerComponent()) - 1);
-          std::fill_n((uint16_t *)dstp, size / sizeof(uint16_t), (uint16_t)val_i);
-          break; // 2 pixels at a time
-        default: // case 4:
-          float val_f;
+        float val_f = 0.0f; // 32 and 16 bit float
+        if (vi.IsFloatSample()) {
           if (plane == PLANAR_U || plane == PLANAR_V) {
-            val_f = uv8tof(val_i); // 32 bit float chroma 128=0.0
+            val_f = uv8tof(val_i); // float chroma 128=0.0
           }
           else {
             // PLANAR_Y: limited range. Alpha and RGB planes: full range.
             val_f = plane == PLANAR_Y ? y8tof(val_i) : c8tof(val_i);
           }
+        }
+
+        switch (pixelsize) {
+        case 1:
+          memset(dstp, val_i, size);
+          break;
+        case 2:
+          if (vi.IsFloat16()) {
+            std::fill_n((uint16_t *)dstp, size / sizeof(uint16_t), float_to_half(val_f));
+            break;
+          }
+          val_i = clamp(val_i, 0, (1 << vi.BitsPerComponent()) - 1);
+          std::fill_n((uint16_t *)dstp, size / sizeof(uint16_t), (uint16_t)val_i);
+          break; // 2 pixels at a time
+        default: // case 4:
           std::fill_n((float *)dstp, size / sizeof(float), val_f);
         }
       }
@@ -473,12 +486,11 @@ static AVSValue __cdecl Create_BlankClip(AVSValue args, void*, IScriptEnvironmen
       const int required_color_count = vi.IsYA() ? (ya_tight_form ? 2 : 4) : vi.NumComponents();
       if (color_count < required_color_count)
         env->ThrowError("BlankClip: 'colors' size %d is less than required size %d", color_count, required_color_count);
-      int pixelsize = vi.ComponentSize();
       int bits_per_pixel = vi.BitsPerComponent();
       for (int i = 0; i < color_count; i++) {
         const float c = args[13][i].AsFloatf(0.0);
         const int target_index = ya_tight_form ? (i == 0 ? 0 : 3) : i;
-        if (pixelsize == 4)
+        if (vi.IsFloatSample()) // 32 and 16 bit float: as-is
           colors_f[target_index] = c;
         else {
           const int color = (int)(c + 0.5f);
@@ -2305,6 +2317,9 @@ public:
     int i_pixel_type = GetPixelTypeFromName(pixel_type);
     vi.pixel_type = i_pixel_type;
     int bits_per_pixel = vi.BitsPerComponent();
+    if (vi.IsFloat16()) // temporary, until ColorBars makes 16 bit float (float32 bars converted)
+      env->ThrowError("%s: 16 bit float pixel_type is not supported yet",
+        type == 2 ? "ColorBarsUHD" : type == 1 ? "ColorBarsHD" : "ColorBars");
 
     const bool IsColorbars = (type == 0);
     const bool IsColorbarsHD = (type == 1);
@@ -3040,6 +3055,12 @@ AVSValue __cdecl Create_Version(AVSValue args, void*, IScriptEnvironment* env) {
     i_pixel_type = GetPixelTypeFromName(args[3].AsString());
     if (i_pixel_type == VideoInfo::CS_UNKNOWN)
       env->ThrowError("Version: invalid 'pixel_type'");
+  }
+  {
+    VideoInfo vi_check = {};
+    vi_check.pixel_type = i_pixel_type;
+    if (vi_check.IsFloat16()) // temporary, until the text is drawn on 16 bit float
+      env->ThrowError("Version: 16 bit float pixel_type is not supported yet");
   }
 
   int num_frames = args[0].AsInt(has_clip ? vi_default.num_frames : -1); // auto (240)

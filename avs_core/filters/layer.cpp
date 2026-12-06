@@ -1063,6 +1063,8 @@ ShowChannel::ShowChannel(PClip _child, const char* pixel_type, int _channel, ISc
     }
     // new output format
     vi.pixel_type = new_pixel_type;
+    if (vi.IsFloat16()) // temporary, until 16 bit float output is supported
+      env->ThrowError("Show%s: 16 bit float pixel_type is not supported yet", ShowText[orig_channel]);
 
     if (vi.IsYUY2()) {
       if (vi.width & 1) {
@@ -1679,6 +1681,8 @@ MergeRGB::MergeRGB(PClip _child, PClip _blue, PClip _green, PClip _red, PClip _a
     }
     // new output format
     vi.pixel_type = new_pixel_type;
+    if (vi.IsFloat16()) // temporary, until 16 bit float output is supported
+      env->ThrowError("%s: 16 bit float pixel_type is not supported yet", myname);
   }
 
   if (vi.BitsPerComponent() != bits_per_pixel)

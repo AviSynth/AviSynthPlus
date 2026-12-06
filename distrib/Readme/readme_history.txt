@@ -9,7 +9,7 @@ For online documentation check https://avisynthplus.readthedocs.io/en/latest/
 Actual:
 https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/changelist377.html
 
-20261206 3.7.6.r5115 (pre 3.7.7)
+20261206 3.7.6.r5116 (pre 3.7.7)
 --------------------------------
 All changes since r5111, in short (details: "3.7.7 development" below):
 - Arrays passed to functions are no longer copied over and over: to a script function 13 whole-array copies per
@@ -24,7 +24,11 @@ All changes since r5111, in short (details: "3.7.7 development" below):
 - Interface version 15: 16 bit float (half) pixel formats in the API, the first step of Float16 support: the
   constants (CS_YUV420PH..., C: AVS_CS_YUV420PH...), VideoInfo::IsFloat16 / IsFloatSample (C: avs_is_float16,
   avs_is_float_sample), frames of these formats can be created. Script names YUV420PH ... RGBPH, YH, YAH with
-  FFmpeg-style aliases YUV420PF16 ... RGBPF16, YF16, YAF16 (like the F32 ones). No filter supports them yet.
+  FFmpeg-style aliases YUV420PF16 ... RGBPF16, YF16, YAF16 (like the F32 ones).
+- 16 bit float, step 2 (scripts): BuildPixelType(bits=16.0) gives "YUV420PH" etc., new IsFloat16(clip) and
+  IsFloatSample(clip), BlankClip makes 16 bit float clips with the right values, Info shows "16 (float)".
+  ColorBars, Version, Expr format, Show* pixel_type and Overlay output give an error for 16 bit float for now.
+  Other filters do not support 16 bit float yet (they would take the samples as 16 bit integers).
 
 20261205 3.7.6.r5111 (pre 3.7.7)
 --------------------------------
@@ -584,8 +588,25 @@ Build environment:
     YUV440PH, YUV411PH, YUV410PH, YH, RGBPH, RGBAPH, YUVA444PH ... YUVA410PH, YAH (VapourSynth style: H half,
     S single); aliases like the existing F32 ones (FFmpeg style: GRAYF16, YAF16, GBRPF16): YUV444PF16 ...
     YUVA410PF16, RGBPF16, RGBAPF16, YF16, YAF16. PixelType returns the H name.
-  - Not yet: Info, BuildPixelType, ConvertBits and the other conversions, Expr, filters (they would take the
-    samples as 16 bit integers).
+  - Not yet: ConvertBits and the other conversions, Expr, filters (they would take the samples as 16 bit
+    integers).
+- 16 bit float, step 2: scripts.
+  - BuildPixelType: the bits parameter takes a float value for a float format: bits=16.0 (or float(16)) is 16 bit
+    float, giving "YUV420PH", "YUVA410PH", "RGBPH", "RGBAPH", "YH", "YAH"; bits=32.0 is the same as 32; bits=16
+    (int) stays 16 bit integer; other float values are an error. Before, a float bits value was an error, so no
+    script changes meaning. A 16 bit float sample_clip gives the H name. compat=true with 16.0: error.
+    The same rule will be used by the other bits parameters (ConvertBits, ConvertToXXX).
+  - New script functions IsFloat16(clip) (16 bit float samples) and IsFloatSample(clip) (32 or 16 bit float).
+  - BlankClip: 16 bit float clips get the same colors as 32 bit float ones, rounded to 16 bit float (round half to
+    even): color and color_yuv (limited range Y, chroma 128 = 0.0, as for float), and colors=[...] as-is. Out of
+    half range values give infinity. Before, the color shift used "bits != 32" as the integer test, which would
+    have taken 16 bit float as 16 bit integer.
+  - Info: "BitsPerComponent: 16 (float)" for 16 bit float. (The text itself is not drawn right on 16 bit float yet.)
+  - Temporary errors, removed when the filter can write 16 bit float: ColorBars, ColorBarsHD, ColorBarsUHD and
+    Version with a 16 bit float pixel_type, Expr format="...PH", ShowRed/Green/Blue/Alpha/Y/U/V pixel_type, Overlay
+    output="...PH".
+  - avs_core/core/float16.h: scalar 16 bit float <-> float conversion (round half to even). Checked bit by bit
+    against x86 F16C for all 65536 16 bit floats and all 2^32 float bit patterns, NaNs included.
   See https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/FilterSDK/FilterSDK.html#what-s-new-in-the-api-v15
 - C API loader moved from the installed headers to the FilterSDK/c_loader samples.
   Copy the chosen loader and avisynth_c_loader_common.h into your project.

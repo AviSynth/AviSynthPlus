@@ -22,7 +22,7 @@ Syntax and Parameters
 
 ::
 
-    BuildPixelType(string "family", int "bits", int "chroma", bool "compat",
+    BuildPixelType(string "family", val "bits", int "chroma", bool "compat",
                    bool "oldnames", clip "sample_clip")
 
 .. describe:: family
@@ -42,6 +42,28 @@ Syntax and Parameters
 
     Bit depth per component: ``8``, ``10``, ``12``, ``14``, ``16`` or ``32``.
 
+    A float value means a float format (AviSynth+ 3.7.7): ``16.0`` (or ``float(16)``) is 16 bit float
+    (half), ``32.0`` is the same as ``32``. ``16`` (an int) stays 16 bit integer. Other float values are
+    an error.
+
+    +-------------------------------------------+-----------------+
+    | Call                                      | Result          |
+    +===========================================+=================+
+    | ``BuildPixelType("YUV", 16, 420)``        | ``"YUV420P16"`` |
+    +-------------------------------------------+-----------------+
+    | ``BuildPixelType("YUV", 16.0, 420)``      | ``"YUV420PH"``  |
+    +-------------------------------------------+-----------------+
+    | ``BuildPixelType("YUV", 32, 420)``        | ``"YUV420PS"``  |
+    +-------------------------------------------+-----------------+
+    | ``BuildPixelType("YUV", 32.0, 420)``      | ``"YUV420PS"``  |
+    +-------------------------------------------+-----------------+
+    | ``BuildPixelType("Y", 16.0)``             | ``"YH"``        |
+    +-------------------------------------------+-----------------+
+    | ``BuildPixelType("RGBA", 16.0)``          | ``"RGBAPH"``    |
+    +-------------------------------------------+-----------------+
+    | ``BuildPixelType("YUV", 10.0, 420)``      | error           |
+    +-------------------------------------------+-----------------+
+
     Default: taken from ``sample_clip``'s own bit depth; an error is raised if neither is
     given.
 
@@ -60,7 +82,7 @@ Syntax and Parameters
     RGB(A) only. When true, returns one of the legacy *packed* RGB format names
     (``"RGB24"``, ``"RGB32"``, ``"RGB48"``, ``"RGB64"``) instead of a planar RGB(A) one -
     only ``bits=8`` (giving RGB24/RGB32) or ``bits=16`` (giving RGB48/RGB64) are accepted
-    with ``compat=true``. Ignored (treated as ``false``) for every other family.
+    with ``compat=true``; ``bits=16.0`` is an error (no packed 16 bit float RGB). Ignored (treated as ``false``) for every other family.
 
     Default: false.
 
@@ -103,6 +125,9 @@ assembled as:
   ``"S"`` instead (giving e.g. ``"YUV444PS"``, ``"RGBPS"``, ``"YAS"``), matching the general
   32-bit-float naming convention; ``"Y"`` alone keeps a numeric suffix, giving ``"Y32"``
   (a ``"YS"`` alias also exists for that one format, but is not what this function returns).
+* 16 bit float (``bits=16.0``, or a 16 bit float ``sample_clip``) uses ``"H"`` (half) for every family:
+  ``"YUV420PH"``, ``"RGBPH"``, ``"YAH"`` and ``"YH"``. The ``"F16"`` aliases (``"YUV420PF16"``, ``"YF16"``...)
+  are accepted as format names but not returned.
 * ``compat=true`` (RGB(A) only) short-circuits all of the above and directly returns one of
   the four fixed packed-RGB names.
 * ``oldnames=true`` is applied as a final substitution afterwards, and only ever matches one
@@ -157,6 +182,8 @@ Changelog
 +------------------+--------------------------------------------------------------------+
 | Version          | Changes                                                            |
 +==================+====================================================================+
+| AviSynth+ 3.7.7  | ``bits=16.0``: 16 bit float formats (``"YUV420PH"``...).           |
++------------------+--------------------------------------------------------------------+
 | AviSynth+ 3.7.6  | Add ``"YA"`` family, and ``440``/``410`` chroma support.           |
 +------------------+--------------------------------------------------------------------+
 | AviSynth+ 3.6.0  | Fix: chroma subsampling of ``sample_clip`` was ignored.            |

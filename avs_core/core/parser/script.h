@@ -333,5 +333,7 @@ AVSValue Is440(AVSValue args, void*, IScriptEnvironment* env);
 AVSValue IsYA(AVSValue args, void*, IScriptEnvironment* env);
 AVSValue Is410(AVSValue args, void*, IScriptEnvironment* env);
 AVSValue Is411(AVSValue args, void*, IScriptEnvironment* env);
+AVSValue IsFloat16(AVSValue args, void*, IScriptEnvironment* env);
+AVSValue IsFloatSample(AVSValue args, void*, IScriptEnvironment* env);
 
 #endif  // __Script_H__
