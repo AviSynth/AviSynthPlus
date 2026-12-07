@@ -9,7 +9,7 @@ For online documentation check https://avisynthplus.readthedocs.io/en/latest/
 Actual:
 https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/changelist377.html
 
-20261207 3.7.6.r5128 (pre 3.7.7)
+20261207 3.7.6.r5129 (pre 3.7.7)
 --------------------------------
 All changes since r5111, in short (details: "3.7.7 development" below):
 - Arrays passed to functions are no longer copied over and over: to a script function 13 whole-array copies per
@@ -794,6 +794,14 @@ Build environment:
     1080) 37 / 30 / 41, LanczosResize(7680, 4320) 8.0 / 6.5 / 8.3, BilinearResize(3840, 1080) 127 / 58 / 149,
     BicubicResize(1920, 2160) 55 / 40 / 68, PointResize(1920, 1080) 65 / 44 / 72: quicker than the wrap, not yet
     as quick as 32 bit float (the vertical NEON half load widens 4 samples per load; the H pass uses strips).
+- 16 bit float resizers on ARM64 (NEON), vertical pass: 8 samples per load and store (one 128 bit load widened by
+  fcvtl / fcvtl2, one store narrowed by fcvtn / fcvtn2) instead of 4. 32 bit float uses the same loop (two
+  128 bit loads): the same instructions per lane, the same output (RPi 5: 672 32 bit float resize cases hash-equal
+  to r5128, NEON and C). RPi 5 BilinearResize(3840, 1080) from 4K 4:2:0, 16 bit float: 127 -> 132 fps.
+  The horizontal pass stays on 32 bit float row strips (each source pixel widened once per row). Tried: the NEON
+  32 bit float H kernel loading 16 bit float per tap. Neighbouring output pixels share taps, so a source pixel is
+  widened 4-12 times (2x down to 2x up), and fcvtl competes with the FMAs: BicubicResize(1920, 2160) 55 -> 53 fps,
+  LanczosResize(7680, 4320) 8.0 -> 6.4 fps; 32 bit float in, 16 bit float out (stores only): no gain. Not kept.
   See https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/FilterSDK/FilterSDK.html#what-s-new-in-the-api-v15
 - C API loader moved from the installed headers to the FilterSDK/c_loader samples.
   Copy the chosen loader and avisynth_c_loader_common.h into your project.

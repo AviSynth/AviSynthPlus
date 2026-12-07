@@ -376,21 +376,29 @@ template void resize_v_neon_planar_uint8_16<uint16_t, false>(BYTE* dst8, const B
 // in registers (fcvtl) and rounded once at the store (fcvtn, round to nearest even: the same bits as
 // ConvertBits(16.0) of the 32 bit float result). The arithmetic is the same for every pair.
 namespace {
+// 8 samples per load / store (two float32x4): 16 bit float as one 128 bit load widened by fcvtl / fcvtl2, and
+// one 128 bit store narrowed by fcvtn / fcvtn2.
 struct VLoadFloatN {
   typedef float pixel_t;
-  static AVS_FORCEINLINE float32x4_t load(const float* p) { return vld1q_f32(p); }
+  static AVS_FORCEINLINE void load8(const float* p, float32x4_t& lo, float32x4_t& hi) { lo = vld1q_f32(p); hi = vld1q_f32(p + 4); }
 };
 struct VLoadHalfN {
   typedef uint16_t pixel_t;
-  static AVS_FORCEINLINE float32x4_t load(const uint16_t* p) { return vcvt_f32_f16(vreinterpret_f16_u16(vld1_u16(p))); }
+  static AVS_FORCEINLINE void load8(const uint16_t* p, float32x4_t& lo, float32x4_t& hi) {
+    const float16x8_t h = vreinterpretq_f16_u16(vld1q_u16(p));
+    lo = vcvt_f32_f16(vget_low_f16(h));
+    hi = vcvt_high_f32_f16(h);
+  }
 };
 struct VStoreFloatN {
   typedef float pixel_t;
-  static AVS_FORCEINLINE void store(float* p, float32x4_t v) { vst1q_f32(p, v); }
+  static AVS_FORCEINLINE void store8(float* p, float32x4_t lo, float32x4_t hi) { vst1q_f32(p, lo); vst1q_f32(p + 4, hi); }
 };
 struct VStoreHalfN {
   typedef uint16_t pixel_t;
-  static AVS_FORCEINLINE void store(uint16_t* p, float32x4_t v) { vst1_u16(p, vreinterpret_u16_f16(vcvt_f16_f32(v))); }
+  static AVS_FORCEINLINE void store8(uint16_t* p, float32x4_t lo, float32x4_t hi) {
+    vst1q_u16(p, vreinterpretq_u16_f16(vcvt_high_f16_f32(vcvt_f16_f32(lo), hi)));
+  }
 };
 } // namespace
 
@@ -398,7 +406,8 @@ template<int N, typename Loader, typename Storer>
 static AVS_FORCEINLINE void process_n_pixels_v_neon_float(const typename Loader::pixel_t* AVS_RESTRICT src2_ptr, int src_pitch, const float* AVS_RESTRICT coeff,
   int kernel_size, typename Storer::pixel_t* AVS_RESTRICT dst)
 {
-  constexpr int R = N / 4;
+  constexpr int R = N / 4; // 2 or 4: pairs of float32x4 per load8
+  static_assert(R % 2 == 0, "N must be a multiple of 8");
   float32x4_t acc_even[R], acc_odd[R];
   for (int r = 0; r < R; r++) {
     acc_even[r] = vdupq_n_f32(0.0f);
@@ -409,9 +418,14 @@ static AVS_FORCEINLINE void process_n_pixels_v_neon_float(const typename Loader:
   for (; i < ksmod2; i += 2) {
     const float c0 = coeff[i];
     const float c1 = coeff[i + 1];
-    for (int r = 0; r < R; r++) {
-      acc_even[r] = vfmaq_n_f32(acc_even[r], Loader::load(src2_ptr + 4 * r), c0);
-      acc_odd[r] = vfmaq_n_f32(acc_odd[r], Loader::load(src2_ptr + src_pitch + 4 * r), c1);
+    for (int r = 0; r < R; r += 2) {
+      float32x4_t e0, e1, o0, o1;
+      Loader::load8(src2_ptr + 4 * r, e0, e1);
+      Loader::load8(src2_ptr + src_pitch + 4 * r, o0, o1);
+      acc_even[r] = vfmaq_n_f32(acc_even[r], e0, c0);
+      acc_even[r + 1] = vfmaq_n_f32(acc_even[r + 1], e1, c0);
+      acc_odd[r] = vfmaq_n_f32(acc_odd[r], o0, c1);
+      acc_odd[r + 1] = vfmaq_n_f32(acc_odd[r + 1], o1, c1);
     }
     src2_ptr += 2 * src_pitch;
   }
@@ -419,11 +433,15 @@ static AVS_FORCEINLINE void process_n_pixels_v_neon_float(const typename Loader:
     acc_even[r] = vaddq_f32(acc_even[r], acc_odd[r]);
   if (i < kernel_size) {
     const float c0 = coeff[i];
-    for (int r = 0; r < R; r++)
-      acc_even[r] = vfmaq_n_f32(acc_even[r], Loader::load(src2_ptr + 4 * r), c0);
+    for (int r = 0; r < R; r += 2) {
+      float32x4_t e0, e1;
+      Loader::load8(src2_ptr + 4 * r, e0, e1);
+      acc_even[r] = vfmaq_n_f32(acc_even[r], e0, c0);
+      acc_even[r + 1] = vfmaq_n_f32(acc_even[r + 1], e1, c0);
+    }
   }
-  for (int r = 0; r < R; r++)
-    Storer::store(dst + 4 * r, acc_even[r]);
+  for (int r = 0; r < R; r += 2)
+    Storer::store8(dst + 4 * r, acc_even[r], acc_even[r + 1]);
 }
 
 template<typename Loader, typename Storer>
