@@ -1,0 +1,50 @@
+// Avisynth+
+// https://avs-plus.net
+//
+// This file is part of Avisynth+ which is released under GPL2+ with exception.
+
+// 16 bit float (half) rows <-> 32 bit float rows. All paths give the same bits as the scalar reference in
+// core/float16.h: half -> float exact; float -> half round to nearest even, overflow to infinity, NaN quiet.
+// n is the number of samples.
+// The SIMD versions (and so get_float16_row_functions) work on padded rows, as most converters do: they read
+// and write up to n rounded up to 16 samples, i.e. up to 32 bytes of half and 64 bytes of float past the row end.
+// The C versions read and write exactly n samples (reference, and the fallback without F16C/NEON).
+// Windowed work that must keep exact dimensions (a part of a row, as in Layer, Overlay or masks) needs exact-width
+// SIMD versions (with a tail step); none exists yet, add them when such a caller comes.
+// All of these are memory bound on a frame (see the measurements in aarch64/convert_float16_neon.cpp). Allowed for frame rows (pitch aligned to 64 bytes; reading up to 64 bytes past the
+// last pixel of a frame is allowed, also for cropped frames; writes only to frames of our own), and for buffers
+// with a 64 byte aligned pitch.
+
+#ifndef __Convert_Float16_H__
+#define __Convert_Float16_H__
+
+#include <avisynth.h>
+#include <cstdint>
+
+typedef void (*HalfToFloatRowFn)(const uint16_t* src, float* dst, int n);
+typedef void (*FloatToHalfRowFn)(const float* src, uint16_t* dst, int n);
+
+void convert_half_to_float_row_c(const uint16_t* src, float* dst, int n);
+void convert_float_to_half_row_c(const float* src, uint16_t* dst, int n);
+
+#ifdef INTEL_INTRINSICS
+// AVX2 file, uses F16C (vcvtph2ps, vcvtps2ph): dispatch on CPUF_AVX2 and CPUF_F16C
+void convert_half_to_float_row_avx2(const uint16_t* src, float* dst, int n);
+void convert_float_to_half_row_avx2(const float* src, uint16_t* dst, int n);
+#ifdef INTEL_INTRINSICS_AVX512
+// AVX-512F (zmm vcvtph2ps, vcvtps2ph): dispatch on CPUF_AVX512_BASE. INTEL_INTRINSICS_AVX512: x64 builds with
+// a compiler that supports the AVX-512 features (CMake DEFINE_AVX512); the *_avx512b.cpp file is built only then.
+void convert_half_to_float_row_avx512(const uint16_t* src, float* dst, int n);
+void convert_float_to_half_row_avx512(const float* src, uint16_t* dst, int n);
+#endif // INTEL_INTRINSICS_AVX512
+#endif // INTEL_INTRINSICS
+
+#ifdef NEON_INTRINSICS
+void convert_half_to_float_row_neon(const uint16_t* src, float* dst, int n);
+void convert_float_to_half_row_neon(const float* src, uint16_t* dst, int n);
+#endif
+
+// the fastest available pair for the CPU flags
+void get_float16_row_functions(int64_t cpuflags, HalfToFloatRowFn& to_float, FloatToHalfRowFn& to_half);
+
+#endif // __Convert_Float16_H__

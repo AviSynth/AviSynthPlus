@@ -202,4 +202,53 @@ enum class ConversionDirection {
   RGB_TO_Y
 };
 
+// 16 bit float (half) around a color converter (ConvertToYUVxxx, ConvertToY, ConvertToPlanarRGB(A), ...).
+// A half input is widened to 32 bit float (exact), the converter runs on 32 bit float, and the result is narrowed
+// to half when the output is half: bits=16.0, or no bits and a half input (only when target_can_be_half).
+// So the result is the 32 bit float conversion rounded once to half, and half -> integer follows the float rules.
+// A float bits value of 32.0 is passed on as the int 32. Returns false when there is nothing to do: the caller
+// goes on with its own code (args unchanged). Otherwise result holds the converted clip.
+// call: the caller's own entry, called again with the new arguments (it then sees no half and no float bits).
+bool get_float16_conv_bits(const AVSValue& bits_arg, const char* name, bool src_half, bool target_can_be_half,
+  IScriptEnvironment* env, bool& is_float_bits, bool& half_out); // in convert_helper.cpp
+
+template<typename Call>
+bool convert_float16_wrap(const AVSValue& args, int bits_index, bool target_can_be_half, const char* name,
+  IScriptEnvironment* env, Call call, AVSValue& result)
+{
+  const bool src_half = args[0].AsClip()->GetVideoInfo().IsFloat16();
+  const AVSValue bits_arg = bits_index >= 0 ? args[bits_index] : AVSValue();
+  bool is_float_bits, half_out;
+  if (!get_float16_conv_bits(bits_arg, name, src_half, target_can_be_half, env, is_float_bits, half_out))
+    return false;
+  const int n = args.ArraySize();
+  AVSValue* a = new AVSValue[n];
+  try {
+    for (int i = 0; i < n; i++)
+      a[i] = args[i];
+    if (src_half) {
+      // exact widening; fulls omitted: the range follows the frames, nothing else changes
+      AVSValue cb_args[2] = { args[0], 32 };
+      a[0] = env->Invoke("ConvertBits", AVSValue(cb_args, 2));
+    }
+    if (bits_index >= 0 && (half_out || is_float_bits)) {
+      // half output: the converter makes 32 bit float; a float bits value (32.0) becomes the int 32
+      if (half_out || bits_arg.AsFloat() == 32.0)
+        a[bits_index] = 32;
+    }
+    AVSValue new_args(a, n);
+    result = call(new_args);
+    if (half_out) {
+      AVSValue cb_args[2] = { result, AVSValue(16.0) };
+      result = env->Invoke("ConvertBits", AVSValue(cb_args, 2));
+    }
+  }
+  catch (...) {
+    delete[] a;
+    throw;
+  }
+  delete[] a;
+  return true;
+}
+
 #endif  // __Convert_helper_H__

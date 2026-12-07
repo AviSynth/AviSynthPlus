@@ -40,6 +40,7 @@
 #include "aarch64/convert_bits_neon.h"
 #endif
 #include "convert_helper.h"
+#include "../core/internal.h" // GetBitsArg
 
 #include <avs/alignment.h>
 #include <avs/minmax.h>
@@ -1206,7 +1207,7 @@ void get_convert_any_bits_functions(int dither_mode, int source_bitdepth, int ta
 }
 
 
-ConvertBits::ConvertBits(PClip _child, const int _dither_mode, const int _target_bitdepth, bool _truerange,
+ConvertBits::ConvertBits(PClip _child, const int _dither_mode, const int _target_bitdepth, bool _target_float16, bool _truerange,
   int _ColorRange_src, int _ColorRange_dest,
   int _dither_bitdepth, IScriptEnvironment* env) :
   GenericVideoFilter(_child),
@@ -1221,6 +1222,11 @@ ConvertBits::ConvertBits(PClip _child, const int _dither_mode, const int _target
   pixelsize = vi.ComponentSize();
   bits_per_pixel = vi.BitsPerComponent();
   format_change_only = false;
+
+  // 16 bit float: the float (32) conversion functions are used, with half <-> float rows around them
+  src_float16 = vi.IsFloat16();
+  dst_float16 = _target_float16;
+  get_float16_row_functions(env->GetCPUFlags(), half_to_float_row, float_to_half_row);
 
 #ifdef INTEL_INTRINSICS
   const bool sse2 = !!(env->GetCPUFlags() & CPUF_SSE2);
@@ -1254,7 +1260,7 @@ ConvertBits::ConvertBits(PClip _child, const int _dither_mode, const int _target
     }
   }
 
-  if (!truerange) {
+  if (!truerange && !src_float16 && !dst_float16) { // truerange=false is for integer formats only
     if ((target_bitdepth == 8 || target_bitdepth == 32) && pixelsize == 2)
       bits_per_pixel = 16;
     if (target_bitdepth > 8 && target_bitdepth <= 16 && (bits_per_pixel == 8 || bits_per_pixel == 32))
@@ -1263,13 +1269,17 @@ ConvertBits::ConvertBits(PClip _child, const int _dither_mode, const int _target
       format_change_only = true;
   }
 
+  // half is handled as float by the conversion functions
+  conv_src_bits = src_float16 ? 32 : bits_per_pixel;
+  conv_dst_bits = dst_float16 ? 32 : target_bitdepth;
+
   if (!dynamic_range) {
 #ifdef INTEL_INTRINSICS
-    get_convert_any_bits_functions(dither_mode, bits_per_pixel, target_bitdepth, fulls, fulld, sse2, sse4, avx2, conv_function, conv_function_chroma, conv_function_a);
+    get_convert_any_bits_functions(dither_mode, conv_src_bits, conv_dst_bits, fulls, fulld, sse2, sse4, avx2, conv_function, conv_function_chroma, conv_function_a);
 #elif defined(NEON_INTRINSICS)
-    get_convert_any_bits_functions(dither_mode, bits_per_pixel, target_bitdepth, fulls, fulld, neon, conv_function, conv_function_chroma, conv_function_a);
+    get_convert_any_bits_functions(dither_mode, conv_src_bits, conv_dst_bits, fulls, fulld, neon, conv_function, conv_function_chroma, conv_function_a);
 #else
-    get_convert_any_bits_functions(dither_mode, bits_per_pixel, target_bitdepth, fulls, fulld, conv_function, conv_function_chroma, conv_function_a);
+    get_convert_any_bits_functions(dither_mode, conv_src_bits, conv_dst_bits, fulls, fulld, conv_function, conv_function_chroma, conv_function_a);
 #endif
   }
   else {
@@ -1277,13 +1287,13 @@ ConvertBits::ConvertBits(PClip _child, const int _dither_mode, const int _target
     for (int fs = 0; fs < 2; ++fs) {
       for (int fd = 0; fd < 2; ++fd) {
 #ifdef INTEL_INTRINSICS
-        get_convert_any_bits_functions(dither_mode, bits_per_pixel, target_bitdepth, fs != 0, fd != 0, sse2, sse4, avx2,
+        get_convert_any_bits_functions(dither_mode, conv_src_bits, conv_dst_bits, fs != 0, fd != 0, sse2, sse4, avx2,
           conv_function_table[fs][fd], conv_function_chroma_table[fs][fd], conv_function_a_table[fs][fd]);
 #elif defined(NEON_INTRINSICS)
-        get_convert_any_bits_functions(dither_mode, bits_per_pixel, target_bitdepth, fs != 0, fd != 0, neon,
+        get_convert_any_bits_functions(dither_mode, conv_src_bits, conv_dst_bits, fs != 0, fd != 0, neon,
           conv_function_table[fs][fd], conv_function_chroma_table[fs][fd], conv_function_a_table[fs][fd]);
 #else
-        get_convert_any_bits_functions(dither_mode, bits_per_pixel, target_bitdepth, fs != 0, fd != 0,
+        get_convert_any_bits_functions(dither_mode, conv_src_bits, conv_dst_bits, fs != 0, fd != 0,
           conv_function_table[fs][fd], conv_function_chroma_table[fs][fd], conv_function_a_table[fs][fd]);
 #endif
       }
@@ -1301,7 +1311,7 @@ ConvertBits::ConvertBits(PClip _child, const int _dither_mode, const int _target
     case 10: new_bitdepth_bits = VideoInfo::CS_Sample_Bits_10; break;
     case 12: new_bitdepth_bits = VideoInfo::CS_Sample_Bits_12; break;
     case 14: new_bitdepth_bits = VideoInfo::CS_Sample_Bits_14; break;
-    case 16: new_bitdepth_bits = VideoInfo::CS_Sample_Bits_16; break;
+    case 16: new_bitdepth_bits = dst_float16 ? VideoInfo::CS_Sample_Bits_F16 : VideoInfo::CS_Sample_Bits_16; break;
     case 32: new_bitdepth_bits = VideoInfo::CS_Sample_Bits_32; break;
     default:
       env->ThrowError("ConvertBits: unsupported target bit-depth (%d)", target_bitdepth);
@@ -1339,10 +1349,23 @@ AVSValue __cdecl ConvertBits::Create(AVSValue args, void* user_data, IScriptEnvi
   bool assume_truerange = args[2].AsBool(true); // n/a for non planar formats
 
   int source_bitdepth = vi.BitsPerComponent();
+  // 16 bit float (half) source or target. bits: an int is an integer bit depth (32: float), a float value is a
+  // float format: 16.0 is 16 bit float, 32.0 is 32 bit float (GetBitsArg).
+  bool source_float16 = vi.IsFloat16();
+  bool target_float16 = false;
   // default comes from old legacy To8,To16,ToFloat functions
   // or the clip's actual bit depth
   const int default_target_bitdepth = create_param == 0 ? source_bitdepth : create_param;
-  int target_bitdepth = args[1].AsInt(default_target_bitdepth); // "bits" parameter
+  int target_bitdepth;
+  // the filter's name for messages; ConvertTo8bit/16bit/Float declare bits as int, so only ConvertBits gets float values
+  const char* filter_name = create_param == 8 ? "ConvertTo8bit" : create_param == 16 ? "ConvertTo16bit" :
+    create_param == 32 ? "ConvertToFloat" : "ConvertBits";
+  if (args[1].Defined())
+    target_bitdepth = GetBitsArg(args[1], filter_name, &target_float16, env); // "bits" parameter
+  else {
+    target_bitdepth = default_target_bitdepth;
+    target_float16 = create_param == 0 && source_float16; // ConvertBits(): keep the format
+  }
   int dither_bitdepth = args[4].AsInt(target_bitdepth); // "dither_bits" parameter
 
   if(target_bitdepth!=8 && target_bitdepth!=10 && target_bitdepth!=12 && target_bitdepth!=14 && target_bitdepth!=16 && target_bitdepth!=32)
@@ -1359,6 +1382,11 @@ AVSValue __cdecl ConvertBits::Create(AVSValue args, void* user_data, IScriptEnvi
     if (!vi.IsPlanar())
       env->ThrowError("ConvertBits: truerange specified for non-planar source");
   }
+  if (source_float16 || target_float16)
+    assume_truerange = true; // truerange=false is a format change between 10-16 bit integer formats only
+
+  if (target_float16 && !vi.IsPlanar())
+    env->ThrowError("ConvertBits: 16 bit float is for planar formats only");
 
   // retrieve full/limited
   // fulls omitted => source-range detection is deferred to per-frame (ConvertBits::GetFrame).
@@ -1406,6 +1434,8 @@ AVSValue __cdecl ConvertBits::Create(AVSValue args, void* user_data, IScriptEnvi
       env->ThrowError("ConvertBits: dither_bits must be <= target bitdepth");
     if (target_bitdepth == 32)
       env->ThrowError("ConvertBits: dithering is not allowed into 32 bit float target");
+    if (target_float16)
+      env->ThrowError("ConvertBits: dithering is not allowed into 16 bit float target");
   }
 
   // Range arguments for the chained intermediate ConvertBits stages below.
@@ -1436,11 +1466,12 @@ AVSValue __cdecl ConvertBits::Create(AVSValue args, void* user_data, IScriptEnvi
     clip = env->Invoke("ConvertToPlanarRGBA", AVSValue(new_args, 1)).AsClip();
   }
 
-  // 32 bit float dithering is not implemented, thus we convert to 16 bit intermediate clip
-  if (source_bitdepth == 32 && (dither_type == 0 || dither_type == 1)) {
+  // 32 and 16 bit float dithering is not implemented, thus we convert to 16 bit intermediate clip
+  if ((source_bitdepth == 32 || source_float16) && (dither_type == 0 || dither_type == 1)) {
     // c[bits]i[truerange]b[dither]i[dither_bits]i[fulls]b[fulld]b
 
     source_bitdepth = 16;
+    source_float16 = false; // the intermediate clip is 16 bit integer
     // solving ordered dither maximum bit depth difference of 8 problem
     // by automatic preconversion
     if (dither_type == 0 && source_bitdepth - dither_bitdepth > 8) {
@@ -1498,7 +1529,7 @@ AVSValue __cdecl ConvertBits::Create(AVSValue args, void* user_data, IScriptEnvi
   }
 
   // no change -> return unmodified if no transform required
-  if (source_bitdepth == target_bitdepth) { // 10->10 .. 16->16
+  if (source_bitdepth == target_bitdepth && source_float16 == target_float16) { // 10->10 .. 16->16, half->half
     if (defer_range) {
       // When fulls/fulld are unresolved, but an undefined parameter (unpinned) fulld mirrors the
       // per-frame fulls => no range change
@@ -1552,7 +1583,7 @@ AVSValue __cdecl ConvertBits::Create(AVSValue args, void* user_data, IScriptEnvi
   if (need_expand_back_after_dither)
     target_bitdepth = source_bitdepth; // temporarily change in order to do the dithering effectively
 
-  AVSValue result = new ConvertBits(clip, dither_type, target_bitdepth, assume_truerange, ColorRange_src, ColorRange_dest, dither_bitdepth, env);
+  AVSValue result = new ConvertBits(clip, dither_type, target_bitdepth, target_float16, assume_truerange, ColorRange_src, ColorRange_dest, dither_bitdepth, env);
 
   if (need_expand_back_after_dither) {
     // scale back w/o dithering
@@ -1599,6 +1630,7 @@ PVideoFrame __stdcall ConvertBits::GetFrame(int n, IScriptEnvironment* env) {
   // (There is no frame#0 based range detection in ConvertBits anymore.
   // An omitted fulls always means dynamic_range.
   bool actual_fulld = fulld;
+  bool actual_fulls_frame = fulls; // for the half paths: float to float identity when no range change
   BitDepthConvFuncPtr actual_conv_function = conv_function;
   BitDepthConvFuncPtr actual_conv_function_chroma = conv_function_chroma;
   BitDepthConvFuncPtr actual_conv_function_a = conv_function_a;
@@ -1618,6 +1650,7 @@ PVideoFrame __stdcall ConvertBits::GetFrame(int n, IScriptEnvironment* env) {
     // to a fixed value. Use case: we can normalize output range regardless of per-frame source range
     const int actual_fulld_idx = dest_fulld_pinned ? (dest_fulld_pinned_value ? 1 : 0) : actual_fulls;
     actual_fulld = actual_fulld_idx != 0;
+    actual_fulls_frame = actual_fulls != 0;
 
     // dispatch table set in the constructor
     actual_conv_function = conv_function_table[actual_fulls][actual_fulld_idx];
@@ -1638,6 +1671,18 @@ PVideoFrame __stdcall ConvertBits::GetFrame(int n, IScriptEnvironment* env) {
     int *planes = vi.IsYA() ? planes_ya : (vi.IsYUV() || vi.IsYUVA()) ? planes_yuva : planes_r;
     for (int p = 0; p < vi.NumComponents(); ++p) {
       const int plane = planes[p];
+      if (src_float16 || dst_float16) {
+        // half <-> float rows around the float conversion functions. Identity: float to float with no
+        // range change (alpha: always full-full), then only the widening or narrowing is done.
+        const bool chroma = (plane == PLANAR_U || plane == PLANAR_V);
+        BitDepthConvFuncPtr func = plane == PLANAR_A ? actual_conv_function_a :
+          (chroma && actual_conv_function_chroma != nullptr) ? actual_conv_function_chroma : actual_conv_function;
+        const bool both_float = conv_src_bits == 32 && conv_dst_bits == 32;
+        const bool float_identity = both_float && (plane == PLANAR_A || actual_fulls_frame == actual_fulld);
+        convert_plane_float16(func, float_identity, src->GetReadPtr(plane), dst->GetWritePtr(plane),
+          src->GetRowSize(plane), src->GetHeight(plane), src->GetPitch(plane), dst->GetPitch(plane), env);
+        continue;
+      }
       if (plane == PLANAR_A) {
         if (actual_conv_function_a == nullptr)
           env->BitBlt(dst->GetWritePtr(plane), dst->GetPitch(plane), src->GetReadPtr(plane), src->GetPitch(plane), src->GetRowSize(plane), src->GetHeight(plane));
@@ -1645,7 +1690,7 @@ PVideoFrame __stdcall ConvertBits::GetFrame(int n, IScriptEnvironment* env) {
           actual_conv_function_a(src->GetReadPtr(plane), dst->GetWritePtr(plane),
             src->GetRowSize(plane), src->GetHeight(plane),
             src->GetPitch(plane), dst->GetPitch(plane),
-            bits_per_pixel, target_bitdepth, dither_bitdepth
+            conv_src_bits, conv_dst_bits, dither_bitdepth
           );
       }
       else if (actual_conv_function == nullptr)
@@ -1657,12 +1702,12 @@ PVideoFrame __stdcall ConvertBits::GetFrame(int n, IScriptEnvironment* env) {
           actual_conv_function_chroma(src->GetReadPtr(plane), dst->GetWritePtr(plane),
             src->GetRowSize(plane), src->GetHeight(plane),
             src->GetPitch(plane), dst->GetPitch(plane),
-            bits_per_pixel, target_bitdepth, dither_bitdepth);
+            conv_src_bits, conv_dst_bits, dither_bitdepth);
         else
           actual_conv_function(src->GetReadPtr(plane), dst->GetWritePtr(plane),
             src->GetRowSize(plane), src->GetHeight(plane),
             src->GetPitch(plane), dst->GetPitch(plane),
-            bits_per_pixel, target_bitdepth, dither_bitdepth);
+            conv_src_bits, conv_dst_bits, dither_bitdepth);
       }
     }
   }
@@ -1671,7 +1716,72 @@ PVideoFrame __stdcall ConvertBits::GetFrame(int n, IScriptEnvironment* env) {
     actual_conv_function(src->GetReadPtr(), dst->GetWritePtr(),
       src->GetRowSize(), src->GetHeight(),
       src->GetPitch(), dst->GetPitch(),
-      bits_per_pixel, target_bitdepth, dither_bitdepth);
+      conv_src_bits, conv_dst_bits, dither_bitdepth);
   }
   return dst;
+}
+
+// One plane with a 16 bit float source and/or target, through float rows:
+//   half source: widen a row to float, then func (float -> target), or narrow back for a half target
+//   half target: func (source -> float) into the row buffer, then narrow to half
+// func is the 32 bit float conversion (range change, float -> integer with the float rounding rules).
+// float_identity: float to float with no range change; func is skipped (it would be a copy).
+// half -> float is exact, so the result is the float path's result, rounded once to half for a half target.
+// The conversion functions handle rows independently (no dither here: a dithered half source goes through a
+// 16 bit integer clip first, see Create), so calling them row by row gives the same result as on the whole plane.
+void ConvertBits::convert_plane_float16(BitDepthConvFuncPtr func, bool float_identity, const BYTE* srcp, BYTE* dstp,
+  int src_rowsize, int height, int src_pitch, int dst_pitch, IScriptEnvironment* env)
+{
+  const int src_component = src_float16 ? 2 : (conv_src_bits == 32 ? 4 : (conv_src_bits == 8 ? 1 : 2));
+  const int width = src_rowsize / src_component;
+
+  // half <-> float, nothing else
+  if (float_identity) {
+    if (src_float16 && !dst_float16) { // half -> float
+      for (int y = 0; y < height; y++)
+        half_to_float_row(reinterpret_cast<const uint16_t*>(srcp + (size_t)y * src_pitch), reinterpret_cast<float*>(dstp + (size_t)y * dst_pitch), width);
+      return;
+    }
+    if (!src_float16 && dst_float16) { // float -> half
+      for (int y = 0; y < height; y++)
+        float_to_half_row(reinterpret_cast<const float*>(srcp + (size_t)y * src_pitch), reinterpret_cast<uint16_t*>(dstp + (size_t)y * dst_pitch), width);
+      return;
+    }
+    // half -> half, same range: copy
+    env->BitBlt(dstp, dst_pitch, srcp, src_pitch, src_rowsize, height);
+    return;
+  }
+
+  // one float row: strips of 1 row up to the whole plane measured the same (4K, helper/float16/strip_bench.cpp,
+  // 2026-12-06): the float conversion functions are the slow part, not the buffer.
+  const int buf_size = (width * (int)sizeof(float) + 63) & ~63; // padded: the SIMD rows go up to 16 samples further
+  float* buf = static_cast<float*>(env->Allocate(buf_size, 64, AVS_POOLED_ALLOC));
+  if (!buf)
+    env->ThrowError("ConvertBits: could not allocate a buffer for the 16 bit float conversion");
+  try {
+    for (int y = 0; y < height; y++) {
+      const BYTE* s = srcp + (size_t)y * src_pitch;
+      BYTE* d = dstp + (size_t)y * dst_pitch;
+      if (src_float16) {
+        half_to_float_row(reinterpret_cast<const uint16_t*>(s), buf, width);
+        if (dst_float16) {
+          // half -> half with a range change: float to float in place (it reads and writes each sample once)
+          func(reinterpret_cast<BYTE*>(buf), reinterpret_cast<BYTE*>(buf), width * (int)sizeof(float), 1, buf_size, buf_size, 32, 32, 32);
+          float_to_half_row(buf, reinterpret_cast<uint16_t*>(d), width);
+        }
+        else
+          func(reinterpret_cast<BYTE*>(buf), d, width * (int)sizeof(float), 1, buf_size, dst_pitch, 32, conv_dst_bits, dither_bitdepth);
+      }
+      else {
+        // integer or float source -> float row -> half
+        func(s, reinterpret_cast<BYTE*>(buf), src_rowsize, 1, src_pitch, buf_size, conv_src_bits, 32, 32);
+        float_to_half_row(buf, reinterpret_cast<uint16_t*>(d), width);
+      }
+    }
+  }
+  catch (...) {
+    env->Free(buf);
+    throw;
+  }
+  env->Free(buf);
 }

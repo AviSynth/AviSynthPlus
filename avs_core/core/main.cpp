@@ -1109,14 +1109,14 @@ STDMETHODIMP_(LONG) CAVIStreamSynth::Info(AVISTREAMINFOW *psi, LONG lSize) {
       else // all 8+ bit planar RGB(A) is converted to RGB64
         vi_final.pixel_type = VideoInfo::CS_BGR64;
     }
-    // silent mapping of 12/14/32F bit YUV formats to 16 bit
-    if (vi->pixel_type == VideoInfo::CS_YUV420P12 || vi->pixel_type == VideoInfo::CS_YUV420P14 || vi->pixel_type == VideoInfo::CS_YUV420PS)
+    // silent mapping of 12/14/32F/16F bit YUV formats to 16 bit
+    if (vi->pixel_type == VideoInfo::CS_YUV420P12 || vi->pixel_type == VideoInfo::CS_YUV420P14 || vi->pixel_type == VideoInfo::CS_YUV420PS || vi->pixel_type == VideoInfo::CS_YUV420PH)
       vi_final.pixel_type = VideoInfo::CS_YUV420P16;
-    else if (vi->pixel_type == VideoInfo::CS_YUV422P12 || vi->pixel_type == VideoInfo::CS_YUV422P14 || vi->pixel_type == VideoInfo::CS_YUV422PS)
+    else if (vi->pixel_type == VideoInfo::CS_YUV422P12 || vi->pixel_type == VideoInfo::CS_YUV422P14 || vi->pixel_type == VideoInfo::CS_YUV422PS || vi->pixel_type == VideoInfo::CS_YUV422PH)
       vi_final.pixel_type = VideoInfo::CS_YUV422P16;
-    else if (vi->pixel_type == VideoInfo::CS_YUV444P10 || vi->pixel_type == VideoInfo::CS_YUV444P12 || vi->pixel_type == VideoInfo::CS_YUV444P14 || vi->pixel_type == VideoInfo::CS_YUV444PS)
+    else if (vi->pixel_type == VideoInfo::CS_YUV444P10 || vi->pixel_type == VideoInfo::CS_YUV444P12 || vi->pixel_type == VideoInfo::CS_YUV444P14 || vi->pixel_type == VideoInfo::CS_YUV444PS || vi->pixel_type == VideoInfo::CS_YUV444PH)
       vi_final.pixel_type = VideoInfo::CS_YUV444P16;
-    else if (vi->pixel_type == VideoInfo::CS_YUVA444P10 || vi->pixel_type == VideoInfo::CS_YUVA444P12 || vi->pixel_type == VideoInfo::CS_YUVA444P14 || vi->pixel_type == VideoInfo::CS_YUVA444PS)
+    else if (vi->pixel_type == VideoInfo::CS_YUVA444P10 || vi->pixel_type == VideoInfo::CS_YUVA444P12 || vi->pixel_type == VideoInfo::CS_YUVA444P14 || vi->pixel_type == VideoInfo::CS_YUVA444PS || vi->pixel_type == VideoInfo::CS_YUVA444PH)
       vi_final.pixel_type = VideoInfo::CS_YUVA444P16;
     // Silent mapping of >8 bit YUV 4:1:1 / 4:1:0 / 4:4:0 formats to 8-bit
     else if (vi->BitsPerComponent() > 8 && vi->Is411())
@@ -1241,10 +1241,10 @@ void CAVIStreamSynth::ReadFrame(void* lpBuffer, int n) {
   VideoInfo vi = parent->filter_graph->GetVideoInfo();
   PVideoFrame frame;
 
-  if (((vi.Is420() || vi.Is422()) && (vi.BitsPerComponent() == 12 || vi.BitsPerComponent() == 14 || vi.BitsPerComponent() == 32)) ||
-    (vi.Is444() && (vi.BitsPerComponent() > 8 && vi.BitsPerComponent() != 16)))
+  if (((vi.Is420() || vi.Is422()) && (vi.BitsPerComponent() == 12 || vi.BitsPerComponent() == 14 || vi.BitsPerComponent() == 32 || vi.IsFloat16())) ||
+    (vi.Is444() && ((vi.BitsPerComponent() > 8 && vi.BitsPerComponent() != 16) || vi.IsFloat16())))
   {
-    // silent mapping of 12/14bit/float YUV420/422 formats to 16 bits
+    // silent mapping of 12/14bit/float (32 and 16 bit) YUV420/422/444 formats to 16 bits
     AVSValue new_args[2] = { parent->filter_graph, 16 };
     PClip newClip = parent->env->Invoke("ConvertBits", AVSValue(new_args, 2)).AsClip();
     frame = newClip->GetFrame(n, parent->env);
@@ -1522,13 +1522,13 @@ HRESULT CAVIStreamSynth::Read2(LONG lStart, LONG lSamples, LPVOID lpBuffer, LONG
       vi_final.pixel_type = VideoInfo::CS_BGR64;
   }
   // silent mapping of 12/14/float bit YUV formats to 16 bit
-  if (vi->pixel_type == VideoInfo::CS_YUV420P12 || vi->pixel_type == VideoInfo::CS_YUV420P14 || vi->pixel_type == VideoInfo::CS_YUV420PS)
+  if (vi->pixel_type == VideoInfo::CS_YUV420P12 || vi->pixel_type == VideoInfo::CS_YUV420P14 || vi->pixel_type == VideoInfo::CS_YUV420PS || vi->pixel_type == VideoInfo::CS_YUV420PH)
     vi_final.pixel_type = VideoInfo::CS_YUV420P16;
-  else if (vi->pixel_type == VideoInfo::CS_YUV422P12 || vi->pixel_type == VideoInfo::CS_YUV422P14 || vi->pixel_type == VideoInfo::CS_YUV422PS)
+  else if (vi->pixel_type == VideoInfo::CS_YUV422P12 || vi->pixel_type == VideoInfo::CS_YUV422P14 || vi->pixel_type == VideoInfo::CS_YUV422PS || vi->pixel_type == VideoInfo::CS_YUV422PH)
     vi_final.pixel_type = VideoInfo::CS_YUV422P16;
-  else if (vi->pixel_type == VideoInfo::CS_YUV444P10 || vi->pixel_type == VideoInfo::CS_YUV444P12 || vi->pixel_type == VideoInfo::CS_YUV444P14 || vi->pixel_type == VideoInfo::CS_YUV444PS)
+  else if (vi->pixel_type == VideoInfo::CS_YUV444P10 || vi->pixel_type == VideoInfo::CS_YUV444P12 || vi->pixel_type == VideoInfo::CS_YUV444P14 || vi->pixel_type == VideoInfo::CS_YUV444PS || vi->pixel_type == VideoInfo::CS_YUV444PH)
     vi_final.pixel_type = VideoInfo::CS_YUV444P16;
-  else if (vi->pixel_type == VideoInfo::CS_YUVA444P10 || vi->pixel_type == VideoInfo::CS_YUVA444P12 || vi->pixel_type == VideoInfo::CS_YUVA444P14 || vi->pixel_type == VideoInfo::CS_YUVA444PS)
+  else if (vi->pixel_type == VideoInfo::CS_YUVA444P10 || vi->pixel_type == VideoInfo::CS_YUVA444P12 || vi->pixel_type == VideoInfo::CS_YUVA444P14 || vi->pixel_type == VideoInfo::CS_YUVA444PS || vi->pixel_type == VideoInfo::CS_YUVA444PH)
     vi_final.pixel_type = VideoInfo::CS_YUVA444P16;
   // Silent mapping of >8 bit YUV 4:1:1 / 4:1:0 / 4:4:0 formats to 8-bit
   // See also ReadFrame() and GetStreamInfo()
@@ -1713,13 +1713,13 @@ STDMETHODIMP CAVIStreamSynth::ReadFormat(LONG lPos, LPVOID lpFormat, LONG *lpcbF
         vi_final.pixel_type = VideoInfo::CS_BGR64;
     }
     // silent mapping of 12/14 bit YUV formats to 16 bit
-    if (vi->pixel_type == VideoInfo::CS_YUV420P12 || vi->pixel_type == VideoInfo::CS_YUV420P14 || vi->pixel_type == VideoInfo::CS_YUV420PS)
+    if (vi->pixel_type == VideoInfo::CS_YUV420P12 || vi->pixel_type == VideoInfo::CS_YUV420P14 || vi->pixel_type == VideoInfo::CS_YUV420PS || vi->pixel_type == VideoInfo::CS_YUV420PH)
       vi_final.pixel_type = VideoInfo::CS_YUV420P16;
-    else if (vi->pixel_type == VideoInfo::CS_YUV422P12 || vi->pixel_type == VideoInfo::CS_YUV422P14 || vi->pixel_type == VideoInfo::CS_YUV422PS)
+    else if (vi->pixel_type == VideoInfo::CS_YUV422P12 || vi->pixel_type == VideoInfo::CS_YUV422P14 || vi->pixel_type == VideoInfo::CS_YUV422PS || vi->pixel_type == VideoInfo::CS_YUV422PH)
       vi_final.pixel_type = VideoInfo::CS_YUV422P16;
-    else if (vi->pixel_type == VideoInfo::CS_YUV444P10 || vi->pixel_type == VideoInfo::CS_YUV444P12 || vi->pixel_type == VideoInfo::CS_YUV444P14 || vi->pixel_type == VideoInfo::CS_YUV444PS)
+    else if (vi->pixel_type == VideoInfo::CS_YUV444P10 || vi->pixel_type == VideoInfo::CS_YUV444P12 || vi->pixel_type == VideoInfo::CS_YUV444P14 || vi->pixel_type == VideoInfo::CS_YUV444PS || vi->pixel_type == VideoInfo::CS_YUV444PH)
       vi_final.pixel_type = VideoInfo::CS_YUV444P16;
-    else if (vi->pixel_type == VideoInfo::CS_YUVA444P10 || vi->pixel_type == VideoInfo::CS_YUVA444P12 || vi->pixel_type == VideoInfo::CS_YUVA444P14 || vi->pixel_type == VideoInfo::CS_YUVA444PS)
+    else if (vi->pixel_type == VideoInfo::CS_YUVA444P10 || vi->pixel_type == VideoInfo::CS_YUVA444P12 || vi->pixel_type == VideoInfo::CS_YUVA444P14 || vi->pixel_type == VideoInfo::CS_YUVA444PS || vi->pixel_type == VideoInfo::CS_YUVA444PH)
       vi_final.pixel_type = VideoInfo::CS_YUVA444P16;
     // Silent mapping of >8 bit YUV 4:1:1 / 4:1:0 / 4:4:0 formats to 8-bit
     // See also ReadFrame()/Read2()/GetStreamInfo()

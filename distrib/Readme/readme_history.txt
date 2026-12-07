@@ -9,7 +9,7 @@ For online documentation check https://avisynthplus.readthedocs.io/en/latest/
 Actual:
 https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/changelist377.html
 
-20261206 3.7.6.r5116 (pre 3.7.7)
+20261206 3.7.6.r5117 (pre 3.7.7)
 --------------------------------
 All changes since r5111, in short (details: "3.7.7 development" below):
 - Arrays passed to functions are no longer copied over and over: to a script function 13 whole-array copies per
@@ -27,8 +27,12 @@ All changes since r5111, in short (details: "3.7.7 development" below):
   FFmpeg-style aliases YUV420PF16 ... RGBPF16, YF16, YAF16 (like the F32 ones).
 - 16 bit float, step 2 (scripts): BuildPixelType(bits=16.0) gives "YUV420PH" etc., new IsFloat16(clip) and
   IsFloatSample(clip), BlankClip makes 16 bit float clips with the right values, Info shows "16 (float)".
-  ColorBars, Version, Expr format, Show* pixel_type and Overlay output give an error for 16 bit float for now.
+  Version, Expr format, Show* pixel_type and Overlay output give an error for 16 bit float for now.
   Other filters do not support 16 bit float yet (they would take the samples as 16 bit integers).
+- 16 bit float, step 3 (conversions): ConvertBits(16.0) to 16 bit float, and from 16 bit float to any bit depth;
+  ConvertToYUVxxx / ConvertToY / ConvertToPlanarRGB(A) take 16 bit float sources and bits=16.0; ColorBars makes
+  16 bit float. All of them give the 32 bit float result, rounded once to 16 bit float. x86 (F16C) and ARM64
+  (NEON) code, both bit-identical to the C code.
 
 20261205 3.7.6.r5111 (pre 3.7.7)
 --------------------------------
@@ -607,6 +611,32 @@ Build environment:
     output="...PH".
   - avs_core/core/float16.h: scalar 16 bit float <-> float conversion (round half to even). Checked bit by bit
     against x86 F16C for all 65536 16 bit floats and all 2^32 float bit patterns, NaNs included.
+- 16 bit float, step 3: conversions.
+  - Rows of 16 bit float <-> 32 bit float (convert/convert_float16.*): C, x86 AVX2 + F16C (vcvtph2ps/vcvtps2ph,
+    dispatched on AVX2 and F16C; F16C by a function attribute for GCC/Clang), x86 AVX-512 (zmm, dispatched
+    on the AVX-512 base group), AArch64 NEON (fcvtl/fcvtn).
+    All bit-identical to the C code for all 65536 16 bit floats and all 2^32 float bit patterns: x86 checked on
+    an F16C CPU, NEON under qemu and on a Raspberry Pi 5. The SIMD rows work on padded rows (16 samples per step,
+    as most converters). Speed on the Pi 5: about 4.8 Gsamples/s on a row in L1, 1.6-2.0 on a 4K plane (memory
+    bound); 2x8 and 4x8 unrolled loops were not faster.
+  - ConvertBits: bits takes a float value as BuildPixelType does: 16.0 is 16 bit float, 32.0 the same as 32.
+    16 bit float follows the 32 bit float rules (value range, limited range, fulls/fulld). A 16 bit float source
+    is widened to 32 bit float (exact) row by row, then the 32 bit float code runs (range change, rounding
+    and clamping to integers): the result equals the one from the same clip in 32 bit float. A 16 bit float
+    target gets the 32 bit float result rounded once. Dither from 16 bit float goes through a 16 bit integer
+    step, as from 32 bit float; dither into 16 bit float is an error. Planar only. ConvertBits() keeps 16 bit
+    float; ConvertTo8bit/ConvertTo16bit/ConvertToFloat take 16 bit float sources.
+  - ConvertToYUV420/422/444/411/440/410, ConvertToYUVAxxx, ConvertToY, ConvertToYA, ConvertToPlanarRGB(A): bits=16.0
+    for a 16 bit float output, bits=32.0 accepted. A 16 bit float source is converted as 32 bit float and, without
+    bits, the output is 16 bit float again. ConvertToRGB24/32/48/64, ConvertToYUY2 and the YV12/YV16/YV24/YV411/Y8
+    names take 16 bit float sources. ConvertToRGB (adaptive packed RGB) needs bits for a 16 bit float source, as
+    for 32 bit float.
+  - ColorBars, ColorBarsHD, ColorBarsUHD: 16 bit float pixel_type (the 32 bit float bars rounded); the temporary
+    error of step 2 is gone.
+  - VfW export: 16 bit float YUV 4:2:0/4:2:2/4:4:4 (and YUVA 4:4:4) are mapped to 16 bit integer as 32 bit float
+    is; 4:1:1/4:1:0/4:4:0 to 8 bit as the other bit depths; planar RGB(A) to RGB64 when that option is on.
+  - The float row buffer of the 16 bit float paths is one row: strips of 1 row up to the whole plane measured the
+    same (helper/float16/strip_bench.cpp).
   See https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/FilterSDK/FilterSDK.html#what-s-new-in-the-api-v15
 - C API loader moved from the installed headers to the FilterSDK/c_loader samples.
   Copy the chosen loader and avisynth_c_loader_common.h into your project.

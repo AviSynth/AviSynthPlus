@@ -653,6 +653,14 @@ Syntax and parameters
     is single-pass. When intermediate format conversion is needed (e.g. RGB64->YUV444P8 is RGB64->PlanarRGB16->YUV444P8, 
     the bit-depth conversion occurs in the RGBP->YUV part.
 
+    16 bit float (AviSynth+ 3.7.7): ``bits=16.0`` gives a 16 bit float output (``ConvertToYUV420``,
+    ``ConvertToY``, ``ConvertToPlanarRGB`` and the other planar targets), ``bits=32.0`` is the same as ``32``,
+    as in :doc:`ConvertBits <convertbits>`. A 16 bit float source is converted as 32 bit float: without ``bits``
+    the output is 16 bit float again, the 32 bit float result rounded once to 16 bit float; with an integer
+    ``bits`` the output is the same as from the equal 32 bit float clip. Packed RGB and YUY2 targets take a 16 bit
+    float source too, not a 16 bit float output; ``ConvertToRGB`` (adaptive packed target) needs ``bits`` for
+    it, as for 32 bit float.
+
     **Internal calculation methods of 8-16 bit sources** (when conversion is needed)
 
     ========================  ===================  ===============  ================================
@@ -824,6 +832,7 @@ Color conversions
 +==========+============================================================+
 | v3.7.7   | Error on interlaced=true if the fields would not have an   |
 |          | integral number of chroma rows                             |
+|          | 16 bit float: source, and ``bits=16.0`` for planar targets |
 +----------+------------------------------------------------------------+
 | v3.7.6   || Add "quality" parameter to ConvertToXXXX                  |
 |          || Add "bits" parameter to ConvertToXXXX                     |

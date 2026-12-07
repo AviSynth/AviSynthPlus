@@ -9,7 +9,8 @@
 // do; overflow gives infinity, half subnormals are kept, NaN stays NaN (quiet, upper payload bits kept).
 // half -> float is exact. The SIMD paths must give the same bits as these functions.
 // Checked: bit-identical to x86 F16C for all 65536 halfs and all 2^32 float bit patterns, NaN payloads
-// included (helper/float16/f16exact.cpp, 2026-12-06). NEON: to be checked the same way.
+// included (helper/float16/f16exact.cpp, 2026-12-06); AArch64 NEON fcvtl/fcvtn the same, under qemu with the
+// default FPCR (helper/float16/neon_exact.cpp).
 // FTZ/DAZ (MXCSR, FPCR) do not change the results: float_to_half works on the bits only, and the one
 // float operation in half_to_float (subnormal half: mant * 2^-24) has a normal float input and result.
 // Float subnormal inputs (below 2^-126) all round to a half zero, with or without DAZ.

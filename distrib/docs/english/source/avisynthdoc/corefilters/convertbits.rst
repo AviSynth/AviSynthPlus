@@ -5,7 +5,7 @@ ConvertBits
 
 ::
 
-    ConvertBits(clip, int bits [, bool truerange, int dither, int dither_bits, bool fulls, bool fulld ] )
+    ConvertBits(clip, val bits [, bool truerange, int dither, int dither_bits, bool fulls, bool fulld ] )
 
 Changes bit depth while keeping color format the same, if possible.
 If the conversion is not possible – for example, converting RGB32 to 14bit – an error is raised.
@@ -17,11 +17,45 @@ If the conversion is not possible – for example, converting RGB32 to 14bit –
 
 .. describe:: bits
 
-     int  bits = (actual bit depth)
+     val  bits = (actual bit depth)
 
         Bit depth of output clip. If provided valid values are: 8, 10, 12, 14, 16 (integer) or 32 (floating point). 
         Parameter is optional when no bitdepth change is needed but doing only range conversion (fulls-fulld) 
         or artistic dithering (dither_bits<bit depth).
+
+        16 bit float (half precision, AviSynth+ 3.7.7): a float value means a float format, ``bits=16.0``
+        (or ``float(16)``) gives 16 bit float, ``32.0`` is the same as ``32``. ``bits=16`` (an int) stays
+        16 bit integer. Other float values are an error. Without ``bits`` a 16 bit float clip stays 16 bit float.
+
+        16 bit float follows the 32 bit float rules: the same value range (0..1, chroma -0.5..+0.5, limited
+        range as for 32 bit float), ``fulls``/``fulld`` work the same. How it is calculated:
+
+        +------------------------------+------------------------------------------------------------------+
+        | Conversion                   | Result                                                           |
+        +==============================+==================================================================+
+        | 16 bit float -> 32 bit float | exact (every 16 bit float value is a 32 bit float value);        |
+        |                              | with a range change the same as from 32 bit float                |
+        +------------------------------+------------------------------------------------------------------+
+        | 16 bit float -> 8..16 bit    | the same as from the equal 32 bit float clip (rounding, clamping,|
+        | integer                      | ``dither``); dither goes through a 16 bit integer step, as for   |
+        |                              | 32 bit float                                                     |
+        +------------------------------+------------------------------------------------------------------+
+        | any -> 16 bit float          | the 32 bit float result, rounded once to the nearest 16 bit      |
+        |                              | float (round half to even); above 65504: infinity                |
+        +------------------------------+------------------------------------------------------------------+
+        | any -> 16 bit float with     | error: no dithering into float targets                           |
+        | ``dither``                   |                                                                  |
+        +------------------------------+------------------------------------------------------------------+
+
+        Examples::
+
+            ConvertBits(16.0)              # e.g. YUV420P10 -> YUV420PH
+            ConvertBits(16.0, fulld=true)  # to 16 bit float, full range
+            ConvertBits(10)                # YUV420PH -> YUV420P10
+            ConvertBits(32)                # YUV420PH -> YUV420PS, exact
+
+        16 bit float is planar only: packed RGB and YUY2 sources give an error. ``truerange`` is ignored when
+        16 bit float is involved.
 
 .. describe:: truerange
 
@@ -136,6 +170,8 @@ Changelog
     +-----------------+---------------------------------------------------------------------------+
     | Version         | Changes                                                                   |
     +=================+===========================================================================+
+    | 3.7.7           || 16 bit float: ``bits=16.0``, 16 bit float sources                        |
+    +-----------------+---------------------------------------------------------------------------+
     | 3.7.6           || Documented (and discouraged) the previously-undocumented 'truerange'     |
     |                 |  parameter, kept only for scripts/plugins already relying on positional   |
     |                 || Supports 4:4:0 and 4:1:0 formats                                         |

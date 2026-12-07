@@ -73,12 +73,14 @@ extern const BYTE dither16x16a_data[16][16];
 // cycle: 16x. No special 16 byte sse2
 extern const BYTE dither16x16_data[16][16];
 
+#include "convert_float16.h"
+
 typedef void (*BitDepthConvFuncPtr)(const BYTE *srcp, BYTE *dstp, int src_rowsize, int src_height, int src_pitch, int dst_pitch, int source_bitdepth, int target_bitdepth, int dither_target_bitdepth);
 
 class ConvertBits : public GenericVideoFilter
 {
 public:
-  ConvertBits(PClip _child, const int _dither_mode, const int _target_bitdepth, bool _truerange, int _ColorRange_src, int _ColorRange_dest, int _dither_bitdepth, IScriptEnvironment* env);
+  ConvertBits(PClip _child, const int _dither_mode, const int _target_bitdepth, bool _target_float16, bool _truerange, int _ColorRange_src, int _ColorRange_dest, int _dither_bitdepth, IScriptEnvironment* env);
   PVideoFrame __stdcall GetFrame(int n,IScriptEnvironment* env) override;
 
   int __stdcall SetCacheHints(int cachehints, int frame_range) override {
@@ -106,6 +108,17 @@ private:
   int pixelsize;
   int bits_per_pixel;
   bool format_change_only;
+  // 16 bit float (half) source or target. The conversion functions above are the 32 bit float ones
+  // (half uses the float conventions); half rows are widened to float before them and narrowed after them,
+  // row by row through a float row buffer. See convert_plane_float16.
+  bool src_float16;
+  bool dst_float16;
+  int conv_src_bits; // bit depth the conversion functions are called with (32 for half)
+  int conv_dst_bits;
+  HalfToFloatRowFn half_to_float_row;
+  FloatToHalfRowFn float_to_half_row;
+  void convert_plane_float16(BitDepthConvFuncPtr func, bool float_identity, const BYTE* srcp, BYTE* dstp,
+    int src_rowsize, int height, int src_pitch, int dst_pitch, IScriptEnvironment* env);
 };
 
 void get_convert_any_bits_functions(int dither_mode, int source_bitdepth, int target_bitdepth, bool fulls, bool fulld,

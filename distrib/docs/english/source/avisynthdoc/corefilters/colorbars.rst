@@ -47,6 +47,9 @@ RGB output formats use the same primaries directly in studio-swing encoding.
     other filter (e.g. 4:2:0 needs even width and height; 4:1:1 needs width
     divisible by 4).
 
+    16 bit float formats (e.g. ``"YUV444PH"``, AviSynth+ 3.7.7) give the 32 bit float
+    bars, rounded to 16 bit float.
+
     Default: "RGB32"
 
 .. describe:: staticframes
@@ -407,6 +410,8 @@ Changelog
 +------------------+---------------------------------------------------------+
 | Version          | Changes                                                 |
 +==================+=========================================================+
+| AviSynth+ 3.7.7  | 16 bit float pixel_type (ColorBars, HD, UHD).           |
++------------------+---------------------------------------------------------+
 | AviSynth+ 3.7.6  || ColorBarsHD: fixed high bit-depth output (values now   |
 |                  |  computed from linear RGB primaries via BT.709 matrix   |
 |                  |  instead of upscaling 8-bit table entries).             |

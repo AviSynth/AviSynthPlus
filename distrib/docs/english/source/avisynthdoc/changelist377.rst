@@ -47,7 +47,8 @@ The most important changes since 3.7.6; details in the sections below.
   Interface 15: 16 bit float (half) pixel formats in the API (``CS_YUV420PH``..., ``IsFloat16``, ``IsFloatSample``);
   no filter supports them yet.
 - New: 16 bit float (half) formats in scripts, first steps: ``BlankClip(pixel_type="YUV420PH")``,
-  ``BuildPixelType(bits=16.0)``, ``IsFloat16``, ``IsFloatSample``. Filters and conversions do not support them yet.
+  ``BuildPixelType(bits=16.0)``, ``IsFloat16``, ``IsFloatSample``, ``ConvertBits(16.0)`` and the ``ConvertToXXX``
+  conversions (to and from 16 bit float). Other filters do not support them yet.
 - Windows packages: the default build is for Windows 10 and later, Windows 7 has its own ``_win7`` installer; the XP
   installer installs its VC++ redistributable now (it never did); no ``DevIL.dll`` in the system folder any more;
   every x86/x64 installer also comes without the bundled VC++ redistributable (``_no_vcredist``).
@@ -57,8 +58,11 @@ Additions, changes
 - 16 bit float (half) formats, first steps (interface 15): format names ``YUV420PH`` ... ``RGBPH``, ``RGBAPH``, ``YH``,
   ``YAH`` and ``F16`` aliases (``YUV420PF16``, ``YF16``...); :doc:`BuildPixelType <corefilters/buildpixeltype>`
   ``bits=16.0``; :doc:`BlankClip <corefilters/blankclip>` makes them; ``IsFloat16`` and ``IsFloatSample``
-  (:doc:`clip properties <syntax/syntax_clip_properties>`). Other filters, conversions and ``Expr`` do not support
-  them yet; ColorBars, Version, ``Expr(format=)``, ``Show*(pixel_type=)`` and ``Overlay(output=)`` give an error.
+  (:doc:`clip properties <syntax/syntax_clip_properties>`). :doc:`ConvertBits <corefilters/convertbits>`
+  ``bits=16.0`` and 16 bit float sources; :doc:`ConvertToXXX <corefilters/convert>` ``bits=16.0`` and 16 bit float
+  sources; :doc:`ColorBars <corefilters/colorbars>`. 16 bit float is converted as 32 bit float and rounded once
+  (x86 F16C and AVX-512, ARM64 NEON code, bit-identical to C). Other filters and ``Expr`` do not support it yet;
+  Version, ``Expr(format=)``, ``Show*(pixel_type=)`` and ``Overlay(output=)`` give an error.
 - Expr, x64, AVX-512 CPUs: AVX-512 (zmm) JIT code, 16 pixels per register and 32 vector registers. Same output as the
   AVX2 code; 1.6-2.3x faster at 1920x1080 (8 bit always, 32 bit float when not memory bound). ``SetMaxCPU("avx2")``
   gives the AVX2 code.

@@ -42,6 +42,7 @@
 
 #include "convert_matrix.h"
 #include "convert_helper.h"
+#include "../core/internal.h" // GetBitsArg
 
 #include <unordered_map>
 #include <iostream>
@@ -596,4 +597,25 @@ void update_ColorRange(AVSMap* props, int theColorRange, IScriptEnvironment* env
     env->propSetInt(props, "_Range", range_value_flip(theColorRange), AVSPropAppendMode::PROPAPPENDMODE_REPLACE);
   else
     env->propDeleteKey(props, "_Range");
+}
+
+// For convert_float16_wrap: decides whether the 16 bit float wrapping is needed.
+// is_float_bits: the bits argument is a float value (16.0 or 32.0, checked by GetBitsArg).
+// half_out: the output is 16 bit float (bits=16.0, or no bits and a half source when target_can_be_half).
+bool get_float16_conv_bits(const AVSValue& bits_arg, const char* name, bool src_half, bool target_can_be_half,
+  IScriptEnvironment* env, bool& is_float_bits, bool& half_out)
+{
+  is_float_bits = false;
+  half_out = false;
+  bool bits_half = false;
+  if (bits_arg.Defined()) {
+    is_float_bits = !bits_arg.IsInt();
+    GetBitsArg(bits_arg, name, &bits_half, env); // checks the value
+    if (bits_half && !target_can_be_half)
+      env->ThrowError("%s: 16 bit float output is not supported for this format", name);
+    half_out = bits_half;
+  }
+  else
+    half_out = src_half && target_can_be_half;
+  return src_half || half_out || is_float_bits;
 }

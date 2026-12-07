@@ -2317,8 +2317,8 @@ public:
     int i_pixel_type = GetPixelTypeFromName(pixel_type);
     vi.pixel_type = i_pixel_type;
     int bits_per_pixel = vi.BitsPerComponent();
-    if (vi.IsFloat16()) // temporary, until ColorBars makes 16 bit float (float32 bars converted)
-      env->ThrowError("%s: 16 bit float pixel_type is not supported yet",
+    if (vi.IsFloat16()) // Create makes 32 bit float bars and converts them
+      env->ThrowError("%s: internal error, 16 bit float pixel_type in the constructor",
         type == 2 ? "ColorBarsUHD" : type == 1 ? "ColorBarsHD" : "ColorBars");
 
     const bool IsColorbars = (type == 0);
@@ -2792,9 +2792,17 @@ public:
       UHD_subType = args[4].AsInt(0);
     }
 
+    // 16 bit float: the 32 bit float bars, rounded to 16 bit float (ConvertBits(16.0), same range)
+    const char* pixel_type = args[2].AsString(default_pixel_type);
+    const int requested_pixel_type = GetPixelTypeFromName(pixel_type);
+    const bool to_float16 = (requested_pixel_type & VideoInfo::CS_PLANAR) &&
+      (requested_pixel_type & VideoInfo::CS_Sample_Bits_Mask) == VideoInfo::CS_Sample_Bits_F16;
+    if (to_float16)
+      pixel_type = GetPixelTypeName((requested_pixel_type & ~VideoInfo::CS_Sample_Bits_Mask) | VideoInfo::CS_Sample_Bits_32);
+
     PClip clip = new ColorBars(width,
                          args[1].AsInt(default_height),
-                         args[2].AsString(default_pixel_type),
+                         pixel_type,
                          staticframes,
                          type,
                          UHD_subType,
@@ -2802,6 +2810,10 @@ public:
     // wrap in OnCPU to support multi devices
     AVSValue arg[2]{ clip, 1 }; // prefetch=1: enable cache but not thread
     AVSValue ret = env->Invoke("OnCPU", AVSValue(arg, 2));
+    if (to_float16) {
+      AVSValue cb_args[2] = { ret, AVSValue(16.0) };
+      ret = env->Invoke("ConvertBits", AVSValue(cb_args, 2));
+    }
     if (staticframes) {
       return new SingleFrame(ret.AsClip());
     }
