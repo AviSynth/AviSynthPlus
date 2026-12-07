@@ -9,7 +9,7 @@ For online documentation check https://avisynthplus.readthedocs.io/en/latest/
 Actual:
 https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/changelist377.html
 
-20261207 3.7.6.r5119 (pre 3.7.7)
+20261207 3.7.6.r5120 (pre 3.7.7)
 --------------------------------
 All changes since r5111, in short (details: "3.7.7 development" below):
 - Arrays passed to functions are no longer copied over and over: to a script function 13 whole-array copies per
@@ -27,8 +27,7 @@ All changes since r5111, in short (details: "3.7.7 development" below):
   FFmpeg-style aliases YUV420PF16 ... RGBPF16, YF16, YAF16 (like the F32 ones).
 - 16 bit float, step 2 (scripts): BuildPixelType(bits=16.0) gives "YUV420PH" etc., new IsFloat16(clip) and
   IsFloatSample(clip), BlankClip makes 16 bit float clips with the right values, Info shows "16 (float)".
-  Version, Expr format, Show* pixel_type and Overlay output give an error for 16 bit float for now.
-  Other filters do not support 16 bit float yet (they would take the samples as 16 bit integers).
+  (Step 4: every built-in filter takes 16 bit float, see below.)
 - 16 bit float, step 3 (conversions): ConvertBits(16.0) to 16 bit float, and from 16 bit float to any bit depth;
   ConvertToYUVxxx / ConvertToY / ConvertToPlanarRGB(A) take 16 bit float sources and bits=16.0; ColorBars makes
   16 bit float. All of them give the 32 bit float result, rounded once to 16 bit float. x86 (F16C) and ARM64
@@ -38,6 +37,10 @@ All changes since r5111, in short (details: "3.7.7 development" below):
   speed (memory bound); it serves the 16 bit float rows, which stay in the cache.
 - ConvertBits, 16 bit float range change (half -> half, half <-> 32 bit float with fulls != fulld): one fused pass
   on AVX2 and AVX-512 CPUs (load, widen, FMA, narrow, store), no row buffer. The same output; 0-10% quicker.
+- 16 bit float, step 4: every built-in filter takes 16 bit float clips. Those without 16 bit float code (Resize,
+  Merge, Levels, Overlay, Layer, Subtitle, Expr...) get their input as 32 bit float and their 32 bit float result
+  back as 16 bit float: the same as the filter's 32 bit float result rounded once. Filters that only move pixels
+  (Crop, Trim, Stack..., Turn) keep 16 bit float. Plugins get the clip as it is.
 
 20261205 3.7.6.r5111 (pre 3.7.7)
 --------------------------------
@@ -597,8 +600,7 @@ Build environment:
     YUV440PH, YUV411PH, YUV410PH, YH, RGBPH, RGBAPH, YUVA444PH ... YUVA410PH, YAH (VapourSynth style: H half,
     S single); aliases like the existing F32 ones (FFmpeg style: GRAYF16, YAF16, GBRPF16): YUV444PF16 ...
     YUVA410PF16, RGBPF16, RGBAPF16, YF16, YAF16. PixelType returns the H name.
-  - Not yet: ConvertBits and the other conversions, Expr, filters (they would take the samples as 16 bit
-    integers).
+  - (Conversions: step 3; filters: step 4.)
 - 16 bit float, step 2: scripts.
   - BuildPixelType: the bits parameter takes a float value for a float format: bits=16.0 (or float(16)) is 16 bit
     float, giving "YUV420PH", "YUVA410PH", "RGBPH", "RGBAPH", "YH", "YAH"; bits=32.0 is the same as 32; bits=16
@@ -657,6 +659,26 @@ Build environment:
   AVX2/AVX-512 float range function, which stays for CPUs without them (C) and for half <-> integer.
   Speed, 4K, one thread, i7-11700 (helper/float16/f2f_bench.cpp): 4:2:0 half -> half 4.4 ms (row buffer
   4.1-4.9), 4:4:4 8.2-9.2 ms (9.7-10.4): memory bound, 0-10% gain.
+- 16 bit float, step 4: the built-in filters, by a central float32 wrap (core/float16_wrap.*).
+  - When a built-in function gets a 16 bit float clip and has no 16 bit float code, the core converts its 16 bit
+    float clip arguments to 32 bit float (exact, ConvertBits(32)), calls it, and converts a 32 bit float clip
+    result to 16 bit float (ConvertBits(16.0)). The result is the function's 32 bit float result rounded once,
+    the same a native 16 bit float version computing in float gives. In a chain every filter rounds its result.
+  - One place for all: FilterConstructor::InstantiateFilter and the runtime branch of Invoke_ (calls from
+    GetFrame, e.g. inside ScriptClip). No filter can be left out by mistake: a new built-in filter is wrapped.
+  - Not wrapped: functions with 16 bit float code (ConvertBits, ConvertToXXX, BlankClip, ColorBars), filters that
+    only move pixels (Crop, Flip, Turn, Trim, Splice, Select..., Stack, field/frame order, SwapUV...), script
+    and property functions (Width, PixelType, IsFloat16, propGet..., Eval...), audio and cache functions.
+    Statistics (AverageLuma, YPlaneMax...) get their input as 32 bit float: the numbers are those of the 32 bit
+    float clip. The plane filters (ExtractY, UToY, YToUV, CombinePlanes...) are wrapped: they also fill planes
+    with integer values. The lists are in avisynth.cpp, next to the built-in function tables.
+  - Output format parameters (Expr format, Overlay output, Show* and Version pixel_type, CombinePlanes
+    pixel_type): a 16 bit float format there is made as 32 bit float and rounded. The temporary "not supported
+    yet" errors of step 2 are gone. As for 32 bit float, ShowRed / Overlay need a float source for a float output.
+  - Plugins (C++ and C, also the bundled ones) are not wrapped: they get the 16 bit float clip as it is
+    (IsFloat16, avs_is_float16 tell them).
+  - Test: helper/float16/phase3.cpp, every case F(H) == float_to_half(F(W)) with W the exact 32 bit float copy
+    of H (62 cases, wrapped and byte-moving filters, ScriptClip runtime calls, output formats).
   See https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/FilterSDK/FilterSDK.html#what-s-new-in-the-api-v15
 - C API loader moved from the installed headers to the FilterSDK/c_loader samples.
   Copy the chosen loader and avisynth_c_loader_common.h into your project.

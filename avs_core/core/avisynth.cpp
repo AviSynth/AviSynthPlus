@@ -43,6 +43,7 @@
 #include <unordered_set>
 #include "bitblt.h"
 #include "FilterConstructor.h"
+#include "float16_wrap.h"
 #include "PluginManager.h"
 #include "../filters/conditional/conditional_reader.h"
 #include "MappedList.h"
@@ -255,6 +256,96 @@ const AVSFunction* const builtin_functions[] = {
                          Device_filters,
                          Exprfilter_filters
 };
+
+// ---- 16 bit float: the central float32 wrap of the built-in functions (core/float16_wrap.h) ----
+// Default mode per table; the name lists below override it. Wrap is the safe default: a table or a new
+// function not listed here gets 32 bit float when its input is 16 bit float.
+static const struct { const AVSFunction* table; Float16WrapMode mode; } float16_table_modes[] = {
+  { Audio_filters, Float16WrapMode::None },          // audio only, video passed through
+  { Script_functions, Float16WrapMode::None },       // properties (Width, PixelType, IsFloat16...), Eval, Prefetch...
+  { Plugin_functions, Float16WrapMode::None },
+  { Cache_filters, Float16WrapMode::None },
+  { FilterGraph_filters, Float16WrapMode::None },
+  { Device_filters, Float16WrapMode::None },
+  { Debug_filters, Float16WrapMode::None },          // Null, Echo, Preroll: pass frames through
+  { Turn_filters, Float16WrapMode::None },           // moves 2 byte samples
+  // Swap_filters: not listed (wrap). Besides moving planes they build the output format from the bit depth and
+  // fill missing planes (neutral chroma, opaque alpha) with integer values. SwapUV: below.
+  { Field_filters, Float16WrapMode::None },          // moves fields, rows, columns, frames (except Bob)
+  { Fps_filters, Float16WrapMode::None },            // frame selection (except ConvertFPS)
+  { Source_filters, Float16WrapMode::None },         // BlankClip, ColorBars: native; Version: below
+  { Conditional_filters, Float16WrapMode::None },    // select / evaluate / write props: no pixel work (propShow: below)
+  { Conditional_funtions_filters, Float16WrapMode::PreOnly }, // statistics return numbers (prop getters: below)
+  { Convert_filters, Float16WrapMode::None },        // ConvertBits, ConvertToXXX: native (convert_float16_wrap)
+};
+
+struct Float16NameMode { const char* name; Float16WrapMode mode; const char* format_param; };
+static const Float16NameMode float16_name_modes[] = {
+  // only move bytes, in tables that compute pixels otherwise
+  { "FlipVertical", Float16WrapMode::None, nullptr }, { "FlipHorizontal", Float16WrapMode::None, nullptr },
+  { "Crop", Float16WrapMode::None, nullptr }, { "CropBottom", Float16WrapMode::None, nullptr },
+  { "StackVertical", Float16WrapMode::None, nullptr }, { "StackHorizontal", Float16WrapMode::None, nullptr },
+  { "ShowFiveVersions", Float16WrapMode::None, nullptr },
+  { "Animate", Float16WrapMode::None, nullptr }, { "ApplyRange", Float16WrapMode::None, nullptr }, // call filters by name
+  { "AudioTrim", Float16WrapMode::None, nullptr }, { "Trim", Float16WrapMode::None, nullptr },
+  { "FreezeFrame", Float16WrapMode::None, nullptr }, { "DeleteFrame", Float16WrapMode::None, nullptr },
+  { "DuplicateFrame", Float16WrapMode::None, nullptr }, { "UnalignedSplice", Float16WrapMode::None, nullptr },
+  { "AlignedSplice", Float16WrapMode::None, nullptr }, { "AudioDub", Float16WrapMode::None, nullptr },
+  { "AudioDubEx", Float16WrapMode::None, nullptr }, { "Reverse", Float16WrapMode::None, nullptr },
+  { "Loop", Float16WrapMode::None, nullptr },
+  { "RemoveAlphaPlane", Float16WrapMode::None, nullptr },
+  { "SwapUV", Float16WrapMode::None, nullptr },
+  // compute pixels, in tables that only move bytes
+  { "Bob", Float16WrapMode::Wrap, nullptr },               // resizes
+  { "ConvertFPS", Float16WrapMode::Wrap, nullptr },        // blends frames
+  { "AddAlphaPlane", Float16WrapMode::Wrap, nullptr },     // writes an alpha value
+  { "ConvertBackToYUY2", Float16WrapMode::Wrap, nullptr },
+  { "propShow", Float16WrapMode::Wrap, nullptr },          // draws text
+  // frame properties: no pixel work
+  { "propGetAny", Float16WrapMode::None, nullptr }, { "propGetInt", Float16WrapMode::None, nullptr },
+  { "propGetFloat", Float16WrapMode::None, nullptr }, { "propGetString", Float16WrapMode::None, nullptr },
+  { "propGetClip", Float16WrapMode::None, nullptr }, { "propGetDataSize", Float16WrapMode::None, nullptr },
+  { "propNumElements", Float16WrapMode::None, nullptr }, { "propNumKeys", Float16WrapMode::None, nullptr },
+  { "propGetKeyByIndex", Float16WrapMode::None, nullptr }, { "propGetType", Float16WrapMode::None, nullptr },
+  { "propGetAsArray", Float16WrapMode::None, nullptr }, { "propGetAll", Float16WrapMode::None, nullptr },
+  // output format parameters: a 16 bit float format is made as 32 bit float and rounded
+  { "Version", Float16WrapMode::Wrap, "pixel_type" },
+  { "Expr", Float16WrapMode::Wrap, "format" },             // until Expr loads and stores 16 bit float
+  { "Overlay", Float16WrapMode::Wrap, "output" },
+  { "ShowAlpha", Float16WrapMode::Wrap, "pixel_type" }, { "ShowRed", Float16WrapMode::Wrap, "pixel_type" },
+  { "ShowGreen", Float16WrapMode::Wrap, "pixel_type" }, { "ShowBlue", Float16WrapMode::Wrap, "pixel_type" },
+  { "ShowY", Float16WrapMode::Wrap, "pixel_type" }, { "ShowU", Float16WrapMode::Wrap, "pixel_type" },
+  { "ShowV", Float16WrapMode::Wrap, "pixel_type" },
+  { "CombinePlanes", Float16WrapMode::Wrap, "pixel_type" },
+};
+
+Float16WrapInfo GetBuiltinFloat16WrapInfo(const Function* f)
+{
+  // the table of f: built-in functions are used from these arrays directly (Lookup returns the entry)
+  struct Range { const AVSFunction* begin; const AVSFunction* end; };
+  static const std::vector<Range> ranges = [] {
+    std::vector<Range> r;
+    for (const AVSFunction* t : builtin_functions) {
+      const AVSFunction* e = t;
+      while (!e->empty()) ++e;
+      r.push_back({ t, e });
+    }
+    return r;
+  }();
+  const AVSFunction* af = static_cast<const AVSFunction*>(f);
+  const AVSFunction* table = nullptr;
+  for (const Range& r : ranges)
+    if (af >= r.begin && af < r.end) { table = r.begin; break; }
+  if (!table)
+    return { Float16WrapMode::None, nullptr }; // plugin or script function
+  for (const Float16NameMode& nm : float16_name_modes)
+    if (streqi(nm.name, f->name))
+      return { nm.mode, nm.format_param };
+  for (const auto& tm : float16_table_modes)
+    if (tm.table == table)
+      return { tm.mode, nullptr };
+  return { Float16WrapMode::Wrap, nullptr };
+}
 
 #if 0
 // Global statistics counters
@@ -5764,8 +5855,13 @@ bool ScriptEnvironment::Invoke_(AVSValue *result, const AVSValue& implicit_last,
       *result = f->apply(funcArgs, f->user_data, (IScriptEnvironment*)((IScriptEnvironment_Avs25*)env_thread));
     else if (f->isPluginPreV11C)
       *result = f->apply(funcArgs, f->user_data, (IScriptEnvironment*)((IScriptEnvironment_AvsPreV11C*)env_thread));
-    else
-      *result = f->apply(std::move(funcArgs), f->user_data, env_thread); // by value: moved in, not copied
+    else {
+      // built-in functions: 16 bit float clips through 32 bit float when the function has no 16 bit float code
+      *result = ApplyWithFloat16Wrap(f, std::move(funcArgs), env_thread,
+        [](const Function* fn, AVSValue&& a, void* ctx) -> AVSValue {
+          return fn->apply(std::move(a), fn->user_data, static_cast<InternalEnvironment*>(ctx));
+        }, env_thread);
+    }
     return true;
   }
 

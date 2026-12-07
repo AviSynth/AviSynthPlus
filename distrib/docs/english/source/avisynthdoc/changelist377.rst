@@ -48,7 +48,8 @@ The most important changes since 3.7.6; details in the sections below.
   no filter supports them yet.
 - New: 16 bit float (half) formats in scripts, first steps: ``BlankClip(pixel_type="YUV420PH")``,
   ``BuildPixelType(bits=16.0)``, ``IsFloat16``, ``IsFloatSample``, ``ConvertBits(16.0)`` and the ``ConvertToXXX``
-  conversions (to and from 16 bit float). Other filters do not support them yet.
+  conversions (to and from 16 bit float); every built-in filter takes them (computed as 32 bit float and rounded,
+  where the filter has no 16 bit float code). Plugins get them as they are.
 - Windows packages: the default build is for Windows 10 and later, Windows 7 has its own ``_win7`` installer; the XP
   installer installs its VC++ redistributable now (it never did); no ``DevIL.dll`` in the system folder any more;
   every x86/x64 installer also comes without the bundled VC++ redistributable (``_no_vcredist``).
@@ -61,8 +62,9 @@ Additions, changes
   (:doc:`clip properties <syntax/syntax_clip_properties>`). :doc:`ConvertBits <corefilters/convertbits>`
   ``bits=16.0`` and 16 bit float sources; :doc:`ConvertToXXX <corefilters/convert>` ``bits=16.0`` and 16 bit float
   sources; :doc:`ColorBars <corefilters/colorbars>`. 16 bit float is converted as 32 bit float and rounded once
-  (x86 F16C and AVX-512, ARM64 NEON code, bit-identical to C). Other filters and ``Expr`` do not support it yet;
-  Version, ``Expr(format=)``, ``Show*(pixel_type=)`` and ``Overlay(output=)`` give an error.
+  (x86 F16C and AVX-512, ARM64 NEON code, bit-identical to C). The other built-in filters get 16 bit float input as
+  32 bit float and give back their 32 bit float result rounded to 16 bit float (a central wrap in the core); filters
+  that only move pixels keep it. Plugins get 16 bit float clips as they are.
 - ConvertBits: 32 bit float range change (``fulls`` != ``fulld``) with AVX2 and AVX-512 code (FMA, up to 1 ULP
   different from the C/SSE2 code). Whole frames are memory bound (same speed); it is used by the 16 bit float paths.
   16 bit float range changes (half to half, half to and from 32 bit float) are one fused pass on AVX2/AVX-512 CPUs.

@@ -576,6 +576,10 @@ What's new in the API V15
   ``ComponentSize()`` 2). If such a plugin decides by these alone, it processes the samples as 16 bit integers:
   wrong output, no crash (the frame sizes are the same). Plugins that check ``pixel_type`` against a list
   reject the format.
+- The built-in filters without 16 bit float code get 16 bit float clips converted to 32 bit float and give their
+  32 bit float result back as 16 bit float (a wrap in the core). Plugins are not wrapped: a plugin gets the 16 bit
+  float clip as it is. Check ``IsFloat16`` (C: ``avs_is_float16``); a plugin without 16 bit float code can give an
+  error, or convert with ``env->Invoke("ConvertBits", ...)`` to 32 bit float and back with ``bits=16.0``.
 
 
 Some history

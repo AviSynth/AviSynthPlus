@@ -3068,12 +3068,6 @@ AVSValue __cdecl Create_Version(AVSValue args, void*, IScriptEnvironment* env) {
     if (i_pixel_type == VideoInfo::CS_UNKNOWN)
       env->ThrowError("Version: invalid 'pixel_type'");
   }
-  {
-    VideoInfo vi_check = {};
-    vi_check.pixel_type = i_pixel_type;
-    if (vi_check.IsFloat16()) // temporary, until the text is drawn on 16 bit float
-      env->ThrowError("Version: 16 bit float pixel_type is not supported yet");
-  }
 
   int num_frames = args[0].AsInt(has_clip ? vi_default.num_frames : -1); // auto (240)
   int w = args[1].AsInt(has_clip ? vi_default.width : -1); // auto

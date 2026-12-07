@@ -6459,8 +6459,6 @@ Exprfilter::Exprfilter(const std::vector<PClip>& _child_array, const std::vector
       if (pixel_type == VideoInfo::CS_UNKNOWN)
         env->ThrowError("Expr: Invalid video format string parameter");
       d.vi.pixel_type = pixel_type;
-      if (d.vi.IsFloat16()) // temporary, until Expr stores 16 bit float
-        env->ThrowError("Expr: 16 bit float output format is not supported yet");
       if(d.vi.IsRGB() && !d.vi.IsPlanar())
         env->ThrowError("Expr: No packed RGB format allowed");
       if (d.vi.IsYUY2())

@@ -1,6 +1,7 @@
 #include "FilterConstructor.h"
 #include "avisynth.h"
 #include "InternalEnvironment.h"
+#include "float16_wrap.h"
 
 FilterConstructor::FilterConstructor(IScriptEnvironment2 * env,
   IScriptEnvironment_Avs25* env25,
@@ -87,10 +88,16 @@ AVSValue FilterConstructor::InstantiateFilter(bool last_use) const
     ArgsTo32bit(funcArgs, Func->isPluginPreV11C);
 
   // apply takes the arguments by value: moved in, not copied (a 2.5 plugin: copied, funcArgs is read below)
+  // built-in functions: 16 bit float clips through 32 bit float when the function has no 16 bit float code
+  // (float16_wrap.h; plugins are not wrapped)
   AVSValue retval = Func->isPluginAvs25 ?
     Func->apply(funcArgs, Func->user_data, (IScriptEnvironment*)Env25) :
-    Func->apply(std::move(funcArgs), Func->user_data,
-      Func->isPluginPreV11C ? (IScriptEnvironment*)EnvPreV11C : Env);
+    Func->isPluginPreV11C ?
+    Func->apply(std::move(funcArgs), Func->user_data, (IScriptEnvironment*)EnvPreV11C) :
+    ApplyWithFloat16Wrap(Func, std::move(funcArgs), Env,
+      [](const Function* fn, AVSValue&& a, void* ctx) -> AVSValue {
+        return fn->apply(std::move(a), fn->user_data, static_cast<IScriptEnvironment2*>(ctx));
+      }, Env);
   // pass back proper ScriptEnvironment, because a 2.5 plugin e.g. GRunT can back-Invoke ScriptClip
   if (Func->isPluginAvs25)
   {
