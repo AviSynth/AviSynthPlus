@@ -33,6 +33,7 @@
 // import and export plugins, or graphical user interfaces.
 
 
+#include "../core/float16_pointwise.h"
 #include "limiter.h"
 #ifdef INTEL_INTRINSICS
 #include "intel/limiter_sse.h"
@@ -910,5 +911,12 @@ AVSValue __cdecl Limiter::Create(AVSValue args, void*, IScriptEnvironment* env)
   }
 
   const bool paramscale = args[6].AsBool(false);
-  return new Limiter(args[0].AsClip(), args[1].AsFloatf(-9999.0f), args[2].AsFloatf(-9999.0f), args[3].AsFloatf(-9999.0f), args[4].AsFloatf(-9999.0f), show, paramscale, env);
+  auto make = [&](PClip c) -> PClip {
+    return new Limiter(c, args[1].AsFloatf(-9999.0f), args[2].AsFloatf(-9999.0f), args[3].AsFloatf(-9999.0f), args[4].AsFloatf(-9999.0f), show, paramscale, env);
+  };
+  PClip child = args[0].AsClip();
+  // 16 bit float: one table per plane from the 32 bit float code; show= marks by the other planes
+  if (child->GetVideoInfo().IsFloat16())
+    return Float16Pointwise(child, show == show_none, make, env);
+  return make(child);
 }

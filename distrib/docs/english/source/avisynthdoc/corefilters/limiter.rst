@@ -18,8 +18,9 @@ Prior to *v2.53* the (incorrect) default value was 236. Use Limiter(16, 235,
 16, 240) for CCIR-601 compliant digital video.
 
 The limits are given in the scale of the clip: integer formats use their own bit
-depth (the fractional part is dropped), 32 bit float uses 0..1 for luma and
--0.5..0.5 for chroma. The defaults follow the bit depth.
+depth (the fractional part is dropped), 32 bit and 16 bit float use 0..1 for luma and
+-0.5..0.5 for chroma. The defaults follow the bit depth. 16 bit float is limited in
+32 bit float and rounded once.
 
 With ``paramscale=true`` (default: false) the limits are 8 bit levels and are
 converted to the bit depth of the clip, so the same script works at all bit
@@ -74,6 +75,8 @@ follows:
 +-----------+----------------------------------------------+
 | Changelog |                                              |
 +===========+==============================================+
+| 3.7.7     | 16 bit float clips handled natively.         |
++-----------+----------------------------------------------+
 | r2728     | Added paramscale; the limits are float.      |
 +-----------+----------------------------------------------+
 | v2.60     | Added show for YV24.                         |

@@ -9,7 +9,7 @@ For online documentation check https://avisynthplus.readthedocs.io/en/latest/
 Actual:
 https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/changelist377.html
 
-20261207 3.7.6.r5129 (pre 3.7.7)
+20261207 3.7.6.r5130 (pre 3.7.7)
 --------------------------------
 All changes since r5111, in short (details: "3.7.7 development" below):
 - Arrays passed to functions are no longer copied over and over: to a script function 13 whole-array copies per
@@ -57,6 +57,12 @@ All changes since r5111, in short (details: "3.7.7 development" below):
   quicker than in 32 bit float.
 - 16 bit float, step 11: Merge, MergeChroma, MergeLuma handle 16 bit float themselves (the 32 bit float result
   rounded once, as before). MergeLuma refuses a 16 bit float and a 16 bit integer clip together.
+- 16 bit float, step 12: Levels, Limiter, RGBAdjust handle 16 bit float themselves by a table per plane (16 bit
+  float has 65536 values), made by their own 32 bit float code: the same result as before. 4K, one thread:
+  Levels with gamma 7 -> 118 fps (x86) and 4 -> 55 fps (RPi 5), RGBAdjust 5-8 -> 58-68 fps, Limiter 46 -> 127 fps.
+  dither=true, Limiter show=, RGBAdjust analyze= / conditional= compute in 32 bit float as before.
+- RGBAdjust, 32 bit float: a channel with gamma 1 (the default) skips pow (pow(x, 1) is x: the same output).
+  4K RGBP, one thread, RGBAdjust(1.2, 0.9, 1.1): 10 -> 43 fps (x86), 1.8 -> 20 fps (RPi 5).
 
 20261205 3.7.6.r5111 (pre 3.7.7)
 --------------------------------
@@ -803,6 +809,31 @@ Build environment:
   widened 4-12 times (2x down to 2x up), and fcvtl competes with the FMAs: BicubicResize(1920, 2160) 55 -> 53 fps,
   LanczosResize(7680, 4320) 8.0 -> 6.4 fps; 32 bit float in, 16 bit float out (stores only): no gain. Not kept.
   See https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/FilterSDK/FilterSDK.html#what-s-new-in-the-api-v15
+- 16 bit float, step 12: Levels, Limiter, RGBAdjust, native; the Levels table left the float32 wrap (Tweak and
+  MaskHS stay on it: they change U and V together).
+  - A pointwise filter (each output sample depends only on the same plane's input sample) is a table per plane on
+    16 bit float: 65536 input values. core/float16_pointwise.cpp makes the table with the filter's own 32 bit float
+    code: the filter runs once on a 256x256 4:4:4 32 bit float frame holding every 16 bit float value (widened),
+    followed by ConvertBits(16.0). Each entry is the wrap's result for that value on the same CPU path; NaN and
+    infinity included. The frames then go through the tables in place (identity tables, e.g. an untouched alpha
+    plane, are skipped). The 32 bit float filter code is not changed.
+  - Not pointwise: Levels dither=true (position dependent), Limiter show= (marks by the other planes), RGBAdjust
+    analyze=true (draws text) and conditional=true (per frame parameters). These run the wrap's steps inside the
+    filter: ConvertBits(32), the filter, ConvertBits(16.0).
+  - Speed (helper/float16/levels_bench.cpp, 3840x2160 4:2:0 or RGBP, one thread, fps half / wrap / 32 bit float):
+    i7-11700: Levels(0.1, 1.5, 0.9, 0.05, 0.95) 118 / 7.1 / 6.6, Levels without gamma 125 / 45 / 67, Limiter()
+    127 / 46 / 60, RGBAdjust(1.2, 0.9, 1.1, rg=1.5) 68 / 4.8 / 5.3, RGBAdjust(1.2, 0.9, 1.1) 58 / 8.0 / 10.
+    RPi 5 (NEON): Levels with gamma 55 / 4.1 / 4.2, without 55 / 40 / 52, Limiter() 55 / 40 / 52, RGBAdjust 26 /
+    1.7 / 1.8. Limiter show="luma": 51 / 49 / 73 (x86), the wrap's steps.
+  - Test: helper/float16/phase8.cpp, 448 cases (Levels gamma / coring / dither, Limiter limits, paramscale,
+    min > max, show=, RGBAdjust scale / bias / gamma / alpha / analyze, Tweak, MaskHS; 8 formats; CPU levels all,
+    avx2, sse2, none), each F(H) == float_to_half(F(W)). qemu AArch64 and RPi 5 (GCC 14, NEON and C): 224/224;
+    phase1..phase7 pass there too.
+- RGBAdjust, 32 bit float: per channel, gamma 1 (the default, no rg/gg/bg/ag) skips the double precision pow;
+  pow(x, 1.0) returns x, so the output is the same (14 cases incl. alpha, negative scale, analyze: hash-equal to
+  r5129 on x86 at all, avx2, sse2, none, and on the RPi 5, NEON and C). 4K RGBP, one thread, fps:
+  RGBAdjust(1.2, 0.9, 1.1) 10 -> 43 (i7-11700), 1.8 -> 20 (RPi 5); RGBAdjust(1.2, 0.9, 1.1, rg=1.5) (G and B
+  skip it) 5.3 -> 6.8, 1.8 -> 4.6. The 16 bit float tables are made faster too.
 - C API loader moved from the installed headers to the FilterSDK/c_loader samples.
   Copy the chosen loader and avisynth_c_loader_common.h into your project.
   CMake location: share/doc/avisynth/examples/c_loader.

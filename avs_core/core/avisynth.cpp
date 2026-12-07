@@ -279,6 +279,7 @@ static const struct { const AVSFunction* table; Float16WrapMode mode; } float16_
   { Convert_filters, Float16WrapMode::None },        // ConvertBits, ConvertToXXX: native (convert_float16_wrap)
   { Resample_filters, Float16WrapMode::None },       // resizers: 16 bit float loads / stores around the 32 bit float code
   { Merge_filters, Float16WrapMode::None },          // Merge, MergeChroma, MergeLuma: 16 bit float loads / stores
+  { Levels_filters, Float16WrapMode::None },         // Levels, Limiter, RGBAdjust: per plane tables (Tweak, MaskHS: below)
 };
 
 struct Float16NameMode { const char* name; Float16WrapMode mode; };
@@ -302,6 +303,8 @@ static const Float16NameMode float16_name_modes[] = {
   { "AddAlphaPlane", Float16WrapMode::Wrap },     // writes an alpha value
   { "ConvertBackToYUY2", Float16WrapMode::Wrap },
   { "propShow", Float16WrapMode::Wrap },          // draws text
+  { "Tweak", Float16WrapMode::Wrap },             // hue / saturation: U and V together
+  { "MaskHS", Float16WrapMode::Wrap },
   // frame properties: no pixel work
   { "propGetAny", Float16WrapMode::None }, { "propGetInt", Float16WrapMode::None },
   { "propGetFloat", Float16WrapMode::None }, { "propGetString", Float16WrapMode::None },

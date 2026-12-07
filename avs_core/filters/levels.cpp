@@ -41,6 +41,7 @@
 #include <avs/minmax.h>
 #include <avs/alignment.h>
 #include "../core/internal.h"
+#include "../core/float16_pointwise.h"
 #include <algorithm>
 #include <string>
 
@@ -814,8 +815,15 @@ AVSValue __cdecl Levels::Create(AVSValue args, void*, IScriptEnvironment* env)
 {
   check_float_params(args, "Levels", { { 1, "input_low" }, { 2, "gamma" }, { 3, "input_high" }, { 4, "output_low" }, { 5, "output_high" } }, env);
   enum { CHILD, IN_MIN, GAMMA, IN_MAX, OUT_MIN, OUT_MAX, CORING, DITHER };
-  return new Levels( args[CHILD].AsClip(), (float)args[IN_MIN].AsFloat(), (float)args[GAMMA].AsFloat(), (float)args[IN_MAX].AsFloat(),
-    (float)args[OUT_MIN].AsFloat(), (float)args[OUT_MAX].AsFloat(), args[CORING].AsBool(true), args[DITHER].AsBool(false), env );
+  auto make = [&](PClip c) -> PClip {
+    return new Levels(c, (float)args[IN_MIN].AsFloat(), (float)args[GAMMA].AsFloat(), (float)args[IN_MAX].AsFloat(),
+      (float)args[OUT_MIN].AsFloat(), (float)args[OUT_MAX].AsFloat(), args[CORING].AsBool(true), args[DITHER].AsBool(false), env);
+  };
+  PClip child = args[CHILD].AsClip();
+  // 16 bit float: one table per plane from the 32 bit float code; dither depends on the position
+  if (child->GetVideoInfo().IsFloat16())
+    return Float16Pointwise(child, !args[DITHER].AsBool(false), make, env);
+  return make(child);
 }
 
 /********************************
@@ -867,10 +875,13 @@ void RGBAdjust::CheckAndConvertParams(RGBAdjustConfig &config, IScriptEnvironmen
     env->ThrowError("RGBAdjust: gammas must be positive");
 }
 
+template<bool use_gamma>
 static __inline float RGBAdjust_processPixel(const float val, const double c0, const double c1, const double c2)
 {
   const double pixel_max = 1.0;
-  return (float)(pow(clamp((c0 + val * c1) / pixel_max, 0.0, 1.0), c2));
+  const double p = clamp((c0 + val * c1) / pixel_max, 0.0, 1.0);
+  // gamma 1 (the default): pow(p, 1.0) is p, skipped
+  return (float)(use_gamma ? pow(p, c2) : p);
 }
 
 void RGBAdjust::rgbadjust_create_lut(BYTE *lut_buf, const int plane, RGBAdjustConfig &cfg) {
@@ -1254,11 +1265,19 @@ PVideoFrame __stdcall RGBAdjust::GetFrame(int n, IScriptEnvironment* env)
             int plane = planes[cplane];
             float* dstp = reinterpret_cast<float *>(frame->GetWritePtr(plane));
             int pitch = frame->GetPitch(plane) / sizeof(float);
-            for (int y = 0; y < h; y++) {
-              for (int x = 0; x < w; x++) {
-                dstp[x] = RGBAdjust_processPixel(dstp[x], bias, scale, gamma);
+            if (gamma != 1.0) {
+              for (int y = 0; y < h; y++) {
+                for (int x = 0; x < w; x++)
+                  dstp[x] = RGBAdjust_processPixel<true>(dstp[x], bias, scale, gamma);
+                dstp += pitch;
               }
-              dstp += pitch;
+            }
+            else {
+              for (int y = 0; y < h; y++) {
+                for (int x = 0; x < w; x++)
+                  dstp[x] = RGBAdjust_processPixel<false>(dstp[x], bias, scale, gamma);
+                dstp += pitch;
+              }
             }
           }
         }
@@ -1492,11 +1511,19 @@ PVideoFrame __stdcall RGBAdjust::GetFrame(int n, IScriptEnvironment* env)
 AVSValue __cdecl RGBAdjust::Create(AVSValue args, void*, IScriptEnvironment* env)
 {
   check_float_params(args, "RGBAdjust", { { 1, "r" }, { 2, "g" }, { 3, "b" }, { 4, "a" }, { 5, "rb" }, { 6, "gb" }, { 7, "bb" }, { 8, "ab" }, { 9, "rg" }, { 10, "gg" }, { 11, "bg" }, { 12, "ag" } }, env);
-  return new RGBAdjust(args[ 0].AsClip(),
+  auto make = [&](PClip c) -> PClip {
+    return new RGBAdjust(c,
                        args[ 1].AsDblDef(1.0), args[ 2].AsDblDef(1.0), args[ 3].AsDblDef(1.0), args[ 4].AsDblDef(1.0),
                        args[ 5].AsDblDef(0.0), args[ 6].AsDblDef(0.0), args[ 7].AsDblDef(0.0), args[ 8].AsDblDef(0.0),
                        args[ 9].AsDblDef(1.0), args[10].AsDblDef(1.0), args[11].AsDblDef(1.0), args[12].AsDblDef(1.0),
                        args[13].AsBool(false), args[14].AsBool(false), args[15].AsBool(false), args[16].AsString(""), env );
+  };
+  PClip child = args[0].AsClip();
+  // 16 bit float: one table per plane from the 32 bit float code; analyze draws text, conditional reads
+  // per frame variables (dither: not used by 32 bit float)
+  if (child->GetVideoInfo().IsFloat16())
+    return Float16Pointwise(child, !args[13].AsBool(false) && !args[15].AsBool(false), make, env);
+  return make(child);
 }
 
 
