@@ -310,7 +310,7 @@ static const Float16NameMode float16_name_modes[] = {
   // output format parameters: a 16 bit float format is made as 32 bit float and rounded
   { "Version", Float16WrapMode::Wrap, "pixel_type" },
   { "Expr", Float16WrapMode::None, nullptr },              // loads and stores 16 bit float (format="YUV420PH" too)
-  { "Overlay", Float16WrapMode::Wrap, "output" },
+  { "Overlay", Float16WrapMode::None, nullptr },           // own 32 bit float pre/post, reads its output= itself
   // Show*: copy one plane, 16 bit float formats and fill values (pixel_type="YUV420" gives YUV420PH)
   { "ShowAlpha", Float16WrapMode::None, nullptr }, { "ShowRed", Float16WrapMode::None, nullptr },
   { "ShowGreen", Float16WrapMode::None, nullptr }, { "ShowBlue", Float16WrapMode::None, nullptr },

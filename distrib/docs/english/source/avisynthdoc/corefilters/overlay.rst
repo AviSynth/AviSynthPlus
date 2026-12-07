@@ -13,6 +13,8 @@ with optional ``x``, ``y`` positioning, ``mask`` operation and ``opacity``.
 * Only specific modes like "blend", "luma", "chroma", "add", and "subtract" support 32-bit float input. 
   For these modes, 32-bit float input is natively supported, and the behavior is consistent 
   with other formats, but clamping is not necessarily done.
+* 16 bit float (half) clips (base, overlay, mask) are processed as 32 bit float: they are widened
+  exactly, and the result is rounded to 16 bit float once, so the same modes are supported.
 * "add" and "subtract" modes also support conversionless RGB processing without the internal
   conversion to 4:4:4. This means that for RGB sources, the overlay operation is 
   performed directly in the RGB domain, avoiding unnecessary colorspace conversions.
@@ -186,6 +188,10 @@ Syntax and Parameters
 
     It is possible to make Overlay return another colorspace.
     e.g. "YV24", "YUV420P14" or "RGB64" 
+
+    The bit depth must be the input's. A 16 bit float format (e.g. "YUV420PH") is
+    allowed for a 16 bit float or a 32 bit float input; a 16 bit float input may also ask
+    for a 32 bit float format (e.g. "YUV444PS"), which then is not rounded to 16 bit float.
 
     Default: (input colorspace)
 
@@ -712,7 +718,8 @@ Test script for different bit depths with and without masks
 +-----------+------------------------------------------------------------------------+
 | Changelog |                                                                        |
 +===========+========================================================================+
-| 3.7.7     | | Mask downsampling for chroma: the point sampled kernels are replaced |
+| 3.7.7     | | 16 bit float (half) clips: processed as 32 bit float, rounded once.  |
+|           | | Mask downsampling for chroma: the point sampled kernels are replaced |
 |           |   by low-pass filters: "top_left" of 4:2:0, 4:2:2, 4:4:0: ``[1 2 1]``; |
 |           |   4:1:1, 4:1:0: tent or triangle filters, also instead of the box. New |
 |           |   "mpeg2" kernel for 4:1:0. Mask edges are clamped. See ``placement``. |

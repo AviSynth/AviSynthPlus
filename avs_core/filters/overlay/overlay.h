@@ -52,6 +52,7 @@ public:
   PVideoFrame __stdcall GetFrame(int n, IScriptEnvironment *env) override;
   ~Overlay();
   static AVSValue __cdecl Create(AVSValue args, void*, IScriptEnvironment* env);
+  static AVSValue CreateNoHalf(AVSValue args, void*, IScriptEnvironment* env); // Create without 16 bit float
 
   int __stdcall SetCacheHints(int cachehints, int frame_range) override
   {

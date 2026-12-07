@@ -43,6 +43,7 @@
 #include <stdlib.h>
 #include "overlay.h"
 #include <string>
+#include <vector>
 #include "../core/internal.h"
 #include "../../convert/convert_helper.h" // chroma location helpers
 
@@ -816,7 +817,53 @@ void Overlay::FetchConditionals(IScriptEnvironment* env, int* op_offset, float* 
 }
 
 
-AVSValue __cdecl Overlay::Create(AVSValue args, void*, IScriptEnvironment* env) {
+static bool IsFloat16ClipArg(const AVSValue& v)
+{
+  return v.IsClip() && v.AsClip()->GetVideoInfo().IsFloat16();
+}
+
+// 16 bit float (half): Overlay computes in 32 bit float, like it handles YUY2 and packed RGB by converting in and
+// back. Half clips (base, overlay, mask) are widened to 32 bit float (exact), a half `output` format is made as its
+// 32 bit float twin, and the result is rounded to half once: when `output` names a half format, or when there
+// is no `output` and the base clip is half. A 32 bit float or integer `output` stays as asked.
+AVSValue __cdecl Overlay::Create(AVSValue args, void* user_data, IScriptEnvironment* env) {
+  const char* output = args[ARG_OUTPUT].AsString(nullptr);
+  const int output_pixel_type = output ? GetPixelTypeFromName(output) : VideoInfo::CS_UNKNOWN;
+  const bool output_half = output_pixel_type != VideoInfo::CS_UNKNOWN && (output_pixel_type & VideoInfo::CS_PLANAR) &&
+    (output_pixel_type & VideoInfo::CS_Sample_Bits_Mask) == VideoInfo::CS_Sample_Bits_F16;
+  const bool any_half = IsFloat16ClipArg(args[ARG_SRC]) || IsFloat16ClipArg(args[ARG_OVERLAY]) || IsFloat16ClipArg(args[ARG_MASK]);
+  if (!any_half && !output_half)
+    return CreateNoHalf(args, user_data, env);
+
+  const int n = args.ArraySize();
+  std::vector<AVSValue> a(n);
+  for (int i = 0; i < n; i++) {
+    if (IsFloat16ClipArg(args[i])) {
+      AVSValue c[2] = { args[i], 32 }; // exact; the range follows the frames
+      a[i] = env->Invoke("ConvertBits", AVSValue(c, 2));
+    }
+    else
+      a[i] = args[i];
+  }
+  if (output_half) // the 32 bit float twin; a static name
+    a[ARG_OUTPUT] = GetPixelTypeName((output_pixel_type & ~VideoInfo::CS_Sample_Bits_Mask) | VideoInfo::CS_Sample_Bits_32);
+
+  AVSValue result = CreateNoHalf(AVSValue(a.data(), n), user_data, env);
+
+  const bool narrow = output ? output_half : IsFloat16ClipArg(args[ARG_SRC]);
+  if (narrow) {
+    const VideoInfo& vi = result.AsClip()->GetVideoInfo();
+    if (vi.IsPlanar() && vi.BitsPerComponent() == 32) {
+      AVSValue b[2] = { result, AVSValue(16.0) }; // 16.0: bit depth as non-integer type!
+      result = env->Invoke("ConvertBits", AVSValue(b, 2));
+    }
+  }
+  return result;
+}
+
+// The original Create, but this one is called only when there are no half clips and no half output format.
+// So it is the same as the original Create, but without the half handling.
+AVSValue Overlay::CreateNoHalf(AVSValue args, void*, IScriptEnvironment* env) {
   check_float_params(args, "Overlay", { { 5, "opacity" } }, env);
   // provide planar-only main clip
   PClip input = args[0].AsClip();

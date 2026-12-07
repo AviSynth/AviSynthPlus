@@ -9,7 +9,7 @@ For online documentation check https://avisynthplus.readthedocs.io/en/latest/
 Actual:
 https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/changelist377.html
 
-20261207 3.7.6.r5124 (pre 3.7.7)
+20261207 3.7.6.r5125 (pre 3.7.7)
 --------------------------------
 All changes since r5111, in short (details: "3.7.7 development" below):
 - Arrays passed to functions are no longer copied over and over: to a script function 13 whole-array copies per
@@ -48,6 +48,8 @@ All changes since r5111, in short (details: "3.7.7 development" below):
   take 16 bit float themselves: no float32 conversion around them.
 - 16 bit float, step 7: ShowRed/Green/Blue/Alpha, ShowY/U/V take 16 bit float themselves; pixel_type="yuv420",
   "y", "rgbp" give the 16 bit float format (YUV420PH, YH, RGBPH) from a 16 bit float source.
+- 16 bit float, step 8: Overlay handles 16 bit float itself: it computes in 32 bit float and rounds the result to
+  16 bit float once (output="YUV420PH" too).
 
 20261205 3.7.6.r5111 (pre 3.7.7)
 --------------------------------
@@ -732,6 +734,13 @@ Build environment:
   - Test: helper/float16/phase3.cpp (76 cases, 8 Show* cases against the 32 bit float result), tests_phase3.txt.
     tests_phase2.txt: ShowRed(RGB32, pixel_type="YH") now says "must be 16 for YH" (was "32 for Y32", from the
     wrap's format rewrite).
+- 16 bit float, step 8: Overlay, out of the central wrap. Overlay::Create does the 32 bit float pre/post itself,
+  as it does for YUY2 and packed RGB (convert in, convert back): half base, overlay and mask clips to 32 bit float
+  (exact), a half output= given to the filter as its 32 bit float twin, the result rounded to half when output=
+  names a half format, or without output= when the base clip is half. The output string is Overlay's own
+  parameter now, not caught by the wrap. Results are the same as before (same conversions, same order).
+  - Test: helper/float16/phase3.cpp (78 cases, Overlay with mask and with an offset RGBA overlay),
+    tests_phase3.txt (output formats, half/float mixes, 16 bit integer output error).
   See https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/FilterSDK/FilterSDK.html#what-s-new-in-the-api-v15
 - C API loader moved from the installed headers to the FilterSDK/c_loader samples.
   Copy the chosen loader and avisynth_c_loader_common.h into your project.
