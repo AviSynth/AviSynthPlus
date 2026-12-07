@@ -39,6 +39,8 @@
 #include "convert_bits.h"
 #include "convert_planar.h"
 #include "convert_rgb.h"
+#include "../core/float16.h"
+#include "../core/float16_pointwise.h"
 
 #include <cmath>
 #include <avs/alignment.h>
@@ -400,17 +402,24 @@ AVSValue AddAlphaPlane::Create(AVSValue args, void*, IScriptEnvironment* env)
 
   PClip alphaClip = nullptr;
   if (isMaskDefined && args[1].IsClip()) {
-    const VideoInfo& viAlphaClip = args[1].AsClip()->GetVideoInfo();
+    PClip maskClip = args[1].AsClip();
+    // 16 bit float with 32 bit float: a 16 bit float mask is widened (exact), a 32 bit float mask of a 16 bit float
+    // clip is rounded to 16 bit float (the 32 bit float result, rounded)
+    if (maskClip->GetVideoInfo().IsFloat16() && vi.BitsPerComponent() == 32)
+      maskClip = Float16ToFloat32(maskClip, env);
+    else if (vi.IsFloat16() && maskClip->GetVideoInfo().BitsPerComponent() == 32)
+      maskClip = Float32ToFloat16(maskClip, env);
+    const VideoInfo& viAlphaClip = maskClip->GetVideoInfo();
     maskIsClip = true;
-    if (viAlphaClip.BitsPerComponent() != vi.BitsPerComponent())
+    if (viAlphaClip.BitsPerComponent() != vi.BitsPerComponent() || viAlphaClip.IsFloat16() != vi.IsFloat16())
       env->ThrowError("AddAlphaPlane: alpha clip is of different bit depth");
     if (viAlphaClip.width != vi.width || viAlphaClip.height != vi.height)
       env->ThrowError("AddAlphaPlane: alpha clip is of different size");
     if (viAlphaClip.IsY())
-      alphaClip = args[1].AsClip();
+      alphaClip = maskClip;
     else if (viAlphaClip.IsYUVA() || viAlphaClip.IsPlanarRGBA() || viAlphaClip.IsRGB32() || viAlphaClip.IsRGB64()) {
       // IsYUVA covers IsYA as well
-      AVSValue new_args[1] = { args[1].AsClip() };
+      AVSValue new_args[1] = { maskClip };
       alphaClip = env->Invoke("ExtractA", AVSValue(new_args, 1)).AsClip();
     }
     else {
@@ -426,7 +435,7 @@ AVSValue AddAlphaPlane::Create(AVSValue args, void*, IScriptEnvironment* env)
       float opacity = args[2].AsFloatf(1.0f);
       if (std::isnan(opacity) || opacity < 0.0f || opacity > 1.0f)
         env->ThrowError("AddAlphaPlane: opacity must be between 0.0 and 1.0");
-      if (vi.BitsPerComponent() <= 16) {
+      if (vi.BitsPerComponent() <= 16 && !vi.IsFloat16()) {
         int max_pixel_value = (1 << vi.BitsPerComponent()) - 1;
         maskAsFloat = opacity * max_pixel_value;
       }
@@ -457,7 +466,7 @@ AVSValue AddAlphaPlane::Create(AVSValue args, void*, IScriptEnvironment* env)
 
 AddAlphaPlane::AddAlphaPlane(PClip _child, PClip _alphaClip, float _mask_f, bool isMaskDefined, IScriptEnvironment* env)
   : GenericVideoFilter(_child), alphaClip(_alphaClip)
-  , mask(0), mask_f(0.0f), pixelsize(0), bits_per_pixel(0)
+  , mask(0), mask_f(0.0f), pixelsize(0), bits_per_pixel(0), mask_half(0)
 {
   if(vi.IsYUY2())
     env->ThrowError("AddAlphaPlane: YUY2 is not allowed");
@@ -485,7 +494,7 @@ AddAlphaPlane::AddAlphaPlane(PClip _child, PClip _alphaClip, float _mask_f, bool
   // mask parameter. If none->max opacity
 
   if (!alphaClip) {
-    int max_pixel_value = bits_per_pixel <= 16 ? (1 << bits_per_pixel) - 1 : 0; // n/a for float
+    int max_pixel_value = bits_per_pixel <= 16 && !vi.IsFloat16() ? (1 << bits_per_pixel) - 1 : 0; // n/a for float
     if (!isMaskDefined) {
       mask_f = 1.0f;
       mask = max_pixel_value;
@@ -496,6 +505,7 @@ AddAlphaPlane::AddAlphaPlane(PClip _child, PClip _alphaClip, float _mask_f, bool
       mask = clamp(mask, 0, max_pixel_value);
       // no clamp for float
     }
+    mask_half = float_to_half(mask_f); // 16 bit float: the 32 bit float value, rounded
   }
 }
 
@@ -540,7 +550,7 @@ PVideoFrame AddAlphaPlane::GetFrame(int n, IScriptEnvironment* env)
         fill_plane<BYTE>(dstp_a, heightA, rowsizeA, dst_pitchA, mask);
         break;
       case 2:
-        fill_plane<uint16_t>(dstp_a, heightA, rowsizeA, dst_pitchA, mask);
+        fill_plane<uint16_t>(dstp_a, heightA, rowsizeA, dst_pitchA, vi.IsFloat16() ? (int)mask_half : mask);
         break;
       case 4:
         fill_plane<float>(dstp_a, heightA, rowsizeA, dst_pitchA, mask_f);

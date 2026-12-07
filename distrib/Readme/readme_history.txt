@@ -9,7 +9,7 @@ For online documentation check https://avisynthplus.readthedocs.io/en/latest/
 Actual:
 https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/changelist377.html
 
-20261207 3.7.6.r5134 (pre 3.7.7)
+20261207 3.7.6.r5135 (pre 3.7.7)
 --------------------------------
 All changes since r5111, in short (details: "3.7.7 development" below):
 - Arrays passed to functions are no longer copied over and over: to a script function 13 whole-array copies per
@@ -72,6 +72,7 @@ All changes since r5111, in short (details: "3.7.7 development" below):
   handle 16 bit float themselves (the same result as before). Fix: Layer crash at an odd x/y on subsampled YUV.
 - 16 bit float, step 16: Text, Subtitle, ShowFrameNumber/SMPTE/Time, propShow draw on 16 bit float directly (the
   same result, 4-7x quicker); Info shows the 16 bit float format; ShowCRC32 checksums the 16 bit float bytes.
+- 16 bit float, step 17: AddAlphaPlane handles 16 bit float itself (the same result as before).
 - AvsPmod (Fast Clip, gispos, doom9 p=2053182): a clip made on one host thread while another host thread was inside
   a frame request got no frame caches: the refresh did not return for minutes and playback stayed slow. The
   per-call state is kept per OS thread now (existed since 3.6.0).
@@ -877,6 +878,9 @@ Build environment:
   - ShowCRC32: CRC of the 16 bit float bytes (was: of the 32 bit float copy). Info: the real format.
   - 4K, one thread, fps half / wrap (i7-11700): Text 387 / 51, Subtitle 393 / 57. Tests: helper/float16/phase11.cpp,
     text_bench.cpp.
+- 16 bit float, step 17: AddAlphaPlane native: alpha fill is the 16 bit float code of the 32 bit float value
+  (opacity / mask as for 32 bit float); a 32 bit float mask clip is rounded, a 16 bit integer one refused.
+  Test: helper/float16/phase10.cpp.
 - C API loader moved from the installed headers to the FilterSDK/c_loader samples.
   Copy the chosen loader and avisynth_c_loader_common.h into your project.
   CMake location: share/doc/avisynth/examples/c_loader.

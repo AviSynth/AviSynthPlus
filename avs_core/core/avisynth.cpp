@@ -304,7 +304,6 @@ static const Float16NameMode float16_name_modes[] = {
   // compute pixels, in tables that only move bytes
   { "Bob", Float16WrapMode::Wrap },               // resizes
   { "ConvertFPS", Float16WrapMode::Wrap },        // blends frames
-  { "AddAlphaPlane", Float16WrapMode::Wrap },     // writes an alpha value
   { "ConvertBackToYUY2", Float16WrapMode::Wrap },
   { "Tweak", Float16WrapMode::Wrap },             // hue / saturation: U and V together
   { "MaskHS", Float16WrapMode::Wrap },

@@ -212,6 +212,7 @@ private:
   PClip alphaClip;
   int pixelsize;
   int bits_per_pixel;
+  uint16_t mask_half; // 16 bit float: mask_f
 };
 
 class RemoveAlphaPlane : public GenericVideoFilter
