@@ -51,5 +51,8 @@ void resizer_h_neon_generic_float(BYTE* dst8, const BYTE* src8, int dst_pitch, i
 template<typename pixel_t, bool lessthan16bit>
 void resize_v_neon_planar_uint8_16(BYTE* dst8, const BYTE* src8, int dst_pitch, int src_pitch, ResamplingProgram* program, int width, int target_height, int bits_per_pixel);
 void resize_v_neon_planar_float(BYTE* dst8, const BYTE* src8, int dst_pitch, int src_pitch, ResamplingProgram* program, int width, int target_height, int bits_per_pixel);
+// 16 bit float source and/or target (fcvtl / fcvtn), the same arithmetic as the 32 bit float version
+template<bool half_in, bool half_out>
+void resize_v_neon_planar_float16(BYTE* dst8, const BYTE* src8, int dst_pitch, int src_pitch, ResamplingProgram* program, int width, int target_height, int bits_per_pixel);
 
 #endif // __Resample_NEON_H__

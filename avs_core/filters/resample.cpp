@@ -61,6 +61,8 @@
 #include <algorithm>
 
 #include "../core/avs_simd_c.h"
+#include "../core/float16.h"
+#include "../convert/convert_float16.h"
 #include <cassert>
 
 // Prepares resampling coefficients for end conditions and/or SIMD processing by:
@@ -656,14 +658,47 @@ void resize_v_c_planar_uint8_16_t_auto_vectorized(BYTE* dst8, const BYTE* src8, 
 }
 
 
-static void resize_v_c_planar_float_auto_vectorized(BYTE* dst8, const BYTE* src8, int dst_pitch, int src_pitch, ResamplingProgram* program, int width, int target_height, int bits_per_pixel) {
+// The sample types by loader / storer classes: 32 bit float, or 16 bit float (scalar conversion, core/float16.h,
+// the same bits as F16C / NEON) rounded once at the store. The arithmetic is the same for every pair, so a 16 bit
+// float result equals ConvertBits(16.0) of the 32 bit float one.
+namespace {
+struct VLoadFloat8c {
+  typedef float pixel_t;
+  static AVS_FORCEINLINE Float8 load(const float* p) { return Float8::from_ptr(p); }
+};
+struct VLoadHalf8c {
+  typedef uint16_t pixel_t;
+  static AVS_FORCEINLINE Float8 load(const uint16_t* p) {
+    alignas(32) float f[8];
+    for (int i = 0; i < 8; i++) f[i] = half_to_float(p[i]);
+    return Float8::from_ptr(f);
+  }
+};
+struct VStoreFloat8c {
+  typedef float pixel_t;
+  static AVS_FORCEINLINE void store(float* p, const Float8& v) { v.store(p); }
+};
+struct VStoreHalf8c {
+  typedef uint16_t pixel_t;
+  static AVS_FORCEINLINE void store(uint16_t* p, const Float8& v) {
+    alignas(32) float f[8];
+    v.store(f);
+    for (int i = 0; i < 8; i++) p[i] = float_to_half(f[i]);
+  }
+};
+} // namespace
+
+template<typename Loader, typename Storer>
+static void resize_v_c_planar_float_auto_vectorized_t(BYTE* dst8, const BYTE* src8, int dst_pitch, int src_pitch, ResamplingProgram* program, int width, int target_height) {
+  typedef typename Loader::pixel_t src_t;
+  typedef typename Storer::pixel_t dst_t;
 
   const float* AVS_RESTRICT current_coeff = program->pixel_coefficient_float;
 
-  auto src = reinterpret_cast<const float*>(src8);
-  auto dst = reinterpret_cast<float* AVS_RESTRICT>(dst8);
-  src_pitch = src_pitch / sizeof(float);
-  dst_pitch = dst_pitch / sizeof(float);
+  auto src = reinterpret_cast<const src_t*>(src8);
+  auto dst = reinterpret_cast<dst_t* AVS_RESTRICT>(dst8);
+  src_pitch = src_pitch / sizeof(src_t);
+  dst_pitch = dst_pitch / sizeof(dst_t);
 
   const int filter_size = program->filter_size;
 
@@ -673,7 +708,7 @@ static void resize_v_c_planar_float_auto_vectorized(BYTE* dst8, const BYTE* src8
 
   for (int y = 0; y < target_height; y++) {
     int offset = program->pixel_offset[y];
-    const float* src_ptr = src + offset * src_pitch;
+    const src_t* src_ptr = src + offset * src_pitch;
 
     for (int x = 0; x < width; x += 8) {
       // This function written in vectorizer-friendly C unexpectedly outperformed 
@@ -686,13 +721,13 @@ static void resize_v_c_planar_float_auto_vectorized(BYTE* dst8, const BYTE* src8
       // Processing two coefficients further increases the throughput.
       Float8 result(0.f);
       Float8 result_2(0.f);
-      const float* AVS_RESTRICT src2_ptr = src_ptr + x;
+      const src_t* AVS_RESTRICT src2_ptr = src_ptr + x;
 
       for (int i = 0; i < ksmod2; i += 2) {
         const float coeff_1 = current_coeff[i];
         const float coeff_2 = current_coeff[i + 1];
-        Float8 src_1 = Float8::from_ptr(src2_ptr);
-        Float8 src_2 = Float8::from_ptr(src2_ptr + src_pitch);
+        Float8 src_1 = Loader::load(src2_ptr);
+        Float8 src_2 = Loader::load(src2_ptr + src_pitch);
         result += src_1 * coeff_1;
         result_2 += src_2 * coeff_2;
 
@@ -704,12 +739,12 @@ static void resize_v_c_planar_float_auto_vectorized(BYTE* dst8, const BYTE* src8
       // Process remaining coefficients if kernel_size is odd
       if (ksmod2 < kernel_size) {
         const float a_coeff = current_coeff[ksmod2];
-        Float8 src = Float8::from_ptr(src2_ptr);
+        Float8 src = Loader::load(src2_ptr);
         result += src * a_coeff;
       }
 
       // no rounding, no clamp
-      result.store(dst + x);
+      Storer::store(dst + x, result);
     }
 
     dst += dst_pitch;
@@ -717,6 +752,36 @@ static void resize_v_c_planar_float_auto_vectorized(BYTE* dst8, const BYTE* src8
   }
 }
 
+
+static void resize_v_c_planar_float_auto_vectorized(BYTE* dst8, const BYTE* src8, int dst_pitch, int src_pitch, ResamplingProgram* program, int width, int target_height, int bits_per_pixel) {
+  AVS_UNUSED(bits_per_pixel);
+  resize_v_c_planar_float_auto_vectorized_t<VLoadFloat8c, VStoreFloat8c>(dst8, src8, dst_pitch, src_pitch, program, width, target_height);
+}
+
+template<bool half_in, bool half_out>
+static void resize_v_c_planar_float16(BYTE* dst8, const BYTE* src8, int dst_pitch, int src_pitch, ResamplingProgram* program, int width, int target_height, int bits_per_pixel) {
+  AVS_UNUSED(bits_per_pixel);
+  resize_v_c_planar_float_auto_vectorized_t<std::conditional_t<half_in, VLoadHalf8c, VLoadFloat8c>, std::conditional_t<half_out, VStoreHalf8c, VStoreFloat8c>>(
+    dst8, src8, dst_pitch, src_pitch, program, width, target_height);
+}
+
+// Point resize (filter_size 1) between 16 bit float and 32 bit float: a row copy with the exact widening or the
+// rounding of ConvertBits (16 bit float to 16 bit float is resize_v_planar_pointresize<uint16_t>).
+template<bool half_in>
+static void resize_v_planar_pointresize_float16(BYTE* dst, const BYTE* src, int dst_pitch, int src_pitch, ResamplingProgram* program, int width, int target_height, int bits_per_pixel)
+{
+  AVS_UNUSED(bits_per_pixel);
+  for (int y = 0; y < target_height; y++) {
+    const BYTE* s = src + (size_t)src_pitch * program->pixel_offset[y];
+    if constexpr (half_in) {
+      convert_half_to_float_row_c(reinterpret_cast<const uint16_t*>(s), reinterpret_cast<float*>(dst), width);
+    }
+    else {
+      convert_float_to_half_row_c(reinterpret_cast<const float*>(s), reinterpret_cast<uint16_t*>(dst), width);
+    }
+    dst += dst_pitch;
+  }
+}
 
 /***************************************
  ********* Horizontal Resizer** ********
@@ -1265,8 +1330,30 @@ static void GetCenterShiftForResizers(double& center_pos_luma, double& center_po
 
 }
 
+// 16 bit float in the resizers. float16_out: -1 keep the source format, 0 32 bit float target, 1 16 bit float
+// target (the first pass of a two-pass resize gives 32 bit float to the second, as the float32 wrap did; a 16 bit
+// float intermediate would round twice). The programs and the resizers work in 32 bit float.
+static void SetupFloat16(const VideoInfo& vi, int float16_out, bool& half_in, bool& half_out, int& pixelsize, int& bits_per_pixel, IScriptEnvironment* env)
+{
+  half_in = vi.IsFloat16();
+  half_out = float16_out < 0 ? half_in : float16_out == 1;
+  if (half_out && !half_in && !(vi.IsPlanar() && vi.BitsPerComponent() == 32))
+    env->ThrowError("Resize: internal error, 16 bit float target needs a 16 or 32 bit float source");
+  if (half_in || half_out) {
+    pixelsize = 4;
+    bits_per_pixel = 32;
+  }
+}
+
+static void SetFloat16OutputFormat(VideoInfo& vi, bool half_in, bool half_out)
+{
+  if (half_in == half_out) return;
+  vi.pixel_type = (vi.pixel_type & ~VideoInfo::CS_Sample_Bits_Mask) |
+    (half_out ? VideoInfo::CS_Sample_Bits_F16 : VideoInfo::CS_Sample_Bits_32);
+}
+
 FilteredResizeH::FilteredResizeH(PClip _child, double subrange_left, double subrange_width,
-  int target_width, ResamplingFunction* func, bool preserve_center, int chroma_placement, IScriptEnvironment* env)
+  int target_width, ResamplingFunction* func, bool preserve_center, int chroma_placement, IScriptEnvironment* env, int float16_out)
   : GenericVideoFilter(_child),
   resampling_program_luma(nullptr), resampling_program_chroma(nullptr),
   resampler_h_luma(nullptr), resampler_h_chroma(nullptr),
@@ -1283,6 +1370,8 @@ FilteredResizeH::FilteredResizeH(PClip _child, double subrange_left, double subr
 
   pixelsize = vi.ComponentSize(); // AVS16
   bits_per_pixel = vi.BitsPerComponent();
+  SetupFloat16(vi, float16_out, half_in, half_out, pixelsize, bits_per_pixel, env);
+  get_float16_row_functions(env->GetCPUFlags(), half_to_float_row, float_to_half_row);
   grey = vi.IsY() || vi.IsYA();
 
   bool isRGBPfamily = vi.IsPlanarRGB() || vi.IsPlanarRGBA();
@@ -1295,7 +1384,7 @@ FilteredResizeH::FilteredResizeH(PClip _child, double subrange_left, double subr
     const int mask = (1 << vi.GetPlaneWidthSubsampling(PLANAR_U)) - 1;
 
     if (target_width & mask)
-      env->ThrowError("Resize: Planar destination height must be a multiple of %d.", mask + 1);
+      env->ThrowError("Resize: Planar destination width must be a multiple of %d.", mask + 1);
   }
 
   double center_pos_h_luma;
@@ -1498,6 +1587,7 @@ FilteredResizeH::FilteredResizeH(PClip _child, double subrange_left, double subr
   }
   // Change target video info size
   vi.width = target_width;
+  SetFloat16OutputFormat(vi, half_in, half_out);
 }
 
 PVideoFrame __stdcall FilteredResizeH::GetFrame(int n, IScriptEnvironment* env)
@@ -1579,30 +1669,79 @@ PVideoFrame __stdcall FilteredResizeH::GetFrame(int n, IScriptEnvironment* env)
     ResamplerH current_resampler_h_chroma = (num_threads > 1 && resampler_h_chroma_mt != nullptr) ? resampler_h_chroma_mt : resampler_h_chroma;
 
     // Y Plane
-    current_resampler_h_luma(dst->GetWritePtr(), src->GetReadPtr(), dst->GetPitch(), src->GetPitch(), resampling_program_luma, dst_width, dst_height, bits_per_pixel);
+    resize_plane_h(current_resampler_h_luma, resampling_program_luma, src, dst, PLANAR_Y, dst_width, dst_height, env);
 
     if (isRGBPfamily) {
-      current_resampler_h_luma(dst->GetWritePtr(PLANAR_B), src->GetReadPtr(PLANAR_B), dst->GetPitch(PLANAR_B), src->GetPitch(PLANAR_B), resampling_program_luma, dst_width, dst_height, bits_per_pixel);
-      current_resampler_h_luma(dst->GetWritePtr(PLANAR_R), src->GetReadPtr(PLANAR_R), dst->GetPitch(PLANAR_R), src->GetPitch(PLANAR_R), resampling_program_luma, dst_width, dst_height, bits_per_pixel);
+      resize_plane_h(current_resampler_h_luma, resampling_program_luma, src, dst, PLANAR_B, dst_width, dst_height, env);
+      resize_plane_h(current_resampler_h_luma, resampling_program_luma, src, dst, PLANAR_R, dst_width, dst_height, env);
     }
     else if (!grey) {
       const int dst_chroma_width = dst_width >> vi.GetPlaneWidthSubsampling(PLANAR_U);
       const int dst_chroma_height = dst_height >> vi.GetPlaneHeightSubsampling(PLANAR_U);
 
       // U Plane
-      current_resampler_h_chroma(dst->GetWritePtr(PLANAR_U), src->GetReadPtr(PLANAR_U), dst->GetPitch(PLANAR_U), src->GetPitch(PLANAR_U), resampling_program_chroma, dst_chroma_width, dst_chroma_height, bits_per_pixel);
+      resize_plane_h(current_resampler_h_chroma, resampling_program_chroma, src, dst, PLANAR_U, dst_chroma_width, dst_chroma_height, env);
 
       // V Plane
-      current_resampler_h_chroma(dst->GetWritePtr(PLANAR_V), src->GetReadPtr(PLANAR_V), dst->GetPitch(PLANAR_V), src->GetPitch(PLANAR_V), resampling_program_chroma, dst_chroma_width, dst_chroma_height, bits_per_pixel);
+      resize_plane_h(current_resampler_h_chroma, resampling_program_chroma, src, dst, PLANAR_V, dst_chroma_width, dst_chroma_height, env);
     }
     if (vi.IsYUVA() || vi.IsPlanarRGBA()) // YA is covered by IsYUVA
     {
-      current_resampler_h_luma(dst->GetWritePtr(PLANAR_A), src->GetReadPtr(PLANAR_A), dst->GetPitch(PLANAR_A), src->GetPitch(PLANAR_A), resampling_program_luma, dst_width, dst_height, bits_per_pixel);
+      resize_plane_h(current_resampler_h_luma, resampling_program_luma, src, dst, PLANAR_A, dst_width, dst_height, env);
     }
 
   }
 
   return dst;
+}
+
+// One plane. 16 bit float source and/or target: strips of rows through 32 bit float buffers around the 32 bit
+// float resizer (its kernels gather and permute source samples, they cannot load 16 bit float themselves); the
+// widening is exact and the target is rounded once, so the result equals ConvertBits(32) - resize -
+// ConvertBits(16.0). The buffers are pitched like frames (64 byte aligned) for the padded row functions and the
+// kernels' reads and writes past the row ends.
+void FilteredResizeH::resize_plane_h(ResamplerH resampler, ResamplingProgram* program, PVideoFrame& src, PVideoFrame& dst,
+  int plane, int width, int height, IScriptEnvironment* env)
+{
+  const BYTE* srcp = src->GetReadPtr(plane);
+  BYTE* dstp = dst->GetWritePtr(plane);
+  const int src_pitch = src->GetPitch(plane);
+  const int dst_pitch = dst->GetPitch(plane);
+  if (!half_in && !half_out) {
+    resampler(dstp, srcp, dst_pitch, src_pitch, program, width, height, bits_per_pixel);
+    return;
+  }
+  const int src_w = src->GetRowSize(plane) / (half_in ? 2 : 4);
+  const int fsrc_pitch = AlignNumber(src_w * (int)sizeof(float), FRAME_ALIGN);
+  const int fdst_pitch = AlignNumber(width * (int)sizeof(float), FRAME_ALIGN);
+  const int strip = std::max(1, std::min(height, program->max_scanlines));
+  const size_t fsrc_size = half_in ? (size_t)fsrc_pitch * strip + FRAME_ALIGN : 0;
+  const size_t fdst_size = half_out ? (size_t)fdst_pitch * strip + FRAME_ALIGN : 0;
+  BYTE* buf = static_cast<BYTE*>(env->Allocate(fsrc_size + fdst_size + FRAME_ALIGN, FRAME_ALIGN, AVS_POOLED_ALLOC));
+  if (!buf)
+    env->ThrowError("Could not reserve memory in a resampler.");
+  BYTE* fsrc = buf;
+  BYTE* fdst = buf + fsrc_size;
+
+  for (int y0 = 0; y0 < height; y0 += strip) {
+    const int rows = std::min(strip, height - y0);
+    const BYTE* in = srcp + (size_t)y0 * src_pitch;
+    int in_pitch = src_pitch;
+    if (half_in) {
+      for (int y = 0; y < rows; y++)
+        half_to_float_row(reinterpret_cast<const uint16_t*>(in + (size_t)y * src_pitch), reinterpret_cast<float*>(fsrc + (size_t)y * fsrc_pitch), src_w);
+      in = fsrc;
+      in_pitch = fsrc_pitch;
+    }
+    BYTE* out = half_out ? fdst : dstp + (size_t)y0 * dst_pitch;
+    const int out_pitch = half_out ? fdst_pitch : dst_pitch;
+    resampler(out, in, out_pitch, in_pitch, program, width, rows, bits_per_pixel);
+    if (half_out) {
+      for (int y = 0; y < rows; y++)
+        float_to_half_row(reinterpret_cast<const float*>(fdst + (size_t)y * fdst_pitch), reinterpret_cast<uint16_t*>(dstp + (size_t)(y0 + y) * dst_pitch), width);
+    }
+  }
+  env->Free(buf);
 }
 
 ResamplerH FilteredResizeH::GetResampler(int CPU, int pixelsize, int bits_per_pixel, ResamplingProgram* program, ResamplerH &out_resampler_h_alternative_for_mt, IScriptEnvironment* env)
@@ -2118,7 +2257,7 @@ FilteredResizeH::~FilteredResizeH(void)
 FilteredResizeV::FilteredResizeV(PClip _child, double subrange_top, double subrange_height,
   int target_height, ResamplingFunction* func, 
   bool preserve_center, int chroma_placement,
-  IScriptEnvironment* env)
+  IScriptEnvironment* env, int float16_out)
   : GenericVideoFilter(_child),
   resampling_program_luma(0), resampling_program_chroma(0), resampling_program_chroma_planeV(0)
 {
@@ -2127,6 +2266,7 @@ FilteredResizeV::FilteredResizeV(PClip _child, double subrange_top, double subra
 
   pixelsize = vi.ComponentSize(); // AVS16
   bits_per_pixel = vi.BitsPerComponent();
+  SetupFloat16(vi, float16_out, half_in, half_out, pixelsize, bits_per_pixel, env);
   grey = vi.IsY() || vi.IsYA();
   bool isRGBPfamily = vi.IsPlanarRGB() || vi.IsPlanarRGBA();
 
@@ -2158,7 +2298,11 @@ FilteredResizeV::FilteredResizeV(PClip _child, double subrange_top, double subra
   resampling_program_luma = func->GetResamplingProgram(vi.height, subrange_top, subrange_height, target_height, bits_per_pixel, 
     center_pos_v_luma, center_pos_v_luma, // for resizing it's the same for source and dest
     env);
-  resampler_luma = GetResampler(cpu, pixelsize, bits_per_pixel, resampling_program_luma, env);
+  auto get_resampler = [&](ResamplingProgram* program) {
+    return (half_in || half_out) ? GetResamplerFloat16(cpu, half_in, half_out, program, env)
+      : GetResampler(cpu, pixelsize, bits_per_pixel, program, env);
+  };
+  resampler_luma = get_resampler(resampling_program_luma);
 
   if (vi.IsPlanar() && !grey && !isRGBPfamily) {
     const int shift = vi.GetPlaneHeightSubsampling(PLANAR_U);
@@ -2173,7 +2317,7 @@ FilteredResizeV::FilteredResizeV(PClip _child, double subrange_top, double subra
       center_pos_v_chroma, center_pos_v_chroma, // for resizing it's the same for source and dest
       env);
 
-    resampler_chroma = GetResampler(cpu, pixelsize, bits_per_pixel, resampling_program_chroma, env);
+    resampler_chroma = get_resampler(resampling_program_chroma);
 
     // "dv": V is sited on a different row than U, needs its own program.
     // Same filter and size, so resampler_chroma is used for it as well; GetResampler prepares its coeffs.
@@ -2186,12 +2330,13 @@ FilteredResizeV::FilteredResizeV(PClip _child, double subrange_top, double subra
         bits_per_pixel,
         center_pos_v_chroma_planeV, center_pos_v_chroma_planeV,
         env);
-      GetResampler(cpu, pixelsize, bits_per_pixel, resampling_program_chroma_planeV, env);
+      get_resampler(resampling_program_chroma_planeV);
     }
   }
 
   // Change target video info size
   vi.height = target_height;
+  SetFloat16OutputFormat(vi, half_in, half_out);
 }
 
 PVideoFrame __stdcall FilteredResizeV::GetFrame(int n, IScriptEnvironment* env)
@@ -2373,6 +2518,36 @@ ResamplerV FilteredResizeV::GetResampler(int CPU, int pixelsize, int bits_per_pi
   }
 }
 
+// 16 bit float source and/or target: the 32 bit float resizers with 16 bit float loads / stores (widened in
+// registers, rounded once at the store), chosen as GetResampler chooses the 32 bit float one, so the result is
+// the 32 bit float result rounded (the same as ConvertBits(32) - resize - ConvertBits(16.0)) on every CPU.
+ResamplerV FilteredResizeV::GetResamplerFloat16(int CPU, bool half_in, bool half_out, ResamplingProgram* program, IScriptEnvironment* env)
+{
+  resize_prepare_coeffs(program, env, 8);
+  AVS_UNUSED(CPU);
+  if (program->filter_size == 1) {
+    if (half_in && half_out) return resize_v_planar_pointresize<uint16_t>;
+    return half_in ? resize_v_planar_pointresize_float16<true> : resize_v_planar_pointresize_float16<false>;
+  }
+#define AVS_F16_PICK(fn) (half_in ? (half_out ? fn<true, true> : fn<true, false>) : fn<false, true>)
+#ifdef INTEL_INTRINSICS
+#ifdef INTEL_INTRINSICS_AVX512
+  if ((CPU & CPUF_AVX512_BASE) == CPUF_AVX512_BASE)
+    return AVS_F16_PICK(resize_v_avx512_planar_float16_w_sr);
+#endif
+  if ((CPU & CPUF_AVX2) && (CPU & CPUF_F16C))
+    return AVS_F16_PICK(resize_v_avx2_planar_float16_w_sr);
+  if (CPU & CPUF_SSE2)
+    return AVS_F16_PICK(resize_v_sse2_planar_float16);
+#endif
+#ifdef NEON_INTRINSICS
+  if (CPU & CPUF_ARM_NEON)
+    return AVS_F16_PICK(resize_v_neon_planar_float16);
+#endif
+  return AVS_F16_PICK(resize_v_c_planar_float16);
+#undef AVS_F16_PICK
+}
+
 FilteredResizeV::~FilteredResizeV(void)
 {
   if (resampling_program_luma) { delete resampling_program_luma; }
@@ -2386,7 +2561,7 @@ FilteredResizeV::~FilteredResizeV(void)
  **********************************************/
 
 PClip FilteredResize::CreateResizeH(PClip clip, double subrange_left, double subrange_width, int target_width, bool force,
-  ResamplingFunction* func, bool preserve_center, int chroma_placement, IScriptEnvironment* env)
+  ResamplingFunction* func, bool preserve_center, int chroma_placement, IScriptEnvironment* env, int float16_out)
 {
   const VideoInfo& vi = clip->GetVideoInfo();
   if (!force && subrange_left == 0 && subrange_width == target_width && subrange_width == vi.width) {
@@ -2408,7 +2583,7 @@ PClip FilteredResize::CreateResizeH(PClip clip, double subrange_left, double sub
     result = new ConvertYUY2ToYV16_or_Y(result, false /*to_y*/, env);
   }
 
-  result = new FilteredResizeH(result, subrange_left, subrange_width, target_width, func, preserve_center, chroma_placement, env);
+  result = new FilteredResizeH(result, subrange_left, subrange_width, target_width, func, preserve_center, chroma_placement, env, float16_out);
   
   if (vi.IsYUY2()) {
     result = new ConvertYV16ToYUY2(result, env);
@@ -2419,7 +2594,7 @@ PClip FilteredResize::CreateResizeH(PClip clip, double subrange_left, double sub
 
 
 PClip FilteredResize::CreateResizeV(PClip clip, double subrange_top, double subrange_height, int target_height, bool force,
-  ResamplingFunction* func, bool preserve_center, int chroma_placement, IScriptEnvironment* env)
+  ResamplingFunction* func, bool preserve_center, int chroma_placement, IScriptEnvironment* env, int float16_out)
 {
   const VideoInfo& vi = clip->GetVideoInfo();
   if (!force && subrange_top == 0 && subrange_height == target_height && subrange_height == vi.height) {
@@ -2435,7 +2610,7 @@ PClip FilteredResize::CreateResizeV(PClip clip, double subrange_top, double subr
       return new Crop(0, int(subrange_top), vi.width, int(subrange_height), 0, clip, env);
   }
   */
-  return new FilteredResizeV(clip, subrange_top, subrange_height, target_height, func, preserve_center, chroma_placement, env);
+  return new FilteredResizeV(clip, subrange_top, subrange_height, target_height, func, preserve_center, chroma_placement, env, float16_out);
 }
 
 
@@ -2487,6 +2662,18 @@ PClip FilteredResize::CreateResize(PClip clip, int target_width, int target_heig
   // 3 - force H and V
   const bool force_H = force == 1 || force == 3;
   const bool force_V = force == 2 || force == 3;
+
+  // 16 bit float: with two passes the first gives 32 bit float to the second (one rounding, at the end), except
+  // for PointResize, which only copies samples. -1: keep the format.
+  int float16_first = -1, float16_second = -1;
+  if (vi.IsFloat16() && dynamic_cast<PointFilter*>(f) == nullptr) {
+    const bool need_H = force_H || !(subrange_left == 0 && subrange_width == target_width && subrange_width == vi.width);
+    const bool need_V = force_V || !(subrange_top == 0 && subrange_height == target_height && subrange_height == vi.height);
+    if (need_H && need_V) {
+      float16_first = 0;
+      float16_second = 1;
+    }
+  }
 #ifdef DTL2D
   if (force == 3) // not very good manual forcing of special 2pass mode, better to nake selection if both H and V resizs required, currently for test only
     result = new FilteredResize_2p(clip,
@@ -2498,13 +2685,13 @@ PClip FilteredResize::CreateResize(PClip clip, int target_width, int target_heig
   {
   if (area_FirstH < area_FirstV)
   {
-    result = CreateResizeV(clip, subrange_top, subrange_height, target_height, force_V, f, preserve_center, chroma_placement, env);
-    result = CreateResizeH(result, subrange_left, subrange_width, target_width, force_H, f, preserve_center, chroma_placement, env);
+    result = CreateResizeV(clip, subrange_top, subrange_height, target_height, force_V, f, preserve_center, chroma_placement, env, float16_first);
+    result = CreateResizeH(result, subrange_left, subrange_width, target_width, force_H, f, preserve_center, chroma_placement, env, float16_second);
   }
   else
   {
-    result = CreateResizeH(clip, subrange_left, subrange_width, target_width, force_H, f, preserve_center, chroma_placement, env);
-    result = CreateResizeV(result, subrange_top, subrange_height, target_height, force_V, f, preserve_center, chroma_placement, env);
+    result = CreateResizeH(clip, subrange_left, subrange_width, target_width, force_H, f, preserve_center, chroma_placement, env, float16_first);
+    result = CreateResizeV(result, subrange_top, subrange_height, target_height, force_V, f, preserve_center, chroma_placement, env, float16_second);
   }
   }
   return result;

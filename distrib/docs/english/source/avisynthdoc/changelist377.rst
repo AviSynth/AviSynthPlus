@@ -70,7 +70,8 @@ Additions, changes
   :doc:`CombinePlanes <corefilters/combineplanes>`) and :doc:`ShowRed, ShowY etc. <corefilters/showalpha>`
   handle 16 bit float themselves; :doc:`Overlay <corefilters/overlay>` computes in 32 bit float and
   rounds once (``output="YUV420PH"`` too); :doc:`Version <corefilters/version>` takes a 16 bit float
-  ``pixel_type``.
+  ``pixel_type``. The :doc:`resizers <corefilters/resize>` load and store 16 bit float themselves (the 32 bit
+  float result rounded once, 1.5-6x quicker than through the 32 bit float conversions).
 - ConvertBits: 32 bit float range change (``fulls`` != ``fulld``) with AVX2 and AVX-512 code (FMA, up to 1 ULP
   different from the C/SSE2 code). Whole frames are memory bound (same speed); it is used by the 16 bit float paths.
   16 bit float range changes (half to half, half to and from 32 bit float) are one fused pass on AVX2/AVX-512 CPUs.
@@ -570,6 +571,8 @@ Undefined behaviour (UB): an operation whose result the C++ standard leaves open
 integer or a shift by 32 bits; the compiler may do anything. Here the result was not used or was the same on the
 tested platforms. Some were found by UndefinedBehaviorSanitizer (UBSan) builds.
 
+- Fix: resizers: a target width that does not fit the chroma subsampling gave "destination height must be a
+  multiple of"; it says width now. Existed since AviSynth+ r1555 (2013).
 - Fix: ResampleAudio: the input kept from the previous request was moved with ``memcpy`` on overlapping memory
   (``memmove`` now). Output unchanged. Existed since 2005.
 - Fix: ``AudioSamplesFromFrames`` (used by Trim, AudioDub, BlankClip, AssumeFPS and others): the 64 bit product of

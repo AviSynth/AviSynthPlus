@@ -9,7 +9,7 @@ For online documentation check https://avisynthplus.readthedocs.io/en/latest/
 Actual:
 https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/changelist377.html
 
-20261207 3.7.6.r5126 (pre 3.7.7)
+20261207 3.7.6.r5127 (pre 3.7.7)
 --------------------------------
 All changes since r5111, in short (details: "3.7.7 development" below):
 - Arrays passed to functions are no longer copied over and over: to a script function 13 whole-array copies per
@@ -52,6 +52,9 @@ All changes since r5111, in short (details: "3.7.7 development" below):
   16 bit float once (output="YUV420PH" too).
 - 16 bit float, step 9: Version makes its 16 bit float clip itself (pixel_type="YH", or from clip=): the 32 bit
   float text, rounded once, as ColorBars.
+- 16 bit float, step 10: the resizers (PointResize ... UserDefined2Resize) handle 16 bit float themselves: the
+  32 bit float result rounded once, as before, but 1.5-6x quicker (4K, one thread); a vertical-only resize is
+  quicker than in 32 bit float.
 
 20261205 3.7.6.r5111 (pre 3.7.7)
 --------------------------------
@@ -749,6 +752,25 @@ Build environment:
   format parameter (format_param, the 32 bit float twin rewrite) is removed; the wrap only converts 16 bit float
   clip arguments and rounds a 32 bit float result back.
   - Test: helper/float16/phase3.cpp (79 cases, Version clip=YUV420PH), tests_phase3.txt.
+- 16 bit float, step 10: the resizers, native; the Resample table left the float32 wrap.
+  - Vertical: the 32 bit float kernels (C, SSE2, AVX2, AVX-512, NEON) are templates on loader / storer classes
+    (as the fused ConvertBits functions): 16 bit float is widened in registers (F16C vcvtph2ps, NEON fcvtl; SSE2
+    and C: scalar), the arithmetic is unchanged, the store rounds to nearest even (vcvtps2ph, fcvtn). The 32 bit
+    float instantiation is the old code. Chosen as the 32 bit float kernel is, so the result is bit-identical to
+    ConvertBits(32) - resize - ConvertBits(16.0) on every CPU level (an AVX2 CPU without F16C, none known, would
+    take the SSE2 one). Reads half the bytes: a vertical-only resize is quicker than in 32 bit float.
+  - Horizontal: its 32 bit float kernels gather and permute source samples, so they keep reading 32 bit float:
+    strips of rows (the program's max_scanlines) are widened into a 32 bit float buffer and the result is rounded
+    from a second one (the padded row functions of ConvertBits). No frame-sized copy.
+  - Two passes (width and height change): the first gives 32 bit float to the second (one rounding at the end, as
+    the wrap did); PointResize keeps 16 bit float between them (it only copies samples).
+  - Speed (helper/float16/resize_bench.cpp, 3840x2160 4:2:0 source, one thread, i7-11700 AVX-512, fps half /
+    wrap / 32 bit float): Spline36Resize(1920, 1080) 109 / 65 / 117, LanczosResize(7680, 4320) 44 / 18 / 37,
+    BilinearResize(3840, 1080) 557 / 83 / 296, BicubicResize(1920, 2160) 145 / 76 / 242, PointResize(1920, 1080)
+    131 / 76 / 177.
+  - Test: helper/float16/phase6.cpp, 756 cases: 9 formats (odd sizes, 4:1:1, YUVA, RGBAP, Y) x 21 resizes (every
+    kernel, one and two passes, both pass orders, sub-pixel windows, force) x CPU levels (all, avx2, sse2, none),
+    each R(H) == float_to_half(R(W)). ARM64: compiles with llvm-mingw; not run on ARM hardware yet.
   See https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/FilterSDK/FilterSDK.html#what-s-new-in-the-api-v15
 - C API loader moved from the installed headers to the FilterSDK/c_loader samples.
   Copy the chosen loader and avisynth_c_loader_common.h into your project.
@@ -1332,6 +1354,9 @@ Bugfixes, undefined behaviour, NaN parameters, cosmetics:
   Undefined behaviour (UB): an operation whose result the C++ standard leaves open, e.g. a NaN converted to an
   integer or a shift by 32 bits; the compiler may do anything. Here the result was not used or was the same on the
   tested platforms. Found by UndefinedBehaviorSanitizer (UBSan) builds.
+- Fix: resizers (the horizontal pass): a target width that does not fit the chroma subsampling (e.g. 4:1:1 width
+  not mod 4) gave "Resize: Planar destination height must be a multiple of 4."; the message says width now.
+  Found by the 16 bit float resizer test. Existed since AviSynth+ r1555 (2013, the horizontal resizer rewrite).
 - Fix: ResampleAudio (int16 and float paths): the input samples kept from the previous request were moved to the
   start of the buffer with memcpy, although source and destination overlap whenever the request advances by less
   than the kept part ("Assume 32bit separation is okay"). memcpy on overlapping memory is undefined; MSVC's copies

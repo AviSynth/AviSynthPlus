@@ -226,6 +226,11 @@ Syntax and Parameters
 
     Source clip; all color formats supported.
 
+    16 bit float (half) clips are resized in 32 bit float: the samples are widened exactly at the load and the
+    result is rounded once to 16 bit float at the store (the same as resizing the clip converted to 32 bit
+    float and converting the result back with ``ConvertBits(16.0)``). When both the width and the height
+    change, the two passes keep 32 bit float between them.
+
 .. describe:: target_width, target_height
 
     Width and height of the returned clip.
@@ -666,7 +671,8 @@ Changelog
 +-----------------+---------------------------------------------------------------+
 | Version         | Changes                                                       |
 +=================+===============================================================+
-| 3.7.7           | Float parameters must be finite                               |
+| 3.7.7           || Float parameters must be finite                              |
+|                 || 16 bit float (half) clips handled natively                   |
 +-----------------+---------------------------------------------------------------+
 | 3.7.4           || Add "force" parameter                                        |
 |                 || Add "keep_center" parameter                                  |

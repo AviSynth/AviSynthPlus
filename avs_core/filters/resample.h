@@ -37,6 +37,7 @@
 
 #include <avisynth.h>
 #include "resample_functions.h"
+#include "../convert/convert_float16.h"
 
 void resize_prepare_coeffs(ResamplingProgram* p, IScriptEnvironment* env, int alignFilterSize8or16);
 
@@ -54,8 +55,9 @@ typedef void (*TurnFuncPtr) (const BYTE* srcp, BYTE* dstp, int width, int height
 class FilteredResizeH : public GenericVideoFilter
 {
 public:
+  // float16_out: -1 keep the source format, 0 32 bit float target, 1 16 bit float target (16 or 32 bit float source)
   FilteredResizeH(PClip _child, double subrange_left, double subrange_width, int target_width, ResamplingFunction* func, 
-    bool preserve_center, int chroma_placement, IScriptEnvironment* env);
+    bool preserve_center, int chroma_placement, IScriptEnvironment* env, int float16_out = -1);
   virtual ~FilteredResizeH(void);
   PVideoFrame __stdcall GetFrame(int n, IScriptEnvironment* env) override;
 
@@ -71,6 +73,13 @@ public:
   static ResamplerH GetResampler(int CPU, int pixelsize, int bits_per_pixel, ResamplingProgram* program, ResamplerH& resampler_h_alternative_for_mt, IScriptEnvironment* env);
 
 private:
+  void resize_plane_h(ResamplerH resampler, ResamplingProgram* program, PVideoFrame& src, PVideoFrame& dst,
+    int plane, int width, int height, IScriptEnvironment* env);
+
+  bool half_in, half_out; // 16 bit float source / target, 32 bit float inside
+  HalfToFloatRowFn half_to_float_row;
+  FloatToHalfRowFn float_to_half_row;
+
   // Resampling
   ResamplingProgram* resampling_program_luma;
   ResamplingProgram* resampling_program_chroma;
@@ -109,8 +118,9 @@ private:
 class FilteredResizeV : public GenericVideoFilter
 {
 public:
+  // float16_out: -1 keep the source format, 0 32 bit float target, 1 16 bit float target (16 or 32 bit float source)
   FilteredResizeV(PClip _child, double subrange_top, double subrange_height, int target_height, ResamplingFunction* func, 
-    bool preserve_center, int chroma_placement, IScriptEnvironment* env);
+    bool preserve_center, int chroma_placement, IScriptEnvironment* env, int float16_out = -1);
   virtual ~FilteredResizeV(void);
   PVideoFrame __stdcall GetFrame(int n, IScriptEnvironment* env) override;
 
@@ -120,9 +130,11 @@ public:
   }
 
   static ResamplerV GetResampler(int CPU, int pixelsize, int bits_per_pixel, ResamplingProgram* program, IScriptEnvironment* env);
+  static ResamplerV GetResamplerFloat16(int CPU, bool half_in, bool half_out, ResamplingProgram* program, IScriptEnvironment* env);
 
 private:
   bool grey;
+  bool half_in, half_out; // 16 bit float source / target, 32 bit float inside
   int pixelsize; // AVS16
   int bits_per_pixel;
 
@@ -146,12 +158,12 @@ public:
   static PClip CreateResizeH(PClip clip, double subrange_left, double subrange_width, int target_width, bool force,
     ResamplingFunction* func, 
     bool preserve_center, int chroma_placement,
-    IScriptEnvironment* env);
+    IScriptEnvironment* env, int float16_out = -1);
 
   static PClip CreateResizeV(PClip clip, double subrange_top, double subrange_height, int target_height, bool force,
     ResamplingFunction* func, 
     bool preserve_center, int chroma_placement,
-    IScriptEnvironment* env);
+    IScriptEnvironment* env, int float16_out = -1);
 
   static PClip CreateResize(PClip clip, int target_width, int target_height, const AVSValue* args, int force,
     ResamplingFunction* f, 

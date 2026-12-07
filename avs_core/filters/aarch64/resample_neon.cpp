@@ -46,6 +46,7 @@
 // beyond width, inside the aligned frame area.
 // The C version compiles to scalar loads, multiplies and lane inserts on aarch64 (GCC 12), this is the reason for it.
 
+#include <type_traits>
 #include "resample_neon.h"
 #include <avs/config.h>
 #include <cmath>
@@ -371,9 +372,31 @@ template void resize_v_neon_planar_uint8_16<uint8_t, true>(BYTE* dst8, const BYT
 template void resize_v_neon_planar_uint8_16<uint16_t, true>(BYTE* dst8, const BYTE* src8, int dst_pitch, int src_pitch, ResamplingProgram* program, int width, int target_height, int bits_per_pixel);
 template void resize_v_neon_planar_uint8_16<uint16_t, false>(BYTE* dst8, const BYTE* src8, int dst_pitch, int src_pitch, ResamplingProgram* program, int width, int target_height, int bits_per_pixel);
 
-template<int N>
-static AVS_FORCEINLINE void process_n_pixels_v_neon_float(const float* AVS_RESTRICT src2_ptr, int src_pitch, const float* AVS_RESTRICT coeff,
-  int kernel_size, float* AVS_RESTRICT dst)
+// Vertical float resizer, the sample types by loader / storer classes: 32 bit float, or 16 bit float widened
+// in registers (fcvtl) and rounded once at the store (fcvtn, round to nearest even: the same bits as
+// ConvertBits(16.0) of the 32 bit float result). The arithmetic is the same for every pair.
+namespace {
+struct VLoadFloatN {
+  typedef float pixel_t;
+  static AVS_FORCEINLINE float32x4_t load(const float* p) { return vld1q_f32(p); }
+};
+struct VLoadHalfN {
+  typedef uint16_t pixel_t;
+  static AVS_FORCEINLINE float32x4_t load(const uint16_t* p) { return vcvt_f32_f16(vreinterpret_f16_u16(vld1_u16(p))); }
+};
+struct VStoreFloatN {
+  typedef float pixel_t;
+  static AVS_FORCEINLINE void store(float* p, float32x4_t v) { vst1q_f32(p, v); }
+};
+struct VStoreHalfN {
+  typedef uint16_t pixel_t;
+  static AVS_FORCEINLINE void store(uint16_t* p, float32x4_t v) { vst1_u16(p, vreinterpret_u16_f16(vcvt_f16_f32(v))); }
+};
+} // namespace
+
+template<int N, typename Loader, typename Storer>
+static AVS_FORCEINLINE void process_n_pixels_v_neon_float(const typename Loader::pixel_t* AVS_RESTRICT src2_ptr, int src_pitch, const float* AVS_RESTRICT coeff,
+  int kernel_size, typename Storer::pixel_t* AVS_RESTRICT dst)
 {
   constexpr int R = N / 4;
   float32x4_t acc_even[R], acc_odd[R];
@@ -387,8 +410,8 @@ static AVS_FORCEINLINE void process_n_pixels_v_neon_float(const float* AVS_RESTR
     const float c0 = coeff[i];
     const float c1 = coeff[i + 1];
     for (int r = 0; r < R; r++) {
-      acc_even[r] = vfmaq_n_f32(acc_even[r], vld1q_f32(src2_ptr + 4 * r), c0);
-      acc_odd[r] = vfmaq_n_f32(acc_odd[r], vld1q_f32(src2_ptr + src_pitch + 4 * r), c1);
+      acc_even[r] = vfmaq_n_f32(acc_even[r], Loader::load(src2_ptr + 4 * r), c0);
+      acc_odd[r] = vfmaq_n_f32(acc_odd[r], Loader::load(src2_ptr + src_pitch + 4 * r), c1);
     }
     src2_ptr += 2 * src_pitch;
   }
@@ -397,33 +420,53 @@ static AVS_FORCEINLINE void process_n_pixels_v_neon_float(const float* AVS_RESTR
   if (i < kernel_size) {
     const float c0 = coeff[i];
     for (int r = 0; r < R; r++)
-      acc_even[r] = vfmaq_n_f32(acc_even[r], vld1q_f32(src2_ptr + 4 * r), c0);
+      acc_even[r] = vfmaq_n_f32(acc_even[r], Loader::load(src2_ptr + 4 * r), c0);
   }
   for (int r = 0; r < R; r++)
-    vst1q_f32(dst + 4 * r, acc_even[r]);
+    Storer::store(dst + 4 * r, acc_even[r]);
+}
+
+template<typename Loader, typename Storer>
+static void resize_v_neon_planar_float_t(BYTE* dst8, const BYTE* src8, int dst_pitch, int src_pitch, ResamplingProgram* program, int width, int target_height)
+{
+  typedef typename Loader::pixel_t src_t;
+  typedef typename Storer::pixel_t dst_t;
+  const int filter_size = program->filter_size;
+  const int kernel_size = program->filter_size_real;
+  const float* AVS_RESTRICT current_coeff = program->pixel_coefficient_float;
+
+  const src_t* src = reinterpret_cast<const src_t*>(src8);
+  dst_t* AVS_RESTRICT dst = reinterpret_cast<dst_t*>(dst8);
+  dst_pitch /= sizeof(dst_t);
+  src_pitch /= sizeof(src_t);
+  const int width_mod16 = width / 16 * 16;
+
+  for (int y = 0; y < target_height; y++) {
+    const src_t* src_ptr = src + program->pixel_offset[y] * src_pitch;
+    int x = 0;
+    for (; x < width_mod16; x += 16)
+      process_n_pixels_v_neon_float<16, Loader, Storer>(src_ptr + x, src_pitch, current_coeff, kernel_size, dst + x);
+    for (; x < width; x += 8)
+      process_n_pixels_v_neon_float<8, Loader, Storer>(src_ptr + x, src_pitch, current_coeff, kernel_size, dst + x);
+    dst += dst_pitch;
+    current_coeff += filter_size;
+  }
 }
 
 void resize_v_neon_planar_float(BYTE* dst8, const BYTE* src8, int dst_pitch, int src_pitch, ResamplingProgram* program, int width, int target_height, int bits_per_pixel)
 {
   AVS_UNUSED(bits_per_pixel);
-  const int filter_size = program->filter_size;
-  const int kernel_size = program->filter_size_real;
-  const float* AVS_RESTRICT current_coeff = program->pixel_coefficient_float;
-
-  const float* src = reinterpret_cast<const float*>(src8);
-  float* AVS_RESTRICT dst = reinterpret_cast<float*>(dst8);
-  dst_pitch /= sizeof(float);
-  src_pitch /= sizeof(float);
-  const int width_mod16 = width / 16 * 16;
-
-  for (int y = 0; y < target_height; y++) {
-    const float* src_ptr = src + program->pixel_offset[y] * src_pitch;
-    int x = 0;
-    for (; x < width_mod16; x += 16)
-      process_n_pixels_v_neon_float<16>(src_ptr + x, src_pitch, current_coeff, kernel_size, dst + x);
-    for (; x < width; x += 8)
-      process_n_pixels_v_neon_float<8>(src_ptr + x, src_pitch, current_coeff, kernel_size, dst + x);
-    dst += dst_pitch;
-    current_coeff += filter_size;
-  }
+  resize_v_neon_planar_float_t<VLoadFloatN, VStoreFloatN>(dst8, src8, dst_pitch, src_pitch, program, width, target_height);
 }
+
+// 16 bit float in and/or out
+template<bool half_in, bool half_out>
+void resize_v_neon_planar_float16(BYTE* dst8, const BYTE* src8, int dst_pitch, int src_pitch, ResamplingProgram* program, int width, int target_height, int bits_per_pixel)
+{
+  AVS_UNUSED(bits_per_pixel);
+  resize_v_neon_planar_float_t<std::conditional_t<half_in, VLoadHalfN, VLoadFloatN>, std::conditional_t<half_out, VStoreHalfN, VStoreFloatN>>(
+    dst8, src8, dst_pitch, src_pitch, program, width, target_height);
+}
+template void resize_v_neon_planar_float16<true, true>(BYTE*, const BYTE*, int, int, ResamplingProgram*, int, int, int);
+template void resize_v_neon_planar_float16<true, false>(BYTE*, const BYTE*, int, int, ResamplingProgram*, int, int, int);
+template void resize_v_neon_planar_float16<false, true>(BYTE*, const BYTE*, int, int, ResamplingProgram*, int, int, int);
