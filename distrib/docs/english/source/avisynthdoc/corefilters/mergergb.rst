@@ -69,6 +69,10 @@ Also see :ref:`here <multiclip>` for the resulting clip properties.
 +-----------+-----------------------------------------------------------------------------------+
 | Changelog |                                                                                   |
 +===========+===================================================================================+
+| 3.7.7     || 16 bit float sources handled natively: planar RGBPH/RGBAPH output (also with     |
+|           |  pixel_type "rgb", "rgbp", "rgbap"); 16 bit float and 16 bit integer clips cannot |
+|           |  be mixed                                                                         |
++-----------+-----------------------------------------------------------------------------------+
 | 3.7.2     || add MergeARGB parameter "pixel_type", similar to MergeRGB                        |
 |           || accept pixel_type other than 8-bit packed RGB formats, plus a special "rgb"      |
 |           || output format can be planar rgb(a)                                               |

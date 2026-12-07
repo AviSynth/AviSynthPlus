@@ -9,7 +9,7 @@ For online documentation check https://avisynthplus.readthedocs.io/en/latest/
 Actual:
 https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/changelist377.html
 
-20261207 3.7.6.r5132 (pre 3.7.7)
+20261207 3.7.6.r5133 (pre 3.7.7)
 --------------------------------
 All changes since r5111, in short (details: "3.7.7 development" below):
 - Arrays passed to functions are no longer copied over and over: to a script function 13 whole-array copies per
@@ -68,6 +68,8 @@ All changes since r5111, in short (details: "3.7.7 development" below):
   ColorYUV analyze= / autowhite= / autogain= / conditional= / showyuv=, Greyscale on RGB: as before.
 - 16 bit float, step 14: the runtime functions (AverageLuma, *Difference, *PlaneMax..., PlaneMinMaxStats) read
   16 bit float themselves: same results, 1.3-2.4x quicker in ScriptClip.
+- 16 bit float, step 15: Layer computes only the overlay's window (2-2.5x quicker), ResetMask, MergeRGB/MergeARGB
+  handle 16 bit float themselves (the same result as before). Fix: Layer crash at an odd x/y on subsampled YUV.
 - AvsPmod (Fast Clip, gispos, doom9 p=2053182): a clip made on one host thread while another host thread was inside
   a frame request got no frame caches: the refresh did not return for minutes and playback stayed slow. The
   per-call state is kept per OS thread now (existed since 3.6.0).
@@ -860,6 +862,12 @@ Build environment:
   - *Difference: 16 bit float with 16 bit integer is refused; with 32 bit float the 16 bit float clip is widened.
   - ScriptClip, 4K, fps half / wrap / 32 bit float (i7-11700): AverageLuma 116 / 70 / 120,
     YDifferenceFromPrevious 109 / 47 / 125, PlaneMinMaxStats(1.0) 57 / 44 / 59. Test: helper/float16/phase9.cpp.
+- 16 bit float, step 15: Layer table native; Mask, ColorKeyMask, Subtract stay on the float32 wrap.
+  - Layer: the base window under the overlay (rounded out to the chroma grid) is cropped, run by the 32 bit float
+    Layer, rounded to 16 bit float and pasted back; samples outside it are not touched.
+  - ResetMask: per plane tables (a fill); MergeRGB/MergeARGB: plane copy, target RGBPH/RGBAPH ("y", "rgbap" too).
+  - 4K, one thread, fps half / wrap (i7-11700): Layer 640x360 overlay 66 / 29, ResetMask 67 / 34, MergeRGB 20 / 9.
+    Tests: helper/float16/phase10.cpp, layer_bench.cpp.
 - C API loader moved from the installed headers to the FilterSDK/c_loader samples.
   Copy the chosen loader and avisynth_c_loader_common.h into your project.
   CMake location: share/doc/avisynth/examples/c_loader.
@@ -1322,6 +1330,9 @@ Bugfixes, same output on every CPU, OS and compiler:
 Bugfixes, crash or hang on unusual parameters or input:
   Most of them found by AddressSanitizer (ASan) builds: memory access outside the frame or the buffer, division by zero, endless
   loop. Most need an unusual parameter or input.
+- Fix: Layer (Add, Subtract, Mul, Fast) on subsampled YUV with an odd x or y inside the base: the last partial
+  chroma column/row read past the overlay's chroma and alpha planes (crash, e.g. YUVA420 32 bit float). Those
+  reads now get the overlay's edge samples, as Overlay clamps its mask. Existed since 3.7.6.
 - Fix: ArrayAdd, ArrayIns and ArraySet with a new dictionary key past 32767 elements stored a negative array size
   (AVSValue::array_size is a short, the constructor cast the int size): crash at the next use, e.g. ArraySize or
   reading an element. Test builds r5024-r5111: an error ("the array size limit (32767) is reached"); since r5114

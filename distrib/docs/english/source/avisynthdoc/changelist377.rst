@@ -78,7 +78,9 @@ Additions, changes
   :doc:`ColorYUV <corefilters/coloryuv>`, :doc:`Invert <corefilters/invert>` and
   :doc:`Greyscale <corefilters/greyscale>` (YUV). The runtime functions (AverageLuma, the *Difference* functions,
   YPlaneMax..., PlaneMinMaxStats) read 16 bit float directly: the values of the 32 bit float copy, without a frame
-  conversion per call (1.3-2.4x quicker in ScriptClip).
+  conversion per call (1.3-2.4x quicker in ScriptClip). :doc:`Layer <corefilters/layer>` computes only the
+  overlay's window (2-2.5x quicker); :doc:`ResetMask <corefilters/layer>` and
+  :doc:`MergeRGB/MergeARGB <corefilters/mergergb>` handle 16 bit float themselves.
 - RGBAdjust, 32 bit float: channels with gamma 1 (the default) skip ``pow``; same output, 4-11x quicker.
 - ConvertBits: 32 bit float range change (``fulls`` != ``fulld``) with AVX2 and AVX-512 code (FMA, up to 1 ULP
   different from the C/SSE2 code). Whole frames are memory bound (same speed); it is used by the 16 bit float paths.
@@ -351,6 +353,9 @@ Bugs in normal use
 - Fix: Linux/macOS/BSD: ``ListAutoloadDirs`` listed the system plugin folder twice (and autoload scanned it twice)
   when an ``LD_LIBRARY_PATH`` entry was the core's install folder. ``AddAutoloadDir`` now keeps a folder only once:
   added again at the end it is ignored, with ``toFront=true`` it is moved to the front. Existed since 3.7.4.
+- Fix: Layer (Add, Subtract, Mul, Fast) on subsampled YUV with an odd ``x`` or ``y`` inside the base: the last
+  partial chroma column/row read past the overlay's chroma and alpha planes (crash). Those reads now get the
+  overlay's edge samples, as Overlay clamps its mask. Existed since 3.7.6.
 - Fix: non-Intel builds (aarch64): crash in YUV with alpha to RGB when the bit depth changes, e.g. ``ConvertToRGB32`` from
   10-16 bit or 32 bit float YUVA, or ``ConvertToPlanarRGBA(bits=8)``. Existed since 3.7.6.
 - Fix: YUV to planar RGB (and RGB to YUV/Y) conversion from 8-16 bit to 32 bit float, AVX2: memory

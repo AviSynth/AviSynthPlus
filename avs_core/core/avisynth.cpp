@@ -282,6 +282,7 @@ static const struct { const AVSFunction* table; Float16WrapMode mode; } float16_
   { Levels_filters, Float16WrapMode::None },         // Levels, Limiter, RGBAdjust: per plane tables (Tweak, MaskHS: below)
   { Color_filters, Float16WrapMode::None },          // ColorYUV: per plane tables
   { Greyscale_filters, Float16WrapMode::None },      // Greyscale: YUV per plane tables, RGB the wrap's steps inside
+  { Layer_filters, Float16WrapMode::None },          // Layer: window only; ResetMask, Invert: tables; MergeRGB, Show*: copy
 };
 
 struct Float16NameMode { const char* name; Float16WrapMode mode; };
@@ -307,7 +308,9 @@ static const Float16NameMode float16_name_modes[] = {
   { "propShow", Float16WrapMode::Wrap },          // draws text
   { "Tweak", Float16WrapMode::Wrap },             // hue / saturation: U and V together
   { "MaskHS", Float16WrapMode::Wrap },
-  { "Invert", Float16WrapMode::None },            // per plane tables (Layer table)
+  { "Mask", Float16WrapMode::Wrap },              // Layer table: luma of the mask clip
+  { "ColorKeyMask", Float16WrapMode::Wrap },
+  { "Subtract", Float16WrapMode::Wrap },
   // frame properties: no pixel work
   { "propGetAny", Float16WrapMode::None }, { "propGetInt", Float16WrapMode::None },
   { "propGetFloat", Float16WrapMode::None }, { "propGetString", Float16WrapMode::None },
@@ -319,11 +322,6 @@ static const Float16NameMode float16_name_modes[] = {
   { "Version", Float16WrapMode::None },           // 32 bit float text, rounded once (as ColorBars)
   { "Expr", Float16WrapMode::None },              // loads and stores 16 bit float (format="YUV420PH" too)
   { "Overlay", Float16WrapMode::None },           // own 32 bit float pre/post, reads its output= itself
-  // Show*: copy one plane, 16 bit float formats and fill values (pixel_type="YUV420" gives YUV420PH)
-  { "ShowAlpha", Float16WrapMode::None }, { "ShowRed", Float16WrapMode::None },
-  { "ShowGreen", Float16WrapMode::None }, { "ShowBlue", Float16WrapMode::None },
-  { "ShowY", Float16WrapMode::None }, { "ShowU", Float16WrapMode::None },
-  { "ShowV", Float16WrapMode::None },
 };
 
 Float16WrapInfo GetBuiltinFloat16WrapInfo(const Function* f)

@@ -159,3 +159,49 @@ PClip Float16Pointwise(PClip half, bool pointwise, const std::function<PClip(PCl
     return f;
   return ConvertBitsTo(f, 16.0, env);
 }
+
+PClip Float32ToFloat16(PClip f, IScriptEnvironment* env)
+{
+  return ConvertBitsTo(f, 16.0, env);
+}
+
+namespace {
+
+// The base frame with a window (x, y: on the chroma grid) replaced by the window clip's frame
+class Float16PasteClip : public GenericVideoFilter {
+  PClip window;
+  int x, y;
+public:
+  Float16PasteClip(PClip base, PClip _window, int _x, int _y)
+    : GenericVideoFilter(base), window(_window), x(_x), y(_y) {}
+
+  PVideoFrame __stdcall GetFrame(int n, IScriptEnvironment* env) override
+  {
+    PVideoFrame dst = child->GetFrame(n, env);
+    PVideoFrame src = window->GetFrame(n, env);
+    env->MakeWritable(&dst);
+    int planes[4];
+    const int np = vi.IsPlanar() ? PlanesOf(vi, planes) : 0;
+    for (int i = 0; i < np; i++) {
+      const int p = planes[i];
+      const int xs = (p == PLANAR_U || p == PLANAR_V) ? vi.GetPlaneWidthSubsampling(p) : 0;
+      const int ys = (p == PLANAR_U || p == PLANAR_V) ? vi.GetPlaneHeightSubsampling(p) : 0;
+      const int pitch = dst->GetPitch(p);
+      env->BitBlt(dst->GetWritePtr(p) + (y >> ys) * pitch + (x >> xs) * 2, pitch,
+        src->GetReadPtr(p), src->GetPitch(p), src->GetRowSize(p), src->GetHeight(p));
+    }
+    return dst;
+  }
+
+  int __stdcall SetCacheHints(int cachehints, int frame_range) override
+  {
+    return cachehints == CACHE_GET_MTMODE ? MT_NICE_FILTER : 0;
+  }
+};
+
+} // namespace
+
+PClip Float16Paste(PClip base, PClip window, int x, int y)
+{
+  return new Float16PasteClip(base, window, x, y);
+}

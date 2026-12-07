@@ -326,6 +326,11 @@ Changelog
 |                 |   the point sampled kernels; 4:1:1, 4:1:0: tent or triangle   |
 |                 |   filters, new "mpeg2" kernel for 4:1:0; clamped mask edges   |
 |                 |   (see :doc:`Overlay <overlay>`'s ``placement``).             |
+|                 | | 16 bit float: only the overlay's window is computed (in 32  |
+|                 |   bit float, rounded once); the rest is untouched.            |
+|                 | | Fix: crash at an odd ``x``/``y`` on subsampled YUV: the     |
+|                 |   last partial chroma column/row uses the overlay's edge      |
+|                 |   samples.                                                    |
 +-----------------+---------------------------------------------------------------+
 | 3.7.6           | | Layer: Add "mulovr" mode (Overlay-style multiply, YUV(A)    |
 |                 |   only)                                                       |

@@ -28,5 +28,10 @@ PClip Float16Pointwise(PClip half, bool pointwise, const std::function<PClip(PCl
 
 // ConvertBits(32): exact widening of a 16 bit float clip
 PClip Float16ToFloat32(PClip half, IScriptEnvironment* env);
+PClip Float32ToFloat16(PClip f, IScriptEnvironment* env);
+
+// base (16 bit float) with the window at x, y (luma samples, on the chroma grid) replaced by window's frames
+// (same format). Frame properties: base's.
+PClip Float16Paste(PClip base, PClip window, int x, int y);
 
 #endif // __AVS_FLOAT16_POINTWISE_H__
