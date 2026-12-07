@@ -25,11 +25,9 @@ enum class Float16WrapMode {
 };
 
 struct Float16WrapInfo {
+  // Output format parameters are not caught: functions with one (Expr, Overlay, Show*, Version, ColorBars,
+  // BlankClip, the plane filters) read their 16 bit float format themselves and are not wrapped.
   Float16WrapMode mode;
-  // the output format parameter (Expr format, Overlay output, Show* and Version pixel_type), or nullptr.
-  // A 16 bit float format there is given to the function as its 32 bit float twin, the result is rounded to
-  // 16 bit float. A 32 bit float or integer format there: the result stays as asked.
-  const char* format_param;
 };
 
 // The mode of a function: None for anything that is not a built-in function (in avisynth.cpp, next to the

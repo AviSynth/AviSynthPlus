@@ -69,7 +69,8 @@ Additions, changes
   filters (:doc:`ExtractX <corefilters/extract>`, :doc:`UToY, YToUV <corefilters/swap>`,
   :doc:`CombinePlanes <corefilters/combineplanes>`) and :doc:`ShowRed, ShowY etc. <corefilters/showalpha>`
   handle 16 bit float themselves; :doc:`Overlay <corefilters/overlay>` computes in 32 bit float and
-  rounds once (``output="YUV420PH"`` too).
+  rounds once (``output="YUV420PH"`` too); :doc:`Version <corefilters/version>` takes a 16 bit float
+  ``pixel_type``.
 - ConvertBits: 32 bit float range change (``fulls`` != ``fulld``) with AVX2 and AVX-512 code (FMA, up to 1 ULP
   different from the C/SSE2 code). Whole frames are memory bound (same speed); it is used by the 16 bit float paths.
   16 bit float range changes (half to half, half to and from 32 bit float) are one fused pass on AVX2/AVX-512 CPUs.

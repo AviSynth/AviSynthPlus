@@ -34,7 +34,8 @@ Syntax and Parameters
 .. describe:: pixel_type
 
     Pixel type of the resulting clip. See :doc:`Blankclip <blankclip>` for a
-    complete list of color formats.
+    complete list of color formats. 16 bit float formats (e.g. "YH") get the 32 bit
+    float text, rounded to 16 bit float.
 
     Default: "RGB24"
 
@@ -50,6 +51,8 @@ Changelog
 +-----------------+---------------------------------------------------------+
 | Version         | Changes                                                 |
 +=================+=========================================================+
+| AviSynth+ 3.7.7 | 16 bit float (half) ``pixel_type`` or template clip.    |
++-----------------+---------------------------------------------------------+
 | AviSynth+ 3.7.2 | Added parameters ``length, width, height, pixel_type``, |
 |                 | and ``clip``.                                           |
 +-----------------+---------------------------------------------------------+

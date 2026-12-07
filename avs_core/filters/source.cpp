@@ -3080,11 +3080,23 @@ AVSValue __cdecl Create_Version(AVSValue args, void*, IScriptEnvironment* env) {
   const int fps_numerator = has_clip ? vi_default.fps_numerator :-1; // auto
   const int fps_denominator = has_clip ? vi_default.fps_denominator : -1; // auto
 
-  return Create_MessageClip(
+  // 16 bit float (from pixel_type or the clip): the 32 bit float text, rounded to 16 bit float once (as ColorBars)
+  const bool to_float16 = (i_pixel_type & VideoInfo::CS_PLANAR) &&
+    (i_pixel_type & VideoInfo::CS_Sample_Bits_Mask) == VideoInfo::CS_Sample_Bits_F16;
+  if (to_float16)
+    i_pixel_type = (i_pixel_type & ~VideoInfo::CS_Sample_Bits_Mask) | VideoInfo::CS_Sample_Bits_32;
+
+  PClip clip = Create_MessageClip(
     AVS_FULLVERSION AVS_DEVELOPMENT_BUILD AVS_DEVELOPMENT_BUILD_GIT AVS_COPYRIGHT_UTF8,
     w, h, i_pixel_type, shrink, textcolor, halocolor, bgcolor, fps_numerator, fps_denominator, num_frames,
     true, // utf8
     env);
+  if (!to_float16)
+    return clip;
+  // SingleFrame after the conversion (as ColorBars): frame 0 is converted once and stays cached for every n;
+  // ConvertBits above the message clip's SingleFrame would convert again for each frame number
+  AVSValue cb_args[2] = { clip, AVSValue(16.0) };
+  return new SingleFrame(env->Invoke("ConvertBits", AVSValue(cb_args, 2)).AsClip());
 }
 
 

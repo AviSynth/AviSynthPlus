@@ -9,7 +9,7 @@ For online documentation check https://avisynthplus.readthedocs.io/en/latest/
 Actual:
 https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/changelist377.html
 
-20261207 3.7.6.r5125 (pre 3.7.7)
+20261207 3.7.6.r5126 (pre 3.7.7)
 --------------------------------
 All changes since r5111, in short (details: "3.7.7 development" below):
 - Arrays passed to functions are no longer copied over and over: to a script function 13 whole-array copies per
@@ -50,6 +50,8 @@ All changes since r5111, in short (details: "3.7.7 development" below):
   "y", "rgbp" give the 16 bit float format (YUV420PH, YH, RGBPH) from a 16 bit float source.
 - 16 bit float, step 8: Overlay handles 16 bit float itself: it computes in 32 bit float and rounds the result to
   16 bit float once (output="YUV420PH" too).
+- 16 bit float, step 9: Version makes its 16 bit float clip itself (pixel_type="YH", or from clip=): the 32 bit
+  float text, rounded once, as ColorBars.
 
 20261205 3.7.6.r5111 (pre 3.7.7)
 --------------------------------
@@ -741,6 +743,12 @@ Build environment:
   parameter now, not caught by the wrap. Results are the same as before (same conversions, same order).
   - Test: helper/float16/phase3.cpp (78 cases, Overlay with mask and with an offset RGBA overlay),
     tests_phase3.txt (output formats, half/float mixes, 16 bit integer output error).
+- 16 bit float, step 9: Version reads its 16 bit float pixel_type (or clip=) itself: the 32 bit float message
+  clip + ConvertBits(16.0), then SingleFrame (as ColorBars: frame 0 converted once, static for every frame
+  number). With that no function needs its output format caught: the wrap's
+  format parameter (format_param, the 32 bit float twin rewrite) is removed; the wrap only converts 16 bit float
+  clip arguments and rounds a 32 bit float result back.
+  - Test: helper/float16/phase3.cpp (79 cases, Version clip=YUV420PH), tests_phase3.txt.
   See https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/FilterSDK/FilterSDK.html#what-s-new-in-the-api-v15
 - C API loader moved from the installed headers to the FilterSDK/c_loader samples.
   Copy the chosen loader and avisynth_c_loader_common.h into your project.
