@@ -46,3 +46,23 @@ void get_float16_row_functions(int64_t cpuflags, HalfToFloatRowFn& to_float, Flo
 #endif
   (void)cpuflags;
 }
+
+void get_float16_range_functions(int64_t cpuflags, Float16RangeFn& h2h, Float16RangeFn& h2f, Float16RangeFn& f2h)
+{
+  h2h = h2f = f2h = nullptr;
+#ifdef INTEL_INTRINSICS
+  if ((cpuflags & CPUF_AVX2) && (cpuflags & CPUF_F16C)) {
+    h2h = convert_range_h2h_avx2;
+    h2f = convert_range_h2f_avx2;
+    f2h = convert_range_f2h_avx2;
+  }
+#ifdef INTEL_INTRINSICS_AVX512
+  if ((cpuflags & CPUF_AVX512_BASE) == CPUF_AVX512_BASE) {
+    h2h = convert_range_h2h_avx512;
+    h2f = convert_range_h2f_avx512;
+    f2h = convert_range_f2h_avx512;
+  }
+#endif
+#endif
+  (void)cpuflags;
+}

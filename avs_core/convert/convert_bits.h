@@ -117,6 +117,8 @@ private:
   int conv_dst_bits;
   HalfToFloatRowFn half_to_float_row;
   FloatToHalfRowFn float_to_half_row;
+  // fused one-pass range change between half and float (nullptr: none for the CPU, the row buffer path is used)
+  Float16RangeFn range_h2h, range_h2f, range_f2h;
   void convert_plane_float16(BitDepthConvFuncPtr func, bool float_identity, const BYTE* srcp, BYTE* dstp,
     int src_rowsize, int height, int src_pitch, int dst_pitch, IScriptEnvironment* env);
 };

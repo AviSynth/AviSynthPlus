@@ -9,7 +9,7 @@ For online documentation check https://avisynthplus.readthedocs.io/en/latest/
 Actual:
 https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/changelist377.html
 
-20261207 3.7.6.r5118 (pre 3.7.7)
+20261207 3.7.6.r5119 (pre 3.7.7)
 --------------------------------
 All changes since r5111, in short (details: "3.7.7 development" below):
 - Arrays passed to functions are no longer copied over and over: to a script function 13 whole-array copies per
@@ -36,6 +36,8 @@ All changes since r5111, in short (details: "3.7.7 development" below):
 - ConvertBits, 32 bit float range change (fulls != fulld, 32 or 16 bit float): AVX2 and AVX-512 code with FMA.
   Up to 1 ULP different from the C/SSE2 code (one rounding instead of two). Whole 32 bit float frames: the same
   speed (memory bound); it serves the 16 bit float rows, which stay in the cache.
+- ConvertBits, 16 bit float range change (half -> half, half <-> 32 bit float with fulls != fulld): one fused pass
+  on AVX2 and AVX-512 CPUs (load, widen, FMA, narrow, store), no row buffer. The same output; 0-10% quicker.
 
 20261205 3.7.6.r5111 (pre 3.7.7)
 --------------------------------
@@ -648,6 +650,13 @@ Build environment:
   (4:2:0) / 14.5 ms (4:4:4) for C, AVX2 and AVX-512 alike: memory bound, the SSE2 C code was enough there. It
   pays inside the 16 bit float paths, where the rows stay in the cache. ARM64: the C code is NEON-vectorized by
   GCC at -O3 (fused fmla), no separate NEON code.
+- ConvertBits, 16 bit float range change: fused one-pass functions for half -> half, half -> 32 bit float and
+  32 bit float -> half with fulls != fulld (convert_float16.h: convert_range_h2h/h2f/f2h, AVX2 + F16C and
+  AVX-512; one loop template with loader / storer classes for the sample types). They load, widen exactly, apply
+  (x - src_offset) * mul + dst_offset with FMA and narrow once: the same bits as the row buffer path with the
+  AVX2/AVX-512 float range function, which stays for CPUs without them (C) and for half <-> integer.
+  Speed, 4K, one thread, i7-11700 (helper/float16/f2f_bench.cpp): 4:2:0 half -> half 4.4 ms (row buffer
+  4.1-4.9), 4:4:4 8.2-9.2 ms (9.7-10.4): memory bound, 0-10% gain.
   See https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/FilterSDK/FilterSDK.html#what-s-new-in-the-api-v15
 - C API loader moved from the installed headers to the FilterSDK/c_loader samples.
   Copy the chosen loader and avisynth_c_loader_common.h into your project.

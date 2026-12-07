@@ -47,4 +47,22 @@ void convert_float_to_half_row_neon(const float* src, uint16_t* dst, int n);
 // the fastest available pair for the CPU flags
 void get_float16_row_functions(int64_t cpuflags, HalfToFloatRowFn& to_float, FloatToHalfRowFn& to_half);
 
+// Fused range change of whole planes, one pass: (x - src_offset) * mul_factor + dst_offset with FMA, between
+// 16 bit float and 32 bit float (h2h: half -> half, h2f: half -> float, f2h: float -> half). x is widened
+// exactly; the result rounded once (to half for a half target). The same bits as the row buffer path with the
+// AVX2/AVX-512 float range function (convert_float_to_float_avx2/avx512). width in samples. Padded rows as above.
+typedef void (*Float16RangeFn)(const BYTE* srcp, BYTE* dstp, int width, int height, int src_pitch, int dst_pitch, float src_offset, float mul_factor, float dst_offset);
+#ifdef INTEL_INTRINSICS
+void convert_range_h2h_avx2(const BYTE* srcp, BYTE* dstp, int width, int height, int src_pitch, int dst_pitch, float src_offset, float mul_factor, float dst_offset);
+void convert_range_h2f_avx2(const BYTE* srcp, BYTE* dstp, int width, int height, int src_pitch, int dst_pitch, float src_offset, float mul_factor, float dst_offset);
+void convert_range_f2h_avx2(const BYTE* srcp, BYTE* dstp, int width, int height, int src_pitch, int dst_pitch, float src_offset, float mul_factor, float dst_offset);
+#ifdef INTEL_INTRINSICS_AVX512
+void convert_range_h2h_avx512(const BYTE* srcp, BYTE* dstp, int width, int height, int src_pitch, int dst_pitch, float src_offset, float mul_factor, float dst_offset);
+void convert_range_h2f_avx512(const BYTE* srcp, BYTE* dstp, int width, int height, int src_pitch, int dst_pitch, float src_offset, float mul_factor, float dst_offset);
+void convert_range_f2h_avx512(const BYTE* srcp, BYTE* dstp, int width, int height, int src_pitch, int dst_pitch, float src_offset, float mul_factor, float dst_offset);
+#endif // INTEL_INTRINSICS_AVX512
+#endif // INTEL_INTRINSICS
+// nullptr when there is no fused version for the CPU (C: the row buffer path is used)
+void get_float16_range_functions(int64_t cpuflags, Float16RangeFn& h2h, Float16RangeFn& h2f, Float16RangeFn& f2h);
+
 #endif // __Convert_Float16_H__

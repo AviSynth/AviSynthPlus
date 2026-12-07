@@ -56,4 +56,53 @@ void convert_float_to_half_row_avx512(const float* src, uint16_t* dst, int n)
     _mm256_storeu_si256(reinterpret_cast<__m256i*>(dst + x), _mm512_cvtps_ph(_mm512_loadu_ps(src + x), _MM_FROUND_TO_NEAREST_INT));
 }
 
+// Fused range change, see convert_float16.h: one loop template, the source and target sample types by
+// loader / storer classes (16 samples per zmm of float). 32 samples per main step, then 16-sample steps.
+struct LoadHalf16 {
+  typedef uint16_t pixel_t;
+  AVS_TARGET_F16C static AVS_FORCEINLINE __m512 load(const uint16_t* p) {
+    return _mm512_cvtph_ps(_mm256_loadu_si256(reinterpret_cast<const __m256i*>(p)));
+  }
+};
+struct LoadFloat16 {
+  typedef float pixel_t;
+  static AVS_FORCEINLINE __m512 load(const float* p) { return _mm512_loadu_ps(p); }
+};
+struct StoreHalf16 {
+  typedef uint16_t pixel_t;
+  AVS_TARGET_F16C static AVS_FORCEINLINE void store(uint16_t* p, __m512 v) {
+    _mm256_storeu_si256(reinterpret_cast<__m256i*>(p), _mm512_cvtps_ph(v, _MM_FROUND_TO_NEAREST_INT));
+  }
+};
+struct StoreFloat16 {
+  typedef float pixel_t;
+  static AVS_FORCEINLINE void store(float* p, __m512 v) { _mm512_storeu_ps(p, v); }
+};
+
+template<typename Loader, typename Storer>
+AVS_TARGET_F16C
+static void convert_range_avx512(const BYTE* srcp, BYTE* dstp, int width, int height, int src_pitch, int dst_pitch, float src_offset, float mul_factor, float dst_offset)
+{
+  const __m512 so = _mm512_set1_ps(src_offset);
+  const __m512 mf = _mm512_set1_ps(mul_factor);
+  const __m512 dof = _mm512_set1_ps(dst_offset);
+  for (int y = 0; y < height; y++) {
+    const typename Loader::pixel_t* s = reinterpret_cast<const typename Loader::pixel_t*>(srcp + (size_t)y * src_pitch);
+    typename Storer::pixel_t* d = reinterpret_cast<typename Storer::pixel_t*>(dstp + (size_t)y * dst_pitch);
+    int x = 0;
+    for (; x + 32 <= width; x += 32) {
+      const __m512 a = _mm512_fmadd_ps(_mm512_sub_ps(Loader::load(s + x), so), mf, dof);
+      const __m512 b = _mm512_fmadd_ps(_mm512_sub_ps(Loader::load(s + x + 16), so), mf, dof);
+      Storer::store(d + x, a);
+      Storer::store(d + x + 16, b);
+    }
+    for (; x < width; x += 16)
+      Storer::store(d + x, _mm512_fmadd_ps(_mm512_sub_ps(Loader::load(s + x), so), mf, dof));
+  }
+}
+
+void convert_range_h2h_avx512(const BYTE* srcp, BYTE* dstp, int width, int height, int src_pitch, int dst_pitch, float src_offset, float mul_factor, float dst_offset) { convert_range_avx512<LoadHalf16, StoreHalf16>(srcp, dstp, width, height, src_pitch, dst_pitch, src_offset, mul_factor, dst_offset); }
+void convert_range_h2f_avx512(const BYTE* srcp, BYTE* dstp, int width, int height, int src_pitch, int dst_pitch, float src_offset, float mul_factor, float dst_offset) { convert_range_avx512<LoadHalf16, StoreFloat16>(srcp, dstp, width, height, src_pitch, dst_pitch, src_offset, mul_factor, dst_offset); }
+void convert_range_f2h_avx512(const BYTE* srcp, BYTE* dstp, int width, int height, int src_pitch, int dst_pitch, float src_offset, float mul_factor, float dst_offset) { convert_range_avx512<LoadFloat16, StoreHalf16>(srcp, dstp, width, height, src_pitch, dst_pitch, src_offset, mul_factor, dst_offset); }
+
 #endif // INTEL_INTRINSICS_AVX512

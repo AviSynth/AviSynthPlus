@@ -1250,6 +1250,7 @@ ConvertBits::ConvertBits(PClip _child, const int _dither_mode, const int _target
   src_float16 = vi.IsFloat16();
   dst_float16 = _target_float16;
   get_float16_row_functions(env->GetCPUFlags(), half_to_float_row, float_to_half_row);
+  get_float16_range_functions(env->GetCPUFlags(), range_h2h, range_h2f, range_f2h);
 
 #ifdef INTEL_INTRINSICS
   const bool sse2 = !!(env->GetCPUFlags() & CPUF_SSE2);
@@ -1703,6 +1704,19 @@ PVideoFrame __stdcall ConvertBits::GetFrame(int n, IScriptEnvironment* env) {
           (chroma && actual_conv_function_chroma != nullptr) ? actual_conv_function_chroma : actual_conv_function;
         const bool both_float = conv_src_bits == 32 && conv_dst_bits == 32;
         const bool float_identity = both_float && (plane == PLANAR_A || actual_fulls_frame == actual_fulld);
+        if (both_float && !float_identity) {
+          // range change between half and float: one fused pass when there is a SIMD version. The same bits as the
+          // row buffer path; 0-10% quicker on 4K frames (memory bound; helper/float16/f2f_bench.cpp, 2026-12-07)
+          Float16RangeFn fused = src_float16 ? (dst_float16 ? range_h2h : range_h2f) : range_f2h;
+          if (fused) {
+            bits_conv_constants d;
+            get_bits_conv_constants(d, chroma, actual_fulls_frame, actual_fulld, 32, 32);
+            const int width = src->GetRowSize(plane) / (src_float16 ? 2 : 4);
+            fused(src->GetReadPtr(plane), dst->GetWritePtr(plane), width, src->GetHeight(plane),
+              src->GetPitch(plane), dst->GetPitch(plane), d.src_offset, d.mul_factor, d.dst_offset);
+            continue;
+          }
+        }
         convert_plane_float16(func, float_identity, src->GetReadPtr(plane), dst->GetWritePtr(plane),
           src->GetRowSize(plane), src->GetHeight(plane), src->GetPitch(plane), dst->GetPitch(plane), env);
         continue;
