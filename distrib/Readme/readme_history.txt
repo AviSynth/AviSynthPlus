@@ -9,7 +9,7 @@ For online documentation check https://avisynthplus.readthedocs.io/en/latest/
 Actual:
 https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/changelist377.html
 
-20261207 3.7.6.r5130 (pre 3.7.7)
+20261207 3.7.6.r5131 (pre 3.7.7)
 --------------------------------
 All changes since r5111, in short (details: "3.7.7 development" below):
 - Arrays passed to functions are no longer copied over and over: to a script function 13 whole-array copies per
@@ -63,6 +63,9 @@ All changes since r5111, in short (details: "3.7.7 development" below):
   dither=true, Limiter show=, RGBAdjust analyze= / conditional= compute in 32 bit float as before.
 - RGBAdjust, 32 bit float: a channel with gamma 1 (the default) skips pow (pow(x, 1) is x: the same output).
   4K RGBP, one thread, RGBAdjust(1.2, 0.9, 1.1): 10 -> 43 fps (x86), 1.8 -> 20 fps (RPi 5).
+- 16 bit float, step 13: ColorYUV, Invert, Greyscale (YUV) handle 16 bit float themselves by the same per plane
+  tables: the same result as before. 4K, one thread: ColorYUV with gamma 30 -> 135 fps (x86), 8 -> 55 fps (RPi 5).
+  ColorYUV analyze= / autowhite= / autogain= / conditional= / showyuv=, Greyscale on RGB: as before.
 
 20261205 3.7.6.r5111 (pre 3.7.7)
 --------------------------------
@@ -834,6 +837,24 @@ Build environment:
   r5129 on x86 at all, avx2, sse2, none, and on the RPi 5, NEON and C). 4K RGBP, one thread, fps:
   RGBAdjust(1.2, 0.9, 1.1) 10 -> 43 (i7-11700), 1.8 -> 20 (RPi 5); RGBAdjust(1.2, 0.9, 1.1, rg=1.5) (G and B
   skip it) 5.3 -> 6.8, 1.8 -> 4.6. The 16 bit float tables are made faster too.
+- 16 bit float, step 13: ColorYUV, Invert, Greyscale native by the per plane tables of step 12 (Color and Greyscale
+  tables and Invert left the float32 wrap).
+  - ColorYUV (its 32 bit float code is an Expr): tables when no analyze, autowhite, autogain, conditional or
+    showyuv; those run the wrap's steps inside. The _ColorRange it writes (levels="TV->PC" etc.) depends on the
+    source's frame properties: it is taken from a ColorYUV instance on the 32 bit float source and written on each
+    table path frame (new optional per frame hook of Float16Pointwise).
+  - Invert: tables for any channels. Greyscale: YUV is tables (the chroma tables are constant: filled, not looked
+    up); RGB mixes the channels: the wrap's steps inside.
+  - Table frames: a table whose entries are all the same is a fill (Greyscale chroma: 115 -> 146 fps).
+  - Speed (helper/float16/levels_bench.cpp, 3840x2160 4:2:0, one thread, fps half / wrap / 32 bit float):
+    i7-11700: ColorYUV(gain_y=20, off_y=-5, cont_u=30) 137 / 51 / 120, ColorYUV(gamma_y=50, levels="TV->PC")
+    135 / 33 / 55, Invert() 137 / 54 / 145, Greyscale() 146 / 83 / 166. RPi 5: 55 / 27 / 42, 55 / 8.2 / 9.2,
+    55 / 46 / 122, 69 / 65 / 100 (the table loop is scalar: about 55 fps for any table at 4K on the RPi 5;
+    Invert's 32 bit float NEON code is quicker there).
+  - Test: helper/float16/phase8.cpp now 748 cases (ColorYUV gain / offset / contrast / gamma / levels / coring /
+    f2c / autogain / analyze / autowhite, Invert channels, Greyscale YUV and RGB), and the _ColorRange property of
+    each result must equal the 32 bit float one. qemu AArch64 and RPi 5 (NEON and C): 374/374; phase1..phase7
+    pass.
 - C API loader moved from the installed headers to the FilterSDK/c_loader samples.
   Copy the chosen loader and avisynth_c_loader_common.h into your project.
   CMake location: share/doc/avisynth/examples/c_loader.

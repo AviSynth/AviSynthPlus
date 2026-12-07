@@ -5,6 +5,7 @@
 
 #include "float16_pointwise.h"
 #include "float16.h"
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <vector>
@@ -70,13 +71,16 @@ public:
   const VideoInfo& __stdcall GetVideoInfo() override { return vi; }
 };
 
-// The 16 bit float clip through one table per plane (identity tables are skipped)
+// The 16 bit float clip through one table per plane (identity tables are skipped, constant ones fill)
 class Float16PlaneLut : public GenericVideoFilter {
   int planes[4];
   int num_planes;
   std::vector<uint16_t> lut[4]; // empty: identity
+  bool constant[4];             // every entry the same (e.g. Greyscale's chroma): a fill
+  Float16FramePost frame_post;
 public:
-  Float16PlaneLut(PClip _child, PVideoFrame table_frame) : GenericVideoFilter(_child)
+  Float16PlaneLut(PClip _child, PVideoFrame table_frame, const Float16FramePost& _frame_post)
+    : GenericVideoFilter(_child), frame_post(_frame_post)
   {
     num_planes = PlanesOf(vi, planes);
     for (int i = 0; i < num_planes; i++) {
@@ -85,9 +89,12 @@ public:
       const int pitch = table_frame->GetPitch(planes[i]);
       for (int y = 0; y < 256; y++)
         memcpy(&t[y * 256], p + (size_t)y * pitch, 256 * sizeof(uint16_t));
-      bool identity = true;
-      for (int c = 0; c < 65536 && identity; c++)
-        identity = t[c] == c;
+      bool identity = true, same = true;
+      for (int c = 0; c < 65536; c++) {
+        identity = identity && t[c] == c;
+        same = same && t[c] == t[0];
+      }
+      constant[i] = same;
       if (!identity) lut[i] = std::move(t);
     }
   }
@@ -104,10 +111,15 @@ public:
       const int height = frame->GetHeight(planes[i]);
       for (int y = 0; y < height; y++) {
         uint16_t* row = reinterpret_cast<uint16_t*>(p + (size_t)y * pitch);
-        for (int x = 0; x < width; x++)
-          row[x] = t[row[x]];
+        if (constant[i])
+          std::fill_n(row, width, t[0]);
+        else
+          for (int x = 0; x < width; x++)
+            row[x] = t[row[x]];
       }
     }
+    if (frame_post)
+      frame_post(frame, env);
     return frame;
   }
   int __stdcall SetCacheHints(int cachehints, int) override { return cachehints == CACHE_GET_MTMODE ? MT_NICE_FILTER : 0; }
@@ -122,7 +134,13 @@ static PClip ConvertBitsTo(PClip c, double bits, IScriptEnvironment* env)
 
 } // namespace
 
-PClip Float16Pointwise(PClip half, bool pointwise, const std::function<PClip(PClip)>& make, IScriptEnvironment* env)
+PClip Float16ToFloat32(PClip half, IScriptEnvironment* env)
+{
+  return ConvertBitsTo(half, 32.0, env);
+}
+
+PClip Float16Pointwise(PClip half, bool pointwise, const std::function<PClip(PClip)>& make, IScriptEnvironment* env,
+  const Float16FramePost& frame_post)
 {
   const VideoInfo& hvi = half->GetVideoInfo();
   if (pointwise) {
@@ -132,7 +150,7 @@ PClip Float16Pointwise(PClip half, bool pointwise, const std::function<PClip(PCl
     const VideoInfo& cvi = codes->GetVideoInfo();
     if (fvi.pixel_type == cvi.pixel_type && fvi.width == cvi.width && fvi.height == cvi.height) {
       PVideoFrame table_frame = ConvertBitsTo(f, 16.0, env)->GetFrame(0, env);
-      return new Float16PlaneLut(half, table_frame);
+      return new Float16PlaneLut(half, table_frame, frame_post);
     }
   }
   // the central wrap's steps

@@ -87,6 +87,9 @@ public:
 
     static AVSValue Create(AVSValue args, void*, IScriptEnvironment* env);
 
+    // the _ColorRange GetFrame writes (when full or limited)
+    int OutColorRange() const { return theColorRange; }
+
     ~ColorYUV();
 
 private:

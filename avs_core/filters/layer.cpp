@@ -39,6 +39,7 @@
 
 #include <avisynth.h>
 #include "layer.h"
+#include "../core/float16_pointwise.h"
 #include "merge.h"
 #ifdef INTEL_INTRINSICS
 #include "intel/layer_sse.h"
@@ -931,7 +932,13 @@ PVideoFrame Invert::GetFrame(int n, IScriptEnvironment* env)
 
 AVSValue Invert::Create(AVSValue args, void*, IScriptEnvironment* env)
 {
-  return new Invert(args[0].AsClip(), args[0].AsClip()->GetVideoInfo().IsRGB() ? args[1].AsString("RGBA") : args[1].AsString("YUVA"), env);
+  PClip child = args[0].AsClip();
+  const char* channels = child->GetVideoInfo().IsRGB() ? args[1].AsString("RGBA") : args[1].AsString("YUVA");
+  auto make = [&](PClip c) -> PClip { return new Invert(c, channels, env); };
+  // 16 bit float: one table per plane from the 32 bit float code
+  if (child->GetVideoInfo().IsFloat16())
+    return Float16Pointwise(child, true, make, env);
+  return make(child);
 }
 
 

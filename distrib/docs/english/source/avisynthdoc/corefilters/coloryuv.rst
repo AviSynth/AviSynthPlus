@@ -436,6 +436,8 @@ after: note the U and V range is moved towards the center.
 +--------------+-----------------------------------------------+
 | Changelog    |                                               |
 +==============+===============================================+
+| v3.7.7       | 16 bit float clips handled natively.          |
++--------------+-----------------------------------------------+
 |              | | Added bits, showyuv_fullrange, f2c          |
 | v3.4 (r2915) | | Added condvarsuffix option                  |
 +--------------+-----------------------------------------------+

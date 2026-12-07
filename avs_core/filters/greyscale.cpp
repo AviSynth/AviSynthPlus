@@ -34,6 +34,7 @@
 
 
 #include "greyscale.h"
+#include "../core/float16_pointwise.h"
 #ifdef INTEL_INTRINSICS
 #include "intel/greyscale_sse.h"
 #endif
@@ -344,5 +345,10 @@ AVSValue __cdecl Greyscale::Create(AVSValue args, void*, IScriptEnvironment* env
   if (vi.NumComponents() == 1)
     return clip;
 
-  return new Greyscale(clip, args[1].AsString(0), env);
+  auto make = [&](PClip c) -> PClip { return new Greyscale(c, args[1].AsString(nullptr), env); };
+  // 16 bit float: YUV (chroma to the middle) is one table per plane from the 32 bit float code; RGB mixes the
+  // channels: the wrap's steps
+  if (vi.IsFloat16())
+    return Float16Pointwise(clip, !vi.IsRGB(), make, env);
+  return make(clip);
 }

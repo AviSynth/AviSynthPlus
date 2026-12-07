@@ -56,6 +56,7 @@
 #include <iomanip> // setprecision
 #include <string>
 #include "../convert/convert_helper.h"
+#include "../core/float16_pointwise.h"
 
 static void coloryuv_showyuv(BYTE* pY, BYTE* pU, BYTE* pV, int y_pitch, int u_pitch, int v_pitch, int framenumber, bool full_range, int bits_per_pixel)
 {
@@ -1219,7 +1220,8 @@ AVSValue __cdecl ColorYUV::Create(AVSValue args, void* , IScriptEnvironment* env
     check_float_params(args, "ColorYUV", { { 1, "gain_y" }, { 2, "off_y" }, { 3, "gamma_y" }, { 4, "cont_y" }, { 5, "gain_u" }, { 6, "off_u" }, { 7, "gamma_u" }, { 8, "cont_u" }, { 9, "gain_v" }, { 10, "off_v" }, { 11, "gamma_v" }, { 12, "cont_v" } }, env);
     const bool tweaklike_params = args[23].AsBool(false); // f2c = true: for tweak-like parameter interpretation
     const float def = tweaklike_params ? 1.0f : 0.0f;
-    return new ColorYUV(args[0].AsClip(),
+    auto make = [&](PClip c) -> ColorYUV* {
+      return new ColorYUV(c,
                         args[1].AsFloat(def),                // gain_y
                         args[2].AsFloat(0.0f),                // off_y      bright
                         args[3].AsFloat(def),                // gamma_y
@@ -1246,6 +1248,24 @@ AVSValue __cdecl ColorYUV::Create(AVSValue args, void* , IScriptEnvironment* env
                         args[24].AsString(""),                // condvarsuffix avs+
                         args[25].AsBool(false),               // optForceUseExpr debug parameter
       env);
+    };
+    PClip child = args[0].AsClip();
+    if (child->GetVideoInfo().IsFloat16()) {
+      // 16 bit float: one table per plane from the 32 bit float code. Not pointwise: showyuv (a source),
+      // analyze (text), autowhite / autogain (frame statistics), conditional (per frame parameters).
+      const bool pointwise = !args[16].AsBool(false) && !args[17].AsBool(false) && !args[18].AsBool(false) &&
+        !args[19].AsBool(false) && !args[20].AsBool(false);
+      if (!pointwise)
+        return Float16Pointwise(child, false, [&](PClip c) -> PClip { return make(c); }, env);
+      // the _ColorRange it writes follows the source's frame properties: from an instance on the real clip
+      PClip real = make(Float16ToFloat32(child, env));
+      const int range = static_cast<ColorYUV*>(real.operator->())->OutColorRange();
+      Float16FramePost post;
+      if (range == ColorRange_Compat_e::AVS_COLORRANGE_FULL || range == ColorRange_Compat_e::AVS_COLORRANGE_LIMITED)
+        post = [range](PVideoFrame& frame, IScriptEnvironment* env) { update_ColorRange(env->getFramePropsRW(frame), range, env); };
+      return Float16Pointwise(child, true, [&](PClip c) -> PClip { return make(c); }, env, post);
+    }
+    return make(child);
 }
 
 extern const AVSFunction Color_filters[] = {

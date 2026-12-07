@@ -74,7 +74,9 @@ Additions, changes
   float result rounded once, 1.5-6x quicker than through the 32 bit float conversions); so do
   :doc:`Merge, MergeChroma, MergeLuma <corefilters/merge>`. :doc:`Levels <corefilters/levels>`,
   :doc:`Limiter <corefilters/limiter>` and :doc:`RGBAdjust <corefilters/adjust>` use a table per plane made by
-  their 32 bit float code (the same result; Levels with gamma and RGBAdjust 10-15x quicker).
+  their 32 bit float code (the same result; Levels with gamma and RGBAdjust 10-15x quicker); so do
+  :doc:`ColorYUV <corefilters/coloryuv>`, :doc:`Invert <corefilters/invert>` and
+  :doc:`Greyscale <corefilters/greyscale>` (YUV).
 - RGBAdjust, 32 bit float: channels with gamma 1 (the default) skip ``pow``; same output, 4-11x quicker.
 - ConvertBits: 32 bit float range change (``fulls`` != ``fulld``) with AVX2 and AVX-512 code (FMA, up to 1 ULP
   different from the C/SSE2 code). Whole frames are memory bound (same speed); it is used by the 16 bit float paths.
