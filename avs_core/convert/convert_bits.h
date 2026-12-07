@@ -123,7 +123,7 @@ private:
 
 void get_convert_any_bits_functions(int dither_mode, int source_bitdepth, int target_bitdepth, bool fulls, bool fulld,
 #ifdef INTEL_INTRINSICS
-  bool sse2, bool sse4, bool avx2,
+  bool sse2, bool sse4, bool avx2, bool avx512,
 #elif defined(NEON_INTRINSICS)
   bool neon,
 #endif

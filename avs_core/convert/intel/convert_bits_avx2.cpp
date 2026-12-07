@@ -890,3 +890,33 @@ template void convert_uintN_to_float_avx2<uint16_t, true, false, true>(const BYT
 template void convert_uintN_to_float_avx2<uint16_t, true, true, false>(const BYTE* srcp, BYTE* dstp, int src_rowsize, int src_height, int src_pitch, int dst_pitch, int source_bitdepth, int target_bitdepth, int dither_target_bitdepth);
 template void convert_uintN_to_float_avx2<uint16_t, true, true, true>(const BYTE* srcp, BYTE* dstp, int src_rowsize, int src_height, int src_pitch, int dst_pitch, int source_bitdepth, int target_bitdepth, int dither_target_bitdepth);
 
+// 32 bit float to 32 bit float with a range change (fulls != fulld; the same range is a copy, done in C).
+// FMA: one rounding instead of the C code's two (up to 1 ULP difference, decided 2026-12-06).
+// Padded rows: 16 floats (64 bytes) per step, rows are 64 byte aligned. In place (src == dst) is allowed:
+// each step loads before it stores.
+// memory-bound, but works well in debug builds as well
+template<bool chroma, bool fulls, bool fulld>
+void convert_float_to_float_avx2(const BYTE* srcp, BYTE* dstp, int src_rowsize, int src_height, int src_pitch, int dst_pitch, int source_bitdepth, int target_bitdepth, int dither_target_bitdepth)
+{
+  bits_conv_constants d;
+  get_bits_conv_constants(d, chroma, fulls, fulld, source_bitdepth, target_bitdepth);
+  const __m256 src_offset = _mm256_set1_ps(d.src_offset);
+  const __m256 mul_factor = _mm256_set1_ps(d.mul_factor);
+  const __m256 dst_offset = _mm256_set1_ps(d.dst_offset);
+  const int width = src_rowsize / (int)sizeof(float);
+  for (int y = 0; y < src_height; y++) {
+    const float* s = reinterpret_cast<const float*>(srcp + (size_t)y * src_pitch);
+    float* dp = reinterpret_cast<float*>(dstp + (size_t)y * dst_pitch);
+    for (int x = 0; x < width; x += 16) {
+      const __m256 a = _mm256_loadu_ps(s + x);
+      const __m256 b = _mm256_loadu_ps(s + x + 8);
+      _mm256_storeu_ps(dp + x, _mm256_fmadd_ps(_mm256_sub_ps(a, src_offset), mul_factor, dst_offset));
+      _mm256_storeu_ps(dp + x + 8, _mm256_fmadd_ps(_mm256_sub_ps(b, src_offset), mul_factor, dst_offset));
+    }
+  }
+}
+
+template void convert_float_to_float_avx2<false, false, true>(const BYTE* srcp, BYTE* dstp, int src_rowsize, int src_height, int src_pitch, int dst_pitch, int source_bitdepth, int target_bitdepth, int dither_target_bitdepth);
+template void convert_float_to_float_avx2<false, true, false>(const BYTE* srcp, BYTE* dstp, int src_rowsize, int src_height, int src_pitch, int dst_pitch, int source_bitdepth, int target_bitdepth, int dither_target_bitdepth);
+template void convert_float_to_float_avx2<true, false, true>(const BYTE* srcp, BYTE* dstp, int src_rowsize, int src_height, int src_pitch, int dst_pitch, int source_bitdepth, int target_bitdepth, int dither_target_bitdepth);
+template void convert_float_to_float_avx2<true, true, false>(const BYTE* srcp, BYTE* dstp, int src_rowsize, int src_height, int src_pitch, int dst_pitch, int source_bitdepth, int target_bitdepth, int dither_target_bitdepth);

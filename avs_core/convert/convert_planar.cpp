@@ -192,13 +192,14 @@ ConvertRGBToYUV444::ConvertRGBToYUV444(PClip src, const char *matrix_name, bool 
       const bool sse2 = !!(env->GetCPUFlags() & CPUF_SSE2);
       const bool sse4 = !!(env->GetCPUFlags() & CPUF_SSE4_1);
       const bool avx2 = !!(env->GetCPUFlags() & CPUF_AVX2);
+      const bool avx512 = (env->GetCPUFlags() & CPUF_AVX512_BASE) == CPUF_AVX512_BASE;
 #endif
       // we really need only alpha conversion function
       const bool fulls = true; // alpha is always full range
       const bool fulld = true; // alpha is always full range
       const int dither_mode = -1;
 #ifdef INTEL_INTRINSICS
-      get_convert_any_bits_functions(dither_mode, source_bit_depth, target_bit_depth, fulls, fulld, sse2, sse4, avx2, conv_function, conv_function_chroma, conv_function_a);
+      get_convert_any_bits_functions(dither_mode, source_bit_depth, target_bit_depth, fulls, fulld, sse2, sse4, avx2, avx512, conv_function, conv_function_chroma, conv_function_a);
 #elif defined(NEON_INTRINSICS)
       get_convert_any_bits_functions(dither_mode, source_bit_depth, target_bit_depth, fulls, fulld, !!(env->GetCPUFlags() & CPUF_ARM_NEON), conv_function, conv_function_chroma, conv_function_a);
 #else
@@ -508,13 +509,14 @@ ConvertYUV444ToRGB::ConvertYUV444ToRGB(PClip src, const char *matrix_name, int _
     const bool sse2 = !!(env->GetCPUFlags() & CPUF_SSE2);
     const bool sse4 = !!(env->GetCPUFlags() & CPUF_SSE4_1);
     const bool avx2 = !!(env->GetCPUFlags() & CPUF_AVX2);
+    const bool avx512 = (env->GetCPUFlags() & CPUF_AVX512_BASE) == CPUF_AVX512_BASE;
 #endif
     // we really need only alpha conversion function
     const bool fulls = true; // alpha is always full range
     const bool fulld = true; // alpha is always full range
     const int dither_mode = -1;
 #ifdef INTEL_INTRINSICS
-    get_convert_any_bits_functions(dither_mode, source_bit_depth, target_bit_depth, fulls, fulld, sse2, sse4, avx2, conv_function, conv_function_chroma, conv_function_a);
+    get_convert_any_bits_functions(dither_mode, source_bit_depth, target_bit_depth, fulls, fulld, sse2, sse4, avx2, avx512, conv_function, conv_function_chroma, conv_function_a);
 #elif defined(NEON_INTRINSICS)
     get_convert_any_bits_functions(dither_mode, source_bit_depth, target_bit_depth, fulls, fulld, !!(env->GetCPUFlags() & CPUF_ARM_NEON), conv_function, conv_function_chroma, conv_function_a);
 #else

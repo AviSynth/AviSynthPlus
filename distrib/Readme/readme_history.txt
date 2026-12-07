@@ -9,7 +9,7 @@ For online documentation check https://avisynthplus.readthedocs.io/en/latest/
 Actual:
 https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/changelist377.html
 
-20261206 3.7.6.r5117 (pre 3.7.7)
+20261207 3.7.6.r5118 (pre 3.7.7)
 --------------------------------
 All changes since r5111, in short (details: "3.7.7 development" below):
 - Arrays passed to functions are no longer copied over and over: to a script function 13 whole-array copies per
@@ -33,6 +33,9 @@ All changes since r5111, in short (details: "3.7.7 development" below):
   ConvertToYUVxxx / ConvertToY / ConvertToPlanarRGB(A) take 16 bit float sources and bits=16.0; ColorBars makes
   16 bit float. All of them give the 32 bit float result, rounded once to 16 bit float. x86 (F16C) and ARM64
   (NEON) code, both bit-identical to the C code.
+- ConvertBits, 32 bit float range change (fulls != fulld, 32 or 16 bit float): AVX2 and AVX-512 code with FMA.
+  Up to 1 ULP different from the C/SSE2 code (one rounding instead of two). Whole 32 bit float frames: the same
+  speed (memory bound); it serves the 16 bit float rows, which stay in the cache.
 
 20261205 3.7.6.r5111 (pre 3.7.7)
 --------------------------------
@@ -637,6 +640,14 @@ Build environment:
     is; 4:1:1/4:1:0/4:4:0 to 8 bit as the other bit depths; planar RGB(A) to RGB64 when that option is on.
   - The float row buffer of the 16 bit float paths is one row: strips of 1 row up to the whole plane measured the
     same (helper/float16/strip_bench.cpp).
+- ConvertBits: 32 bit float to 32 bit float with a range change (fulls != fulld) has AVX2 and AVX-512 code
+  (convert_float_to_float_avx2, convert_bits_avx512b.cpp), dispatched on AVX2 / the AVX-512 base group.
+  (x - src_offset) * mul + dst_offset with FMA, decided 2026-12-06: up to 1 ULP different from the C/SSE2 code,
+  which rounds the product first (as the AVX2 integer to float conversion already did). AVX2 and AVX-512 give the
+  same bits. Speed, 4K, one thread, i7-11700 (helper/float16/f2f_bench.cpp): whole 32 bit float frames 7 ms
+  (4:2:0) / 14.5 ms (4:4:4) for C, AVX2 and AVX-512 alike: memory bound, the SSE2 C code was enough there. It
+  pays inside the 16 bit float paths, where the rows stay in the cache. ARM64: the C code is NEON-vectorized by
+  GCC at -O3 (fused fmla), no separate NEON code.
   See https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/FilterSDK/FilterSDK.html#what-s-new-in-the-api-v15
 - C API loader moved from the installed headers to the FilterSDK/c_loader samples.
   Copy the chosen loader and avisynth_c_loader_common.h into your project.

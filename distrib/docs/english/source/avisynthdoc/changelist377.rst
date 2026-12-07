@@ -63,6 +63,8 @@ Additions, changes
   sources; :doc:`ColorBars <corefilters/colorbars>`. 16 bit float is converted as 32 bit float and rounded once
   (x86 F16C and AVX-512, ARM64 NEON code, bit-identical to C). Other filters and ``Expr`` do not support it yet;
   Version, ``Expr(format=)``, ``Show*(pixel_type=)`` and ``Overlay(output=)`` give an error.
+- ConvertBits: 32 bit float range change (``fulls`` != ``fulld``) with AVX2 and AVX-512 code (FMA, up to 1 ULP
+  different from the C/SSE2 code). Whole frames are memory bound (same speed); it is used by the 16 bit float paths.
 - Expr, x64, AVX-512 CPUs: AVX-512 (zmm) JIT code, 16 pixels per register and 32 vector registers. Same output as the
   AVX2 code; 1.6-2.3x faster at 1920x1080 (8 bit always, 32 bit float when not memory bound). ``SetMaxCPU("avx2")``
   gives the AVX2 code.

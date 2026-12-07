@@ -36,6 +36,7 @@
 #ifdef INTEL_INTRINSICS
 #include "intel/convert_bits_sse.h"
 #include "intel/convert_bits_avx2.h"
+#include "intel/convert_bits_avx512.h"
 #elif defined(NEON_INTRINSICS)
 #include "aarch64/convert_bits_neon.h"
 #endif
@@ -844,9 +845,13 @@ static void get_convert_32_to_uintN_functions(int target_bitdepth, bool fulls, b
 }
 
 static void get_convert_float_to_float_functions(bool fulls, bool fulld,
+#ifdef INTEL_INTRINSICS
+  bool avx2, bool avx512,
+#endif
   BitDepthConvFuncPtr& conv_function, BitDepthConvFuncPtr& conv_function_chroma, BitDepthConvFuncPtr& conv_function_a)
 {
   // 32bit->32bits support fulls fulld, alpha is always full-full
+  // Basic C, super simple, even MSVC vectorizes that.
   conv_function_a = convert_float_to_float_c<false, true, true>; /* full-full */
   if (fulls && fulld) {
     conv_function = convert_float_to_float_c<false, true, true>;
@@ -864,6 +869,20 @@ static void get_convert_float_to_float_functions(bool fulls, bool fulld,
     conv_function = convert_float_to_float_c<false, false, false>;
     conv_function_chroma = convert_float_to_float_c<true, false, false>;
   }
+
+#ifdef INTEL_INTRINSICS
+  // SIMD for range change only; the same range stays the C copy. FMA (up to 1 ULP from C), see convert_float_to_float_avx2
+  if (avx2 && fulls != fulld) {
+    conv_function = fulls ? convert_float_to_float_avx2<false, true, false> : convert_float_to_float_avx2<false, false, true>;
+    conv_function_chroma = fulls ? convert_float_to_float_avx2<true, true, false> : convert_float_to_float_avx2<true, false, true>;
+  }
+#ifdef INTEL_INTRINSICS_AVX512
+  if (avx512 && fulls != fulld) {
+    conv_function = fulls ? convert_float_to_float_avx512<false, true, false> : convert_float_to_float_avx512<false, false, true>;
+    conv_function_chroma = fulls ? convert_float_to_float_avx512<true, true, false> : convert_float_to_float_avx512<true, false, true>;
+  }
+#endif
+#endif
 }
 
 static void get_convert_uintN_to_float_functions(int bits_per_pixel, bool fulls, bool fulld,
@@ -1150,7 +1169,7 @@ static void get_convert_uintN_to_uintN_functions(int source_bitdepth, int target
 
 void get_convert_any_bits_functions(int dither_mode, int source_bitdepth, int target_bitdepth, bool fulls, bool fulld,
 #ifdef INTEL_INTRINSICS
-  bool sse2, bool sse4, bool avx2,
+  bool sse2, bool sse4, bool avx2, bool avx512,
 #elif defined(NEON_INTRINSICS)
   bool neon,
 #endif
@@ -1202,7 +1221,11 @@ void get_convert_any_bits_functions(int dither_mode, int source_bitdepth, int ta
       get_convert_uintN_to_float_functions(source_bitdepth, fulls, fulld, conv_function, conv_function_chroma, conv_function_a);
 #endif
     else
+#ifdef INTEL_INTRINSICS
+      get_convert_float_to_float_functions(fulls, fulld, avx2, avx512, conv_function, conv_function_chroma, conv_function_a);
+#else
       get_convert_float_to_float_functions(fulls, fulld, conv_function, conv_function_chroma, conv_function_a);
+#endif
   }
 }
 
@@ -1232,6 +1255,7 @@ ConvertBits::ConvertBits(PClip _child, const int _dither_mode, const int _target
   const bool sse2 = !!(env->GetCPUFlags() & CPUF_SSE2);
   const bool sse4 = !!(env->GetCPUFlags() & CPUF_SSE4_1);
   const bool avx2 = !!(env->GetCPUFlags() & CPUF_AVX2);
+  const bool avx512 = (env->GetCPUFlags() & CPUF_AVX512_BASE) == CPUF_AVX512_BASE; // group flag
 #elif defined(NEON_INTRINSICS)
   const bool neon = !!(env->GetCPUFlags() & CPUF_ARM_NEON);
 #endif
@@ -1275,7 +1299,7 @@ ConvertBits::ConvertBits(PClip _child, const int _dither_mode, const int _target
 
   if (!dynamic_range) {
 #ifdef INTEL_INTRINSICS
-    get_convert_any_bits_functions(dither_mode, conv_src_bits, conv_dst_bits, fulls, fulld, sse2, sse4, avx2, conv_function, conv_function_chroma, conv_function_a);
+    get_convert_any_bits_functions(dither_mode, conv_src_bits, conv_dst_bits, fulls, fulld, sse2, sse4, avx2, avx512, conv_function, conv_function_chroma, conv_function_a);
 #elif defined(NEON_INTRINSICS)
     get_convert_any_bits_functions(dither_mode, conv_src_bits, conv_dst_bits, fulls, fulld, neon, conv_function, conv_function_chroma, conv_function_a);
 #else
@@ -1287,7 +1311,7 @@ ConvertBits::ConvertBits(PClip _child, const int _dither_mode, const int _target
     for (int fs = 0; fs < 2; ++fs) {
       for (int fd = 0; fd < 2; ++fd) {
 #ifdef INTEL_INTRINSICS
-        get_convert_any_bits_functions(dither_mode, conv_src_bits, conv_dst_bits, fs != 0, fd != 0, sse2, sse4, avx2,
+        get_convert_any_bits_functions(dither_mode, conv_src_bits, conv_dst_bits, fs != 0, fd != 0, sse2, sse4, avx2, avx512,
           conv_function_table[fs][fd], conv_function_chroma_table[fs][fd], conv_function_a_table[fs][fd]);
 #elif defined(NEON_INTRINSICS)
         get_convert_any_bits_functions(dither_mode, conv_src_bits, conv_dst_bits, fs != 0, fd != 0, neon,

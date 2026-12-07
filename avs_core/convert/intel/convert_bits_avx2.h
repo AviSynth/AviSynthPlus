@@ -49,4 +49,9 @@ void convert_ordered_dither_uint_avx2(const BYTE* srcp8, BYTE* dstp8, int src_ro
 template<typename pixel_t, bool chroma, bool fulls, bool fulld>
 void convert_uintN_to_float_avx2(const BYTE* srcp, BYTE* dstp, int src_rowsize, int src_height, int src_pitch, int dst_pitch, int source_bitdepth, int target_bitdepth, int dither_target_bitdepth);
 
+// 32 bit float range change (fulls != fulld): (x - src_offset) * mul + dst_offset with FMA (up to 1 ULP from the
+// unfused C/SSE2 code). Padded rows: 16 floats per step. In place (src == dst) is allowed.
+template<bool chroma, bool fulls, bool fulld>
+void convert_float_to_float_avx2(const BYTE* srcp, BYTE* dstp, int src_rowsize, int src_height, int src_pitch, int dst_pitch, int source_bitdepth, int target_bitdepth, int dither_target_bitdepth);
+
 #endif  // __Convert_bits_AVX2_H__
