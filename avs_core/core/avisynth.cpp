@@ -271,7 +271,7 @@ static const struct { const AVSFunction* table; Float16WrapMode mode; } float16_
   { Debug_filters, Float16WrapMode::None },          // Null, Echo, Preroll: pass frames through
   { Turn_filters, Float16WrapMode::None },           // moves 2 byte samples
   { Swap_filters, Float16WrapMode::None },           // plane filters: 16 bit float output formats and fill values
-  { Field_filters, Float16WrapMode::None },          // moves fields, rows, columns, frames (except Bob)
+  { Field_filters, Float16WrapMode::None },          // moves fields, rows, columns, frames (Bob: the resizers, native)
   { Fps_filters, Float16WrapMode::None },            // frame selection (except ConvertFPS)
   { Source_filters, Float16WrapMode::None },         // BlankClip, ColorBars: native; Version: below
   { Conditional_filters, Float16WrapMode::None },    // select / evaluate / write props: no pixel work (propShow: Text)
@@ -302,7 +302,6 @@ static const Float16NameMode float16_name_modes[] = {
   { "Loop", Float16WrapMode::None },
   { "RemoveAlphaPlane", Float16WrapMode::None },
   // compute pixels, in tables that only move bytes
-  { "Bob", Float16WrapMode::Wrap },               // resizes
   { "ConvertFPS", Float16WrapMode::Wrap },        // blends frames
   { "ConvertBackToYUY2", Float16WrapMode::Wrap },
   { "Tweak", Float16WrapMode::Wrap },             // hue / saturation: U and V together
