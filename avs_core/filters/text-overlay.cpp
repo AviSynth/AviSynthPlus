@@ -2535,7 +2535,7 @@ Compare::Compare(PClip _child1, PClip _child2, const char* channels, const char 
   pixelsize = vi.ComponentSize();
   bits_per_pixel = vi.BitsPerComponent();
 
-  if (pixelsize == 4)
+  if (pixelsize == 4 || vi.IsFloat16())
       env->ThrowError("Compare: Float pixel format not supported.");
 
   if (channels[0] == 0) {

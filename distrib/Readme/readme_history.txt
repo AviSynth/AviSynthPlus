@@ -870,7 +870,7 @@ Build environment:
   - ResetMask: per plane tables (a fill); MergeRGB/MergeARGB: plane copy, target RGBPH/RGBAPH ("y", "rgbap" too).
   - 4K, one thread, fps half / wrap (i7-11700): Layer 640x360 overlay 66 / 29, ResetMask 67 / 34, MergeRGB 20 / 9.
     Tests: helper/float16/phase10.cpp, layer_bench.cpp.
-- 16 bit float, step 16: Text table native; Compare stays on the float32 wrap.
+- 16 bit float, step 16: Text table native; Compare refuses 16 bit float itself (no float support, as before).
   - Bitmap font: the 32 bit float renderer on a 32 bit float copy of the text rectangle (+ chroma kernel margin),
     rounded back once; one copy for all lines of a multi-line text (shared chroma samples are rounded once).
   - GDI (Subtitle, gdi=true): the 32 bit float formula per touched sample, 16 bit float load / store.

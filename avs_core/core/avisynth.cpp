@@ -283,7 +283,7 @@ static const struct { const AVSFunction* table; Float16WrapMode mode; } float16_
   { Color_filters, Float16WrapMode::None },          // ColorYUV: per plane tables
   { Greyscale_filters, Float16WrapMode::None },      // Greyscale: YUV per plane tables, RGB the wrap's steps inside
   { Layer_filters, Float16WrapMode::None },          // Layer: window only; ResetMask, Invert: tables; MergeRGB, Show*: copy
-  { Text_filters, Float16WrapMode::None },           // Text, Subtitle, Show*, Info: text rectangle only; ShowCRC32: CRC of the 16 bit float bytes (Compare: below)
+  { Text_filters, Float16WrapMode::None },           // Text, Subtitle, Show*, Info: text rectangle only; ShowCRC32: CRC of the 16 bit float bytes; Compare: no float
 };
 
 struct Float16NameMode { const char* name; Float16WrapMode mode; };
@@ -306,7 +306,6 @@ static const Float16NameMode float16_name_modes[] = {
   { "ConvertFPS", Float16WrapMode::Wrap },        // blends frames
   { "AddAlphaPlane", Float16WrapMode::Wrap },     // writes an alpha value
   { "ConvertBackToYUY2", Float16WrapMode::Wrap },
-  { "Compare", Float16WrapMode::Wrap },           // Text table: statistics
   { "Tweak", Float16WrapMode::Wrap },             // hue / saturation: U and V together
   { "MaskHS", Float16WrapMode::Wrap },
   { "Mask", Float16WrapMode::Wrap },              // Layer table: luma of the mask clip
