@@ -216,9 +216,8 @@ Changelog
 +----------------+------------------------------------------------------------+
 | Version        | Changes                                                    |
 +================+============================================================+
-| Avisynth 3.7.7 | 16 bit float clips read directly (results as for their 32  |
-|                | bit float copy). The *Difference* functions refuse a 16    |
-|                | bit float with a 16 bit integer clip.                      |
+| Avisynth 3.7.7 | 16 bit float (half) support. The *Difference* functions    |
+|                | refuse a 16 bit float with a 16 bit integer clip.          |
 +----------------+------------------------------------------------------------+
 | Avisynth 3.7.6 | Average*, *Difference*, PlaneMinMaxStats: 64 bit double    |
 |                | results (were 32 bit float). Min, max of 32 bit float clips|

@@ -44,43 +44,29 @@ The most important changes since 3.7.6; details in the sections below.
 - Plugin authors: Linux/macOS core exports only the C API now, use ``AVS_PLUGIN_EXPORT`` with ``-fvisibility=hidden``;
   the C API loader moved from the installed headers to the ``FilterSDK/c_loader`` samples. Arrays of more than 32767
   elements: C plugins read them with the API functions (``avs_get_array_size``...), not the struct fields.
-  Interface 15: 16 bit float (half) pixel formats in the API (``CS_YUV420PH``..., ``IsFloat16``, ``IsFloatSample``);
-  no filter supports them yet.
-- New: 16 bit float (half) formats in scripts, first steps: ``BlankClip(pixel_type="YUV420PH")``,
-  ``BuildPixelType(bits=16.0)``, ``IsFloat16``, ``IsFloatSample``, ``ConvertBits(16.0)`` and the ``ConvertToXXX``
-  conversions (to and from 16 bit float); every built-in filter takes them (computed as 32 bit float and rounded,
-  where the filter has no 16 bit float code). Plugins get them as they are.
+  Interface 15: 16 bit float (half) pixel formats in the API (``CS_YUV420PH``..., ``IsFloat16``, ``IsFloatSample``).
+- New: 16 bit float (half) formats: ``BlankClip(pixel_type="YUV420PH")``, ``BuildPixelType(bits=16.0)``,
+  ``IsFloat16``, ``IsFloatSample``, ``ConvertBits(16.0)`` and the ``ConvertToXXX`` conversions (to and from 16 bit
+  float); every built-in filter takes them (the 32 bit float result, rounded once). Plugins get them as they are.
 - Windows packages: the default build is for Windows 10 and later, Windows 7 has its own ``_win7`` installer; the XP
   installer installs its VC++ redistributable now (it never did); no ``DevIL.dll`` in the system folder any more;
   every x86/x64 installer also comes without the bundled VC++ redistributable (``_no_vcredist``).
 
 Additions, changes
 ~~~~~~~~~~~~~~~~~~
-- 16 bit float (half) formats, first steps (interface 15): format names ``YUV420PH`` ... ``RGBPH``, ``RGBAPH``, ``YH``,
+- 16 bit float (half) formats (interface 15): format names ``YUV420PH`` ... ``RGBPH``, ``RGBAPH``, ``YH``,
   ``YAH`` and ``F16`` aliases (``YUV420PF16``, ``YF16``...); :doc:`BuildPixelType <corefilters/buildpixeltype>`
   ``bits=16.0``; :doc:`BlankClip <corefilters/blankclip>` makes them; ``IsFloat16`` and ``IsFloatSample``
-  (:doc:`clip properties <syntax/syntax_clip_properties>`). :doc:`ConvertBits <corefilters/convertbits>`
-  ``bits=16.0`` and 16 bit float sources; :doc:`ConvertToXXX <corefilters/convert>` ``bits=16.0`` and 16 bit float
-  sources; :doc:`ColorBars <corefilters/colorbars>`. 16 bit float is converted as 32 bit float and rounded once
-  (x86 F16C and AVX-512, ARM64 NEON code, bit-identical to C). The other built-in filters get 16 bit float input as
-  32 bit float and give back their 32 bit float result rounded to 16 bit float (a central wrap in the core); filters
-  that only move pixels keep it. Plugins get 16 bit float clips as they are. :doc:`Expr <corefilters/expr>` loads
-  and stores 16 bit float itself (x86 JIT with F16C, ARM64 NEON JIT, C), ``format="YUV420PH"`` too. The plane
-  filters (:doc:`ExtractX <corefilters/extract>`, :doc:`UToY, YToUV <corefilters/swap>`,
-  :doc:`CombinePlanes <corefilters/combineplanes>`) and :doc:`ShowRed, ShowY etc. <corefilters/showalpha>`
-  handle 16 bit float themselves; :doc:`Overlay <corefilters/overlay>` computes in 32 bit float and
-  rounds once (``output="YUV420PH"`` too); :doc:`Version <corefilters/version>` takes a 16 bit float
-  ``pixel_type``. The :doc:`resizers <corefilters/resize>` load and store 16 bit float themselves (the 32 bit
-  float result rounded once, 1.5-6x quicker than through the 32 bit float conversions); so do
-  :doc:`Merge, MergeChroma, MergeLuma <corefilters/merge>`. :doc:`Levels <corefilters/levels>`,
-  :doc:`Limiter <corefilters/limiter>` and :doc:`RGBAdjust <corefilters/adjust>` use a table per plane made by
-  their 32 bit float code (the same result; Levels with gamma and RGBAdjust 10-15x quicker); so do
-  :doc:`ColorYUV <corefilters/coloryuv>`, :doc:`Invert <corefilters/invert>` and
-  :doc:`Greyscale <corefilters/greyscale>` (YUV). The runtime functions (AverageLuma, the *Difference* functions,
-  YPlaneMax..., PlaneMinMaxStats) read 16 bit float directly: the values of the 32 bit float copy, without a frame
-  conversion per call (1.3-2.4x quicker in ScriptClip). :doc:`Layer <corefilters/layer>` computes only the
-  overlay's window (2-2.5x quicker); :doc:`ResetMask <corefilters/layer>` and
-  :doc:`MergeRGB/MergeARGB <corefilters/mergergb>` handle 16 bit float themselves.
+  (:doc:`clip properties <syntax/syntax_clip_properties>`). :doc:`ConvertBits <corefilters/convertbits>` and
+  :doc:`ConvertToXXX <corefilters/convert>`: ``bits=16.0`` and 16 bit float sources;
+  :doc:`ColorBars <corefilters/colorbars>` and :doc:`Version <corefilters/version>`: 16 bit float ``pixel_type``.
+  Every built-in filter takes 16 bit float clips: the result is the filter's 32 bit float result, rounded once to
+  16 bit float (x86 F16C/AVX-512 and ARM64 NEON code, bit-identical to C); filters that only move samples keep
+  them. :doc:`Expr <corefilters/expr>` reads and writes 16 bit float (``format="YUV420PH"`` too),
+  :doc:`Overlay <corefilters/overlay>` ``output="YUV420PH"``; :doc:`ShowRed, ShowY etc. <corefilters/showalpha>`,
+  :doc:`MergeRGB <corefilters/mergergb>` give 16 bit float formats from 16 bit float sources. The runtime functions
+  (AverageLuma, the *Difference* functions, YPlaneMax..., PlaneMinMaxStats) give the values of the 32 bit float
+  copy. Plugins get 16 bit float clips as they are.
 - RGBAdjust, 32 bit float: channels with gamma 1 (the default) skip ``pow``; same output, 4-11x quicker.
 - ConvertBits: 32 bit float range change (``fulls`` != ``fulld``) with AVX2 and AVX-512 code (FMA, up to 1 ULP
   different from the C/SSE2 code). Whole frames are memory bound (same speed); it is used by the 16 bit float paths.

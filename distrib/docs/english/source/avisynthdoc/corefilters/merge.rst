@@ -103,7 +103,7 @@ Changelog
 +-----------------+-----------------------------------------------------------------+
 | Version         | Changes                                                         |
 +=================+=================================================================+
-| AviSynth+ 3.7.7 | 16 bit float (half) clips handled natively.                     |
+| AviSynth+ 3.7.7 | 16 bit float (half) support.                                    |
 +-----------------+-----------------------------------------------------------------+
 | AviSynth+ r2487 || Merge: added planar RGB(A) and YUV(A) support.                 |
 |                 || Merge: SSE2 for 10-14 bits (10-16 for SSE4.1 still work).      |

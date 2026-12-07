@@ -9,7 +9,7 @@ For online documentation check https://avisynthplus.readthedocs.io/en/latest/
 Actual:
 https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/changelist377.html
 
-20261207 3.7.6.r5133 (pre 3.7.7)
+20261207 3.7.6.r5134 (pre 3.7.7)
 --------------------------------
 All changes since r5111, in short (details: "3.7.7 development" below):
 - Arrays passed to functions are no longer copied over and over: to a script function 13 whole-array copies per
@@ -70,6 +70,8 @@ All changes since r5111, in short (details: "3.7.7 development" below):
   16 bit float themselves: same results, 1.3-2.4x quicker in ScriptClip.
 - 16 bit float, step 15: Layer computes only the overlay's window (2-2.5x quicker), ResetMask, MergeRGB/MergeARGB
   handle 16 bit float themselves (the same result as before). Fix: Layer crash at an odd x/y on subsampled YUV.
+- 16 bit float, step 16: Text, Subtitle, ShowFrameNumber/SMPTE/Time, propShow draw on 16 bit float directly (the
+  same result, 4-7x quicker); Info shows the 16 bit float format; ShowCRC32 checksums the 16 bit float bytes.
 - AvsPmod (Fast Clip, gispos, doom9 p=2053182): a clip made on one host thread while another host thread was inside
   a frame request got no frame caches: the refresh did not return for minutes and playback stayed slow. The
   per-call state is kept per OS thread now (existed since 3.6.0).
@@ -868,6 +870,13 @@ Build environment:
   - ResetMask: per plane tables (a fill); MergeRGB/MergeARGB: plane copy, target RGBPH/RGBAPH ("y", "rgbap" too).
   - 4K, one thread, fps half / wrap (i7-11700): Layer 640x360 overlay 66 / 29, ResetMask 67 / 34, MergeRGB 20 / 9.
     Tests: helper/float16/phase10.cpp, layer_bench.cpp.
+- 16 bit float, step 16: Text table native; Compare stays on the float32 wrap.
+  - Bitmap font: the 32 bit float renderer on a 32 bit float copy of the text rectangle (+ chroma kernel margin),
+    rounded back once; one copy for all lines of a multi-line text (shared chroma samples are rounded once).
+  - GDI (Subtitle, gdi=true): the 32 bit float formula per touched sample, 16 bit float load / store.
+  - ShowCRC32: CRC of the 16 bit float bytes (was: of the 32 bit float copy). Info: the real format.
+  - 4K, one thread, fps half / wrap (i7-11700): Text 387 / 51, Subtitle 393 / 57. Tests: helper/float16/phase11.cpp,
+    text_bench.cpp.
 - C API loader moved from the installed headers to the FilterSDK/c_loader samples.
   Copy the chosen loader and avisynth_c_loader_common.h into your project.
   CMake location: share/doc/avisynth/examples/c_loader.

@@ -338,7 +338,7 @@ Changelog
 +=================+=============================================================+
 | AviSynth+ 3.7.7 || AddAlphaPlane: greyscale (Y) source gives YA (fix, #530).  |
 |                 || RemoveAlphaPlane: YA source gives Y.                       |
-|                 || ResetMask: 16 bit float clips handled natively.            |
+|                 || ResetMask: 16 bit float (half) support.                    |
 +-----------------+-------------------------------------------------------------+
 | AviSynth+ r2487 || Mask: support RGB64 and all Planar RGBA formats.           |
 |                 || ColorKeyMask: support RGB64 and all Planar RGBA formats.   |

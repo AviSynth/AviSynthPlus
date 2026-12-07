@@ -66,6 +66,7 @@
 #include <avs/minmax.h>
 #include "../core/internal.h"
 #include "../core/info.h"
+#include "../core/float16.h"
 #include "../core/strings.h"
 #include "../core/audio.h"
 #include <bitset>
@@ -357,6 +358,9 @@ void Antialiaser::FreeDC() {
 }
 
 
+// 16 bit float in ApplyPlanar_SoA: the 32 bit float formulas on the widened sample, rounded once
+static constexpr int text_bpp_half = 0;
+
 void Antialiaser::Apply(const VideoInfo& vi, PVideoFrame* frame, int pitch)
 {
   if (!soa_buf) return;
@@ -384,9 +388,10 @@ void Antialiaser::Apply(const VideoInfo& vi, PVideoFrame* frame, int pitch)
       bufU    = isRGB ? (*frame)->GetWritePtr(PLANAR_G) : (*frame)->GetWritePtr(PLANAR_U);
       bufV    = isRGB ? (*frame)->GetWritePtr(PLANAR_B) : (*frame)->GetWritePtr(PLANAR_V);
     }
-    const int bpp = vi.BitsPerComponent();
+    const int bpp = vi.IsFloat16() ? text_bpp_half : vi.BitsPerComponent();
 #define CALL_SOA(mode) \
     switch (bpp) { \
+    case text_bpp_half: ApplyPlanar_SoA<mode, text_bpp_half>(bufY, pitch, pitchUV, bufU, bufV, isRGB); break; \
     case 8:  ApplyPlanar_SoA<mode,  8>(bufY, pitch, pitchUV, bufU, bufV, isRGB); break; \
     case 10: ApplyPlanar_SoA<mode, 10>(bufY, pitch, pitchUV, bufU, bufV, isRGB); break; \
     case 12: ApplyPlanar_SoA<mode, 12>(bufY, pitch, pitchUV, bufU, bufV, isRGB); break; \
@@ -434,6 +439,19 @@ static AVS_FORCEINLINE int text_addend_to_limited(int addend) {
 
 // Float: addends to 8 bit level / 255 at full coverage. 33024 * 255 * 255 / 32768
 static constexpr float text_addend_to_float = 1.0f / 65533.0078125f;
+
+// 32 bit float or 16 bit float (half) samples, read and written as float
+template<int bits_per_pixel>
+struct TextFloatSample {
+  static AVS_FORCEINLINE float load(const BYTE* row, int x) {
+    if constexpr (bits_per_pixel == text_bpp_half) return half_to_float(reinterpret_cast<const uint16_t*>(row)[x]);
+    else return reinterpret_cast<const float*>(row)[x];
+  }
+  static AVS_FORCEINLINE void store(BYTE* row, int x, float v) {
+    if constexpr (bits_per_pixel == text_bpp_half) reinterpret_cast<uint16_t*>(row)[x] = float_to_half(v);
+    else reinterpret_cast<float*>(row)[x] = v;
+  }
+};
 
 // Hoping that bits_per_pixel template make it quicker
 template<MaskMode maskMode, int bits_per_pixel>
@@ -484,15 +502,15 @@ void Antialiaser::ApplyPlanar_SoA(BYTE* buf, int pitch, int pitchUV, BYTE* bufU,
       buf_row   += pitch;
       y_row_ptr += 4 * w_stride;
     }
-  } else { // float: Y/R plane assumes 0..1 scale
+  } else { // float (32 or 16 bit): Y/R plane assumes 0..1 scale
+    using S = TextFloatSample<bits_per_pixel>;
     for (int y = yb; y <= yt; ++y) {
       const uint16_t* ba_y = y_row_ptr;
       const uint16_t* ry_y = y_row_ptr + w_stride;
-      float* p = reinterpret_cast<float*>(buf_row);
       for (int x = xl; x <= xr; ++x) {
         const int ba = ba_y[x];
         if (ba != 256)
-          p[x] = p[x] * ba / 256.0f + ry_y[x] * text_addend_to_float;
+          S::store(buf_row, x, S::load(buf_row, x) * ba / 256.0f + ry_y[x] * text_addend_to_float);
       }
       buf_row   += pitch;
       y_row_ptr += 4 * w_stride;
@@ -563,14 +581,13 @@ void Antialiaser::ApplyPlanar_SoA(BYTE* buf, int pitch, int pitchUV, BYTE* bufU,
       const uint16_t* ba_row = prep_row;
       const uint16_t* u_row  = prep_row + cw;
       const uint16_t* v_row  = prep_row + 2 * cw;
-      float* pU = reinterpret_cast<float*>(bufU_row);
-      float* pV = reinterpret_cast<float*>(bufV_row);
+      using S = TextFloatSample<bits_per_pixel>;
       for (int xs = xl_uv; xs <= xr_uv; ++xs) {
         const int ba = ba_row[xs - xl_uv];
         if (ba != 256) {
           const float ba_f = ba * scale_1_per_256;
-          pU[xs] = (pU[xs] + middle_shift) * ba_f + u_row[xs - xl_uv] * text_addend_to_float - middle_shift;
-          pV[xs] = (pV[xs] + middle_shift) * ba_f + v_row[xs - xl_uv] * text_addend_to_float - middle_shift;
+          S::store(bufU_row, xs, (S::load(bufU_row, xs) + middle_shift) * ba_f + u_row[xs - xl_uv] * text_addend_to_float - middle_shift);
+          S::store(bufV_row, xs, (S::load(bufV_row, xs) + middle_shift) * ba_f + v_row[xs - xl_uv] * text_addend_to_float - middle_shift);
         }
       }
       bufU_row   += pitchUV;

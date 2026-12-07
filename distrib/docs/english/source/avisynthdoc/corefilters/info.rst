@@ -171,6 +171,8 @@ Changelog
 +-----------------+-----------------------------------------------------------------------+
 | Version         | Changes                                                               |
 +=================+=======================================================================+
+| AviSynth+ 3.7.7 || 16 bit float (half) support.                                         |
++-----------------+-----------------------------------------------------------------------+
 | AviSynth+ 3.7.6 || Add ``gdi`` parameter to select between Windows GDI antialiased      |
 |                 |  rendering (slow, high quality) and the built-in bitmap font (fast,   |
 |                 |  cross-platform). Defaults to ``true`` on Windows with GDI.           |

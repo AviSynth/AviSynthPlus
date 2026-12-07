@@ -59,10 +59,12 @@
 #include <cstdio>
 #include <cassert>
 #include <type_traits>
+#include <memory>
 #include "fonts/fixedfonts.h"
 #include "strings.h"
 #include "../convert/convert_helper.h"
 #include "../filters/overlay/blend_common.h" // chromaLocationToMaskPlacement
+#include "float16.h"
 
 // helper function for remapping an utf8 string to font index entry list
 // Invalid UTF-8 gives one empty character (index 0), then decoding goes on, so that a following valid
@@ -1965,8 +1967,81 @@ std::shared_ptr<const BitmapFont> GetBitmapFont(int size, const char* name, bool
   return GetAndRevealCamouflagedEnv(env)->GetCachedBitmapFont(size, name, bold);
 }
 
+// 16 bit float text: the 32 bit float renderer draws on a 32 bit float copy of a rectangle of the frame, which is
+// rounded back once at the end (the same as on the 32 bit float frame; the rectangle's other samples come back
+// unchanged). Several lines on one frame share one canvas: the chroma kernels of neighbouring lines touch the same
+// samples, which must not be rounded in between.
+class Float16TextCanvas {
+  BYTE* hdstps[3] = { nullptr };
+  int hpitches[3] = { 0 };
+  std::vector<float> rect[3];
+  int sx[3] = { 0 }, sy[3] = { 0 };
+  int planecount = 0, rx0 = 0, ry0 = 0, rx1 = 0, ry1 = 0;
+public:
+  BYTE* dstps[3] = { nullptr };
+  int pitches[3] = { 0 };
+
+  // _rx0.._rx1, _ry0.._ry1 (exclusive ends): luma rectangle on the chroma grid
+  Float16TextCanvas(BYTE** _dstps, const int* _pitches, int _planecount, bool isRGB, int logXRatioUV, int logYRatioUV,
+    int _rx0, int _ry0, int _rx1, int _ry1)
+    : planecount(_planecount), rx0(_rx0), ry0(_ry0), rx1(_rx1), ry1(_ry1)
+  {
+    for (int i = 0; i < planecount; i++) {
+      hdstps[i] = _dstps[i];
+      hpitches[i] = _pitches[i];
+      if (i > 0 && !isRGB) { sx[i] = logXRatioUV; sy[i] = logYRatioUV; }
+      const int cx0 = rx0 >> sx[i], cy0 = ry0 >> sy[i];
+      const int cw = (rx1 - rx0) >> sx[i], ch = (ry1 - ry0) >> sy[i];
+      rect[i].resize((size_t)cw * ch);
+      pitches[i] = cw * (int)sizeof(float);
+      for (int yy = 0; yy < ch; yy++) {
+        const uint16_t* src = reinterpret_cast<const uint16_t*>(hdstps[i] + (size_t)(cy0 + yy) * hpitches[i]) + cx0;
+        float* d = rect[i].data() + (size_t)yy * cw;
+        for (int xx = 0; xx < cw; xx++) d[xx] = half_to_float(src[xx]);
+      }
+      // the frame's plane origin, as seen from the copy: the renderer adds the frame coordinates
+      dstps[i] = reinterpret_cast<BYTE*>(reinterpret_cast<intptr_t>(rect[i].data())
+        - (intptr_t)cx0 * (intptr_t)sizeof(float) - (intptr_t)cy0 * pitches[i]);
+    }
+  }
+
+  ~Float16TextCanvas()
+  {
+    for (int i = 0; i < planecount; i++) {
+      const int cx0 = rx0 >> sx[i], cy0 = ry0 >> sy[i];
+      const int cw = (rx1 - rx0) >> sx[i], ch = (ry1 - ry0) >> sy[i];
+      for (int yy = 0; yy < ch; yy++) {
+        uint16_t* d = reinterpret_cast<uint16_t*>(hdstps[i] + (size_t)(cy0 + yy) * hpitches[i]) + cx0;
+        const float* src = rect[i].data() + (size_t)yy * cw;
+        for (int xx = 0; xx < cw; xx++) d[xx] = float_to_half(src[xx]);
+      }
+    }
+  }
+};
+
+// The luma rectangle a text line may change (exclusive ends): the text plus a margin for the chroma kernels, on the
+// chroma grid, clamped to the frame. false: nothing is drawn.
+static bool TextLineRect(const BitmapFont* current_font, const VideoInfo& vi, int x, int y, const std::string& s_utf8,
+  int align, bool useHalocolor, int& rx0, int& ry0, int& rx1, int& ry1)
+{
+  std::vector<int> s_remapped = current_font->remap(s_utf8);
+  PreRendered pre(current_font->font_bitmaps.data(), current_font->fontline_bytes, vi.width, vi.height, x, y, s_remapped,
+    current_font->bbx_array, align, useHalocolor, current_font->global_bbx.width, current_font->global_bbx.height);
+  if (pre.len <= 0 || pre.text_width <= 0 || pre.yend <= pre.ystart)
+    return false;
+  const bool sub = !vi.IsY() && !vi.IsYA() && !vi.IsRGB();
+  const int HS = sub ? 1 << vi.GetPlaneWidthSubsampling(PLANAR_U) : 1;
+  const int VS = sub ? 1 << vi.GetPlaneHeightSubsampling(PLANAR_U) : 1;
+  rx0 = std::max(0, pre.x - 4 * HS) & ~(HS - 1);
+  rx1 = std::min(vi.width, (pre.x + pre.text_width + 4 * HS + HS - 1) & ~(HS - 1));
+  ry0 = std::max(0, pre.y - 4 * VS) & ~(VS - 1);
+  ry1 = std::min(vi.height, (pre.y + (pre.yend - pre.ystart) + 4 * VS + VS - 1) & ~(VS - 1));
+  return rx1 > rx0 && ry1 > ry0;
+}
+
 static void DrawString_internal(const BitmapFont* current_font, const VideoInfo& vi, PVideoFrame& dst, int x, int y, std::string& s_utf8,
-  int color, int halocolor, bool useHalocolor, int align, bool fadeBackground, int chromalocation)
+  int color, int halocolor, bool useHalocolor, int align, bool fadeBackground, int chromalocation,
+  Float16TextCanvas* canvas = nullptr)
 {
   //static BitmapFont_10_20 infoFont1020; // constructor runs once, single instance
 
@@ -2044,78 +2119,96 @@ static void DrawString_internal(const BitmapFont* current_font, const VideoInfo&
   }
 
   // planar and Y
-  if (fadeBackground) {
-    if (isRGB) {
-      switch (bits_per_pixel)
-      {
-      case 8:
-        do_DrawStringPlanar<uint8_t, true, true>(width, height, dstps, pitches, logXRatioUV, logYRatioUV, planecount, bits_per_pixel, current_font, x, y, s_remapped, color, halocolor, align, useHalocolor, chromaMode);
-        break;
-      case 10:
-      case 12:
-      case 14:
-      case 16:
-        do_DrawStringPlanar<uint16_t, true, true>(width, height, dstps, pitches, logXRatioUV, logYRatioUV, planecount, bits_per_pixel, current_font, x, y, s_remapped, color, halocolor, align, useHalocolor, chromaMode);
-        break;
-      case 32:
-        do_DrawStringPlanar<float, true, true>(width, height, dstps, pitches, logXRatioUV, logYRatioUV, planecount, bits_per_pixel, current_font, x, y, s_remapped, color, halocolor, align, useHalocolor, chromaMode);
-        break;
+  auto draw_planar = [&](BYTE** dstps, int* pitches, int bits_per_pixel) {
+    if (fadeBackground) {
+      if (isRGB) {
+        switch (bits_per_pixel)
+        {
+        case 8:
+          do_DrawStringPlanar<uint8_t, true, true>(width, height, dstps, pitches, logXRatioUV, logYRatioUV, planecount, bits_per_pixel, current_font, x, y, s_remapped, color, halocolor, align, useHalocolor, chromaMode);
+          break;
+        case 10:
+        case 12:
+        case 14:
+        case 16:
+          do_DrawStringPlanar<uint16_t, true, true>(width, height, dstps, pitches, logXRatioUV, logYRatioUV, planecount, bits_per_pixel, current_font, x, y, s_remapped, color, halocolor, align, useHalocolor, chromaMode);
+          break;
+        case 32:
+          do_DrawStringPlanar<float, true, true>(width, height, dstps, pitches, logXRatioUV, logYRatioUV, planecount, bits_per_pixel, current_font, x, y, s_remapped, color, halocolor, align, useHalocolor, chromaMode);
+          break;
+        }
+      }
+      else {
+        switch (bits_per_pixel)
+        {
+        case 8:
+          do_DrawStringPlanar<uint8_t, true, false>(width, height, dstps, pitches, logXRatioUV, logYRatioUV, planecount, bits_per_pixel, current_font, x, y, s_remapped, color, halocolor, align, useHalocolor, chromaMode);
+          break;
+        case 10:
+        case 12:
+        case 14:
+        case 16:
+          do_DrawStringPlanar<uint16_t, true, false>(width, height, dstps, pitches, logXRatioUV, logYRatioUV, planecount, bits_per_pixel, current_font, x, y, s_remapped, color, halocolor, align, useHalocolor, chromaMode);
+          break;
+        case 32:
+          do_DrawStringPlanar<float, true, false>(width, height, dstps, pitches, logXRatioUV, logYRatioUV, planecount, bits_per_pixel, current_font, x, y, s_remapped, color, halocolor, align, useHalocolor, chromaMode);
+          break;
+        }
       }
     }
     else {
-      switch (bits_per_pixel)
-      {
-      case 8:
-        do_DrawStringPlanar<uint8_t, true, false>(width, height, dstps, pitches, logXRatioUV, logYRatioUV, planecount, bits_per_pixel, current_font, x, y, s_remapped, color, halocolor, align, useHalocolor, chromaMode);
-        break;
-      case 10:
-      case 12:
-      case 14:
-      case 16:
-        do_DrawStringPlanar<uint16_t, true, false>(width, height, dstps, pitches, logXRatioUV, logYRatioUV, planecount, bits_per_pixel, current_font, x, y, s_remapped, color, halocolor, align, useHalocolor, chromaMode);
-        break;
-      case 32:
-        do_DrawStringPlanar<float, true, false>(width, height, dstps, pitches, logXRatioUV, logYRatioUV, planecount, bits_per_pixel, current_font, x, y, s_remapped, color, halocolor, align, useHalocolor, chromaMode);
-        break;
+      if (isRGB) {
+        switch (bits_per_pixel)
+        {
+        case 8:
+          do_DrawStringPlanar<uint8_t, false, true>(width, height, dstps, pitches, logXRatioUV, logYRatioUV, planecount, bits_per_pixel, current_font, x, y, s_remapped, color, halocolor, align, useHalocolor, chromaMode);
+          break;
+        case 10:
+        case 12:
+        case 14:
+        case 16:
+          do_DrawStringPlanar<uint16_t, false, true>(width, height, dstps, pitches, logXRatioUV, logYRatioUV, planecount, bits_per_pixel, current_font, x, y, s_remapped, color, halocolor, align, useHalocolor, chromaMode);
+          break;
+        case 32:
+          do_DrawStringPlanar<float, false, true>(width, height, dstps, pitches, logXRatioUV, logYRatioUV, planecount, bits_per_pixel, current_font, x, y, s_remapped, color, halocolor, align, useHalocolor, chromaMode);
+          break;
+        }
+      }
+      else {
+        switch (bits_per_pixel)
+        {
+        case 8:
+          do_DrawStringPlanar<uint8_t, false, false>(width, height, dstps, pitches, logXRatioUV, logYRatioUV, planecount, bits_per_pixel, current_font, x, y, s_remapped, color, halocolor, align, useHalocolor, chromaMode);
+          break;
+        case 10:
+        case 12:
+        case 14:
+        case 16:
+          do_DrawStringPlanar<uint16_t, false, false>(width, height, dstps, pitches, logXRatioUV, logYRatioUV, planecount, bits_per_pixel, current_font, x, y, s_remapped, color, halocolor, align, useHalocolor, chromaMode);
+          break;
+        case 32:
+          do_DrawStringPlanar<float, false, false>(width, height, dstps, pitches, logXRatioUV, logYRatioUV, planecount, bits_per_pixel, current_font, x, y, s_remapped, color, halocolor, align, useHalocolor, chromaMode);
+          break;
+        }
       }
     }
+  };
+
+  if (!vi.IsFloat16()) {
+    draw_planar(dstps, pitches, bits_per_pixel);
+    return;
   }
-  else {
-    if (isRGB) {
-      switch (bits_per_pixel)
-      {
-      case 8:
-        do_DrawStringPlanar<uint8_t, false, true>(width, height, dstps, pitches, logXRatioUV, logYRatioUV, planecount, bits_per_pixel, current_font, x, y, s_remapped, color, halocolor, align, useHalocolor, chromaMode);
-        break;
-      case 10:
-      case 12:
-      case 14:
-      case 16:
-        do_DrawStringPlanar<uint16_t, false, true>(width, height, dstps, pitches, logXRatioUV, logYRatioUV, planecount, bits_per_pixel, current_font, x, y, s_remapped, color, halocolor, align, useHalocolor, chromaMode);
-        break;
-      case 32:
-        do_DrawStringPlanar<float, false, true>(width, height, dstps, pitches, logXRatioUV, logYRatioUV, planecount, bits_per_pixel, current_font, x, y, s_remapped, color, halocolor, align, useHalocolor, chromaMode);
-        break;
-      }
-    }
-    else {
-      switch (bits_per_pixel)
-      {
-      case 8:
-        do_DrawStringPlanar<uint8_t, false, false>(width, height, dstps, pitches, logXRatioUV, logYRatioUV, planecount, bits_per_pixel, current_font, x, y, s_remapped, color, halocolor, align, useHalocolor, chromaMode);
-        break;
-      case 10:
-      case 12:
-      case 14:
-      case 16:
-        do_DrawStringPlanar<uint16_t, false, false>(width, height, dstps, pitches, logXRatioUV, logYRatioUV, planecount, bits_per_pixel, current_font, x, y, s_remapped, color, halocolor, align, useHalocolor, chromaMode);
-        break;
-      case 32:
-        do_DrawStringPlanar<float, false, false>(width, height, dstps, pitches, logXRatioUV, logYRatioUV, planecount, bits_per_pixel, current_font, x, y, s_remapped, color, halocolor, align, useHalocolor, chromaMode);
-        break;
-      }
-    }
+
+  // 16 bit float: see Float16TextCanvas
+  if (canvas) {
+    draw_planar(canvas->dstps, canvas->pitches, 32);
+    return;
   }
+  int rx0, ry0, rx1, ry1;
+  if (!TextLineRect(current_font, vi, x, y, s_utf8, align, useHalocolor, rx0, ry0, rx1, ry1))
+    return;
+  Float16TextCanvas line_canvas(dstps, pitches, planecount, isRGB, logXRatioUV, logYRatioUV, rx0, ry0, rx1, ry1);
+  draw_planar(line_canvas.dstps, line_canvas.pitches, 32);
 }
 
 void SimpleTextOutW(const BitmapFont *current_font, const VideoInfo& vi, PVideoFrame& frame, int real_x, int real_y, std::string& text_utf8,
@@ -2157,10 +2250,39 @@ void SimpleTextOutW_multi(const BitmapFont *current_font, const VideoInfo& vi, P
     real_y -= (int)((fontSize + lsp / 8.0) * (int)(parts.size() - 1) / 2.0 + 0.5);
 
   const int orig_real_y = real_y;
+  auto line_y = [&](int linecount) { return orig_real_y + fontSize * linecount + (int)(lsp / 8.0 * linecount + 0.5); };
+
+  // 16 bit float: one canvas for all lines (see Float16TextCanvas)
+  std::unique_ptr<Float16TextCanvas> canvas;
+  if (vi.IsFloat16() && vi.IsPlanar() && parts.size() > 1) {
+    int ux0 = vi.width, uy0 = vi.height, ux1 = 0, uy1 = 0;
+    for (size_t k = 0; k < parts.size(); k++) {
+      int rx0, ry0, rx1, ry1;
+      if (TextLineRect(current_font, vi, real_x, line_y((int)k), parts[k], align, useHaloColor, rx0, ry0, rx1, ry1)) {
+        ux0 = std::min(ux0, rx0); uy0 = std::min(uy0, ry0); ux1 = std::max(ux1, rx1); uy1 = std::max(uy1, ry1);
+      }
+    }
+    if (ux1 <= ux0 || uy1 <= uy0)
+      return;
+    const bool isRGB = vi.IsRGB();
+    const int planes[4] = { isRGB ? PLANAR_G : PLANAR_Y, isRGB ? PLANAR_B : PLANAR_U, isRGB ? PLANAR_R : PLANAR_V, PLANAR_A };
+    const int planecount = vi.IsYA() ? 1 : std::min(vi.NumComponents(), 3);
+    BYTE* dstps[3] = { nullptr };
+    int pitches[3] = { 0 };
+    for (int i = 0; i < planecount; i++) {
+      dstps[i] = frame->GetWritePtr(planes[i]);
+      pitches[i] = frame->GetPitch(planes[i]);
+    }
+    const bool sub = !vi.IsY() && !vi.IsYA() && !isRGB;
+    canvas = std::make_unique<Float16TextCanvas>(dstps, pitches, planecount, isRGB,
+      sub ? vi.GetPlaneWidthSubsampling(PLANAR_U) : 0, sub ? vi.GetPlaneHeightSubsampling(PLANAR_U) : 0, ux0, uy0, ux1, uy1);
+  }
+
   int linecount = 0;
   for (auto s_utf8 : parts) {
-    real_y = orig_real_y + fontSize * linecount + (int)(lsp / 8.0 * linecount + 0.5);
-    SimpleTextOutW(current_font, vi, frame, real_x, real_y, s_utf8, fadeBackground, textcolor, halocolor, useHaloColor, align, chromalocation);
+    real_y = line_y(linecount);
+    DrawString_internal(current_font, vi, frame, real_x, real_y, s_utf8, textcolor, halocolor, useHaloColor, align, fadeBackground,
+      chromalocation, canvas.get());
     linecount++;
   }
 }

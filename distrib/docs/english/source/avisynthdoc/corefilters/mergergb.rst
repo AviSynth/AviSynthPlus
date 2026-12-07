@@ -69,7 +69,7 @@ Also see :ref:`here <multiclip>` for the resulting clip properties.
 +-----------+-----------------------------------------------------------------------------------+
 | Changelog |                                                                                   |
 +===========+===================================================================================+
-| 3.7.7     || 16 bit float sources handled natively: planar RGBPH/RGBAPH output (also with     |
+| 3.7.7     || 16 bit float (half) support: planar RGBPH/RGBAPH output (also with               |
 |           |  pixel_type "rgb", "rgbp", "rgbap"); 16 bit float and 16 bit integer clips cannot |
 |           |  be mixed                                                                         |
 +-----------+-----------------------------------------------------------------------------------+

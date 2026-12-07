@@ -520,6 +520,7 @@ Changelog
 | Version         | Changes                                                                  |
 +=================+==========================================================================+
 | AviSynth+ 3.7.7 | | Fix: ``Subtitle`` (``gdi=true``), YUV 10-16 bit: limited range levels. |
+|                 | | 16 bit float (half) support.                                           |
 |                 | | Fix: ``Subtitle`` (``gdi=true``), 10-16 bit: overflow on a bright      |
 |                 |   background, text edges were dark or out of range.                      |
 |                 | | Fix: ``Subtitle`` (``gdi=true``), 32 bit float: chroma was off by half |

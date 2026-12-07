@@ -274,7 +274,7 @@ static const struct { const AVSFunction* table; Float16WrapMode mode; } float16_
   { Field_filters, Float16WrapMode::None },          // moves fields, rows, columns, frames (except Bob)
   { Fps_filters, Float16WrapMode::None },            // frame selection (except ConvertFPS)
   { Source_filters, Float16WrapMode::None },         // BlankClip, ColorBars: native; Version: below
-  { Conditional_filters, Float16WrapMode::None },    // select / evaluate / write props: no pixel work (propShow: below)
+  { Conditional_filters, Float16WrapMode::None },    // select / evaluate / write props: no pixel work (propShow: Text)
   { Conditional_funtions_filters, Float16WrapMode::None }, // statistics: 16 bit float read as its 32 bit float copy
   { Convert_filters, Float16WrapMode::None },        // ConvertBits, ConvertToXXX: native (convert_float16_wrap)
   { Resample_filters, Float16WrapMode::None },       // resizers: 16 bit float loads / stores around the 32 bit float code
@@ -283,6 +283,7 @@ static const struct { const AVSFunction* table; Float16WrapMode mode; } float16_
   { Color_filters, Float16WrapMode::None },          // ColorYUV: per plane tables
   { Greyscale_filters, Float16WrapMode::None },      // Greyscale: YUV per plane tables, RGB the wrap's steps inside
   { Layer_filters, Float16WrapMode::None },          // Layer: window only; ResetMask, Invert: tables; MergeRGB, Show*: copy
+  { Text_filters, Float16WrapMode::None },           // Text, Subtitle, Show*, Info: text rectangle only; ShowCRC32: CRC of the 16 bit float bytes (Compare: below)
 };
 
 struct Float16NameMode { const char* name; Float16WrapMode mode; };
@@ -305,7 +306,7 @@ static const Float16NameMode float16_name_modes[] = {
   { "ConvertFPS", Float16WrapMode::Wrap },        // blends frames
   { "AddAlphaPlane", Float16WrapMode::Wrap },     // writes an alpha value
   { "ConvertBackToYUY2", Float16WrapMode::Wrap },
-  { "propShow", Float16WrapMode::Wrap },          // draws text
+  { "Compare", Float16WrapMode::Wrap },           // Text table: statistics
   { "Tweak", Float16WrapMode::Wrap },             // hue / saturation: U and V together
   { "MaskHS", Float16WrapMode::Wrap },
   { "Mask", Float16WrapMode::Wrap },              // Layer table: luma of the mask clip

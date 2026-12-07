@@ -672,7 +672,7 @@ Changelog
 | Version         | Changes                                                       |
 +=================+===============================================================+
 | 3.7.7           || Float parameters must be finite                              |
-|                 || 16 bit float (half) clips handled natively                   |
+|                 || 16 bit float (half) support                                  |
 +-----------------+---------------------------------------------------------------+
 | 3.7.4           || Add "force" parameter                                        |
 |                 || Add "keep_center" parameter                                  |

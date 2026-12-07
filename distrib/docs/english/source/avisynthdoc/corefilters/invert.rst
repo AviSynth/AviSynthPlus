@@ -86,7 +86,7 @@ Changelog
 +-----------------+--------------------------------------------------------+
 | Version         | Changes                                                |
 +=================+========================================================+
-| AviSynth+ 3.7.7 | 16 bit float clips handled natively.                   |
+| AviSynth+ 3.7.7 | 16 bit float (half) support.                           |
 +-----------------+--------------------------------------------------------+
 | AviSynth+ 3.7.6 | Planar YUV: U/V chroma inversion changed from XOR with |
 |                 | maximum to pivot around neutral (``256 - value`` for   |
