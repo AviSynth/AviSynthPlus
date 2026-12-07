@@ -46,6 +46,9 @@
 #include <x86intrin.h> // GCC/MinGW/Clang/LLVM
 #endif
 #include <immintrin.h>
+#include <avs/config.h>
+#include <cstdint>
+#include "../../core/float16.h"
 
 
 #if !defined(__FMA__)
@@ -130,48 +133,80 @@ template void average_plane_avx2<uint16_t>(BYTE *p1, const BYTE *p2, int p1_pitc
 // weighted_merge_planar AVX2 implementations moved to overlay/intel/blend_common_avx2.cpp
 // (see weighted_merge_avx2 / weighted_merge_float_avx2)
 
-void average_plane_avx2_float(BYTE* p1, const BYTE* p2, int p1_pitch, int p2_pitch, int rowsize, int height) {
+// The sample type by an IO class: 32 bit float, or 16 bit float widened in registers (F16C) and rounded once
+// at the store. The same arithmetic for both. gcc/clang -mavx2 does not enable F16C: the target is given.
+#if defined(__GNUC__) || defined(__clang__)
+#define AVS_TARGET_F16C_MG __attribute__((target("f16c")))
+#else
+#define AVS_TARGET_F16C_MG
+#endif
+namespace {
+struct AvgIOFloat8 {
+  typedef float pixel_t;
+  static AVS_FORCEINLINE __m256 load8(const float* p) { return _mm256_loadu_ps(p); }
+  static AVS_FORCEINLINE void store8(float* p, __m256 v) { _mm256_storeu_ps(p, v); }
+  static AVS_FORCEINLINE float load1(const float* p) { return *p; }
+  static AVS_FORCEINLINE void store1(float* p, float v) { *p = v; }
+};
+struct AvgIOHalf8 {
+  typedef uint16_t pixel_t;
+  AVS_TARGET_F16C_MG static AVS_FORCEINLINE __m256 load8(const uint16_t* p) {
+    return _mm256_cvtph_ps(_mm_loadu_si128(reinterpret_cast<const __m128i*>(p)));
+  }
+  AVS_TARGET_F16C_MG static AVS_FORCEINLINE void store8(uint16_t* p, __m256 v) {
+    _mm_storeu_si128(reinterpret_cast<__m128i*>(p), _mm256_cvtps_ph(v, _MM_FROUND_TO_NEAREST_INT));
+  }
+  static AVS_FORCEINLINE float load1(const uint16_t* p) { return half_to_float(*p); }
+  static AVS_FORCEINLINE void store1(uint16_t* p, float v) { *p = float_to_half(v); }
+};
+} // namespace
+
+template<typename IO>
+AVS_TARGET_F16C_MG
+static void average_plane_avx2_float_t(BYTE* p1b, const BYTE* p2b, int p1_pitch, int p2_pitch, int width, int height) {
+  typedef typename IO::pixel_t pixel_t;
   const auto v_half = _mm256_set1_ps(0.5f);
 
-  // Process 64 bytes (16 floats) per iteration
-  const int wMod64 = (rowsize / 64) * 64;
-  // Process 32 bytes (8 floats) per iteration (for the remainder)
-  const int wMod32 = (rowsize / 32) * 32;
+  const int wMod16 = (width / 16) * 16; // 16 samples per iteration
+  const int wMod8 = (width / 8) * 8;    // 8 samples per iteration (for the remainder)
 
   for (int y = 0; y < height; y++) {
+    pixel_t* p1 = reinterpret_cast<pixel_t*>(p1b + (size_t)y * p1_pitch);
+    const pixel_t* p2 = reinterpret_cast<const pixel_t*>(p2b + (size_t)y * p2_pitch);
     int x = 0;
 
-    // 16 floats at a time
-    for (; x < wMod64; x += 64) {
-      // Load 16 floats from p1 and 16 from p2
-      auto p1_a = _mm256_loadu_ps(reinterpret_cast<const float*>(p1 + x));
-      auto p1_b = _mm256_loadu_ps(reinterpret_cast<const float*>(p1 + x + 32));
-      auto p2_a = _mm256_loadu_ps(reinterpret_cast<const float*>(p2 + x));
-      auto p2_b = _mm256_loadu_ps(reinterpret_cast<const float*>(p2 + x + 32));
+    for (; x < wMod16; x += 16) {
+      auto p1_a = IO::load8(p1 + x);
+      auto p1_b = IO::load8(p1 + x + 8);
+      auto p2_a = IO::load8(p2 + x);
+      auto p2_b = IO::load8(p2 + x + 8);
 
       // result = (p1 + p2) * 0.5
       auto res_a = _mm256_mul_ps(_mm256_add_ps(p1_a, p2_a), v_half);
       auto res_b = _mm256_mul_ps(_mm256_add_ps(p1_b, p2_b), v_half);
 
-      _mm256_storeu_ps(reinterpret_cast<float*>(p1 + x), res_a);
-      _mm256_storeu_ps(reinterpret_cast<float*>(p1 + x + 32), res_b);
+      IO::store8(p1 + x, res_a);
+      IO::store8(p1 + x + 8, res_b);
     }
 
-    // 8 floats at a time
-    for (; x < wMod32; x += 32) {
-      auto px1 = _mm256_loadu_ps(reinterpret_cast<const float*>(p1 + x));
-      auto px2 = _mm256_loadu_ps(reinterpret_cast<const float*>(p2 + x));
-      auto res = _mm256_mul_ps(_mm256_add_ps(px1, px2), v_half);
-      _mm256_storeu_ps(reinterpret_cast<float*>(p1 + x), res);
+    for (; x < wMod8; x += 8) {
+      auto px1 = IO::load8(p1 + x);
+      auto px2 = IO::load8(p2 + x);
+      IO::store8(p1 + x, _mm256_mul_ps(_mm256_add_ps(px1, px2), v_half));
     }
 
     // Scalar tail widths
-    for (int i = x / 4; i < rowsize / 4; i++) {
-      reinterpret_cast<float*>(p1)[i] = (reinterpret_cast<float*>(p1)[i] + reinterpret_cast<const float*>(p2)[i]) * 0.5f;
-    }
-
-    p1 += p1_pitch;
-    p2 += p2_pitch;
+    for (; x < width; x++)
+      IO::store1(p1 + x, (IO::load1(p1 + x) + IO::load1(p2 + x)) * 0.5f);
   }
+}
+
+void average_plane_avx2_float(BYTE* p1, const BYTE* p2, int p1_pitch, int p2_pitch, int rowsize, int height) {
+  average_plane_avx2_float_t<AvgIOFloat8>(p1, p2, p1_pitch, p2_pitch, rowsize / 4, height);
+}
+
+// needs F16C; rowsize in bytes
+void average_plane_avx2_float16(BYTE* p1, const BYTE* p2, int p1_pitch, int p2_pitch, int rowsize, int height) {
+  average_plane_avx2_float_t<AvgIOHalf8>(p1, p2, p1_pitch, p2_pitch, rowsize / 2, height);
 }
 

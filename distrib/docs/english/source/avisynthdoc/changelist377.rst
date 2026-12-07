@@ -71,7 +71,8 @@ Additions, changes
   handle 16 bit float themselves; :doc:`Overlay <corefilters/overlay>` computes in 32 bit float and
   rounds once (``output="YUV420PH"`` too); :doc:`Version <corefilters/version>` takes a 16 bit float
   ``pixel_type``. The :doc:`resizers <corefilters/resize>` load and store 16 bit float themselves (the 32 bit
-  float result rounded once, 1.5-6x quicker than through the 32 bit float conversions).
+  float result rounded once, 1.5-6x quicker than through the 32 bit float conversions); so do
+  :doc:`Merge, MergeChroma, MergeLuma <corefilters/merge>`.
 - ConvertBits: 32 bit float range change (``fulls`` != ``fulld``) with AVX2 and AVX-512 code (FMA, up to 1 ULP
   different from the C/SSE2 code). Whole frames are memory bound (same speed); it is used by the 16 bit float paths.
   16 bit float range changes (half to half, half to and from 32 bit float) are one fused pass on AVX2/AVX-512 CPUs.

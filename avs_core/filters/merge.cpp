@@ -47,6 +47,7 @@
 #include "../core/internal.h"
 #include "avs/alignment.h"
 #include <cstdint>
+#include "../core/float16.h"
 
 
 /* -----------------------------------
@@ -109,18 +110,36 @@ static void average_plane_c(BYTE *p1, const BYTE *p2, int p1_pitch, int p2_pitch
     p2 += p2_pitch;
   }
 }
-// for float
-static void average_plane_c_float(BYTE *p1, const BYTE *p2, int p1_pitch, int p2_pitch, int rowsize, int height) {
+// for float; the sample type by an IO class: 32 bit float, or 16 bit float widened exactly and rounded once at
+// the store (core/float16.h). The same arithmetic for both.
+namespace {
+struct AvgIOFloat {
+  typedef float pixel_t;
+  static AVS_FORCEINLINE float load(const float* p) { return *p; }
+  static AVS_FORCEINLINE void store(float* p, float v) { *p = v; }
+};
+struct AvgIOHalf {
+  typedef uint16_t pixel_t;
+  static AVS_FORCEINLINE float load(const uint16_t* p) { return half_to_float(*p); }
+  static AVS_FORCEINLINE void store(uint16_t* p, float v) { *p = float_to_half(v); }
+};
+} // namespace
 
-  size_t rs = rowsize / sizeof(float);
-
+// width in samples (the SIMD versions count samples too: one loop for both sample sizes)
+template<typename IO>
+static void average_plane_c_float_t(BYTE* p1b, const BYTE* p2b, int p1_pitch, int p2_pitch, int width, int height) {
+  typedef typename IO::pixel_t pixel_t;
   for (int y = 0; y < height; ++y) {
-    for (size_t x = 0; x < rs; ++x) {
-      reinterpret_cast<float *>(p1)[x] = (reinterpret_cast<float *>(p1)[x] + reinterpret_cast<const float *>(p2)[x]) / 2.0f;
-    }
-    p1 += p1_pitch;
-    p2 += p2_pitch;
+    pixel_t* p1 = reinterpret_cast<pixel_t*>(p1b + (size_t)y * p1_pitch);
+    const pixel_t* p2 = reinterpret_cast<const pixel_t*>(p2b + (size_t)y * p2_pitch);
+    for (int x = 0; x < width; ++x)
+      IO::store(p1 + x, (IO::load(p1 + x) + IO::load(p2 + x)) * 0.5f); // = / 2.0f, bit for bit (exact reciprocal)
   }
+}
+
+// rowsize in bytes
+static void average_plane_c_float(BYTE* p1, const BYTE* p2, int p1_pitch, int p2_pitch, int rowsize, int height) {
+  average_plane_c_float_t<AvgIOFloat>(p1, p2, p1_pitch, p2_pitch, rowsize / 4, height);
 }
 
 // weighted_merge_planar C reference and SIMD are now in overlay/blend_common*.
@@ -210,6 +229,32 @@ void merge_plane(BYTE* srcp, const BYTE* otherp, int src_pitch, int other_pitch,
   }
 }
 
+void merge_plane_float16(BYTE* srcp, const BYTE* otherp, int src_pitch, int other_pitch, int src_rowsize, int src_height, float weight, bool use_padded_width, IScriptEnvironment* env) {
+  if (use_padded_width)
+    src_rowsize = AlignNumber(src_rowsize, FRAME_ALIGN); // see merge_plane
+  const int cpuFlags = env->GetCPUFlags();
+  if (weight == 0.5f) {
+#ifdef INTEL_INTRINSICS
+    if ((cpuFlags & CPUF_AVX2) && (cpuFlags & CPUF_F16C))
+      average_plane_avx2_float16(srcp, otherp, src_pitch, other_pitch, src_rowsize, src_height);
+    else if (cpuFlags & CPUF_SSE2)
+      average_plane_sse2_float16(srcp, otherp, src_pitch, other_pitch, src_rowsize, src_height);
+    else
+#endif
+      average_plane_c_float_t<AvgIOHalf>(srcp, otherp, src_pitch, other_pitch, src_rowsize / 2, src_height);
+  }
+  else
+    get_weighted_merge_float16_fn(cpuFlags)(srcp, otherp, src_pitch, other_pitch, src_rowsize / 2, src_height, weight);
+}
+
+// a plane of a frame: 16 bit float or the others
+static void merge_plane_any(bool float16, BYTE* srcp, const BYTE* otherp, int src_pitch, int other_pitch, int src_rowsize, int src_height, float weight, int bits_per_pixel, IScriptEnvironment* env) {
+  if (float16)
+    merge_plane_float16(srcp, otherp, src_pitch, other_pitch, src_rowsize, src_height, weight, true, env);
+  else
+    merge_plane(srcp, otherp, src_pitch, other_pitch, src_rowsize, src_height, weight, bits_per_pixel, true, env);
+}
+
 /****************************
 ******   Merge Chroma   *****
 ****************************/
@@ -233,6 +278,7 @@ MergeChroma::MergeChroma(PClip _child, PClip _clip, float _weight, IScriptEnviro
 
   pixelsize = vi.ComponentSize();
   bits_per_pixel = vi.BitsPerComponent();
+  is_float = vi.IsFloatSample();
 }
 
 
@@ -242,10 +288,10 @@ PVideoFrame __stdcall MergeChroma::GetFrame(int n, IScriptEnvironment* env)
 
   // Threshold: for integer clips snap based on the SIMD integer scale (0..32768);
   // for float clips use exact float comparison.
-  const int weight_i_simd = (bits_per_pixel != 32) ? (int)(weight * 32768.0f + 0.5f) : 0;
+  const int weight_i_simd = !is_float ? (int)(weight * 32768.0f + 0.5f) : 0;
   const int inv_weight_i_simd = 32768 - weight_i_simd;
-  const bool weight_is_zero = (bits_per_pixel == 32) ? (weight == 0.0f) : (weight_i_simd == 0);
-  const bool weight_is_one  = (bits_per_pixel == 32) ? (weight == 1.0f) : (weight_i_simd >= 32768);
+  const bool weight_is_zero = is_float ? (weight == 0.0f) : (weight_i_simd == 0);
+  const bool weight_is_one  = is_float ? (weight == 1.0f) : (weight_i_simd >= 32768);
 
   if (weight_is_zero) return src;
 
@@ -294,13 +340,13 @@ PVideoFrame __stdcall MergeChroma::GetFrame(int n, IScriptEnvironment* env)
       int src_rowsize_v = src->GetRowSize(PLANAR_V_ALIGNED);
       int src_height_uv = src->GetHeight(PLANAR_U);
 
-      merge_plane(srcpU, chromapU, src_pitch_uv, chroma_pitch_uv, src_rowsize_u, src_height_uv, weight, bits_per_pixel, true, env);
-      merge_plane(srcpV, chromapV, src_pitch_uv, chroma_pitch_uv, src_rowsize_v, src_height_uv, weight, bits_per_pixel, true, env);
+      merge_plane_any(vi.IsFloat16(), srcpU, chromapU, src_pitch_uv, chroma_pitch_uv, src_rowsize_u, src_height_uv, weight, bits_per_pixel, env);
+      merge_plane_any(vi.IsFloat16(), srcpV, chromapV, src_pitch_uv, chroma_pitch_uv, src_rowsize_v, src_height_uv, weight, bits_per_pixel, env);
 
       // FIXME: MergeChroma should not be modifying the alpha plane
       if (vi.IsYUVA())
-        merge_plane(src->GetWritePtr(PLANAR_A), chroma->GetReadPtr(PLANAR_A), src->GetPitch(PLANAR_A), chroma->GetPitch(PLANAR_A),
-          src->GetRowSize(PLANAR_A_ALIGNED), src->GetHeight(PLANAR_A), weight, bits_per_pixel, true, env);
+        merge_plane_any(vi.IsFloat16(), src->GetWritePtr(PLANAR_A), chroma->GetReadPtr(PLANAR_A), src->GetPitch(PLANAR_A), chroma->GetPitch(PLANAR_A),
+          src->GetRowSize(PLANAR_A_ALIGNED), src->GetHeight(PLANAR_A), weight, bits_per_pixel, env);
     }
   }
   else { // weight == 1.0
@@ -378,6 +424,7 @@ MergeLuma::MergeLuma(PClip _child, PClip _clip, float _weight, IScriptEnvironmen
 
   pixelsize = vi.ComponentSize();
   bits_per_pixel = vi.BitsPerComponent();
+  is_float = vi.IsFloatSample();
 
   if (!vi.IsSameColorspace(vi2)) {  // Since this is luma we allow all planar formats to be merged.
     if (!(vi.IsPlanar() && vi2.IsPlanar())) {
@@ -386,6 +433,8 @@ MergeLuma::MergeLuma(PClip _child, PClip _clip, float _weight, IScriptEnvironmen
     if (pixelsize != vi2.ComponentSize()) {
       env->ThrowError("MergeLuma: YUV data bit depth is not same.");
     }
+    if (vi.IsFloat16() != vi2.IsFloat16()) // the same size: 16 bit float and 16 bit integer
+      env->ThrowError("MergeLuma: 16 bit float and 16 bit integer clips do not mix.");
   }
 
   if (vi.width!=vi2.width || vi.height!=vi2.height)
@@ -403,9 +452,9 @@ PVideoFrame __stdcall MergeLuma::GetFrame(int n, IScriptEnvironment* env)
 
   // Threshold: for integer clips snap based on the SIMD integer scale (0..32767);
   // for float clips use exact float comparison.
-  const int weight_i_simd = (bits_per_pixel != 32) ? (int)(weight * 32767.0f + 0.5f) : 0;
-  const bool weight_is_zero = (bits_per_pixel == 32) ? (weight == 0.0f) : (weight_i_simd == 0);
-  const bool weight_is_one  = (bits_per_pixel == 32) ? (weight == 1.0f) : (weight_i_simd >= 32767);
+  const int weight_i_simd = !is_float ? (int)(weight * 32767.0f + 0.5f) : 0;
+  const bool weight_is_zero = is_float ? (weight == 0.0f) : (weight_i_simd == 0);
+  const bool weight_is_one  = is_float ? (weight == 1.0f) : (weight_i_simd >= 32767);
 
   if (weight_is_zero) return src;
 
@@ -499,7 +548,7 @@ PVideoFrame __stdcall MergeLuma::GetFrame(int n, IScriptEnvironment* env)
     int src_rowsize = src->GetRowSize(PLANAR_Y);
     int src_height = src->GetHeight(PLANAR_Y);
 
-    merge_plane(srcpY, lumapY, src_pitch, luma_pitch, src_rowsize, src_height, weight, bits_per_pixel, true, env);
+    merge_plane_any(vi.IsFloat16(), srcpY, lumapY, src_pitch, luma_pitch, src_rowsize, src_height, weight, bits_per_pixel, env);
   }
 
   return src;
@@ -531,6 +580,7 @@ MergeAll::MergeAll(PClip _child, PClip _clip, float _weight, IScriptEnvironment*
 
   pixelsize = vi.ComponentSize();
   bits_per_pixel = vi.BitsPerComponent();
+  is_float = vi.IsFloatSample();
 
   if (weight<0.0f) weight=0.0f;
   if (weight>1.0f) weight=1.0f;
@@ -541,9 +591,9 @@ PVideoFrame __stdcall MergeAll::GetFrame(int n, IScriptEnvironment* env)
 {
   // Threshold: for integer clips snap based on the SIMD integer scale (0..32768);
   // for float clips use exact float comparison.
-  const int weight_i_simd = (bits_per_pixel != 32) ? (int)(weight * 32768.0f + 0.5f) : 0;
-  if ((bits_per_pixel == 32) ? (weight == 0.0f) : (weight_i_simd == 0))    return child->GetFrame(n, env);
-  if ((bits_per_pixel == 32) ? (weight == 1.0f) : (weight_i_simd >= 32768)) return clip->GetFrame(n, env);
+  const int weight_i_simd = !is_float ? (int)(weight * 32768.0f + 0.5f) : 0;
+  if (is_float ? (weight == 0.0f) : (weight_i_simd == 0))    return child->GetFrame(n, env);
+  if (is_float ? (weight == 1.0f) : (weight_i_simd >= 32768)) return clip->GetFrame(n, env);
 
   PVideoFrame src  = child->GetFrame(n, env);
   PVideoFrame src2 =  clip->GetFrame(n, env);
@@ -555,7 +605,7 @@ PVideoFrame __stdcall MergeAll::GetFrame(int n, IScriptEnvironment* env)
   const int src_pitch = src->GetPitch();
   const int src_rowsize = src->GetRowSize();
 
-  merge_plane(srcp, srcp2, src_pitch, src2->GetPitch(), src_rowsize, src->GetHeight(), weight, bits_per_pixel, true, env);
+  merge_plane_any(vi.IsFloat16(), srcp, srcp2, src_pitch, src2->GetPitch(), src_rowsize, src->GetHeight(), weight, bits_per_pixel, env);
 
   if (vi.IsPlanar()) {
     const int planesYUVA[4] = { PLANAR_Y, PLANAR_U, PLANAR_V, PLANAR_A};
@@ -565,7 +615,7 @@ PVideoFrame __stdcall MergeAll::GetFrame(int n, IScriptEnvironment* env)
     // first plane is already processed
     for (int p = 1; p < vi.NumComponents(); p++) {
       const int plane = planes[p];
-      merge_plane(src->GetWritePtr(plane), src2->GetReadPtr(plane), src->GetPitch(plane), src2->GetPitch(plane), src->GetRowSize(plane), src->GetHeight(plane), weight, bits_per_pixel, true, env);
+      merge_plane_any(vi.IsFloat16(), src->GetWritePtr(plane), src2->GetReadPtr(plane), src->GetPitch(plane), src2->GetPitch(plane), src->GetRowSize(plane), src->GetHeight(plane), weight, bits_per_pixel, env);
     }
   }
 

@@ -76,6 +76,7 @@ private:
   float weight;
   int pixelsize;
   int bits_per_pixel;
+  bool is_float; // 32 or 16 bit float: float weight rules
 };
 
 
@@ -100,6 +101,7 @@ private:
   float weight;
   int pixelsize;
   int bits_per_pixel;
+  bool is_float; // 32 or 16 bit float: float weight rules
 };
 
 
@@ -124,9 +126,14 @@ private:
   float weight;
   int pixelsize;
   int bits_per_pixel;
+  bool is_float; // 32 or 16 bit float: float weight rules
 };
 
 void merge_plane(BYTE* srcp, const BYTE* otherp, int src_pitch, int other_pitch, int src_rowsize, int src_height, float weight, int bits_per_pixel, bool use_padded_width, IScriptEnvironment* env);
+// 16 bit float planes: the 32 bit float merge (average for weight 0.5, else weighted), widened at the load and
+// rounded once at the store; the same kernel family as the 32 bit float one on each CPU (bit-identical to merging
+// the planes converted to 32 bit float and rounding the result).
+void merge_plane_float16(BYTE* srcp, const BYTE* otherp, int src_pitch, int other_pitch, int src_rowsize, int src_height, float weight, bool use_padded_width, IScriptEnvironment* env);
 
 // Dispatch helpers for weighted (non-average) merges using the unified API.
 // Callers compute:
@@ -157,6 +164,18 @@ inline weighted_merge_float_fn_t* get_weighted_merge_float_fn(int cpuFlags) {
   if (cpuFlags & CPUF_ARM_NEON) return &weighted_merge_float_neon;
 #endif
   return &weighted_merge_float_c;
+}
+// 16 bit float twin of get_weighted_merge_float_fn: the same kernel family (an AVX2 CPU without F16C, none
+// known, would take the SSE2 one).
+inline weighted_merge_float_fn_t* get_weighted_merge_float16_fn(int cpuFlags) {
+#ifdef INTEL_INTRINSICS
+  if ((cpuFlags & CPUF_AVX2) && (cpuFlags & CPUF_F16C)) return &weighted_merge_float16_avx2;
+  if (cpuFlags & CPUF_SSE2) return &weighted_merge_float16_sse2;
+#endif
+#ifdef NEON_INTRINSICS
+  if (cpuFlags & CPUF_ARM_NEON) return &weighted_merge_float16_neon;
+#endif
+  return &weighted_merge_float16_c;
 }
 
 #endif  // __Merge_H__

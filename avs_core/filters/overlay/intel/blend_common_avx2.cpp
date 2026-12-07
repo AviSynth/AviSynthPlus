@@ -38,6 +38,7 @@
 
 #include <stdint.h>
 #include <vector>
+#include "../../../core/float16.h"
 
 #ifdef _MSC_VER
 #include <intrin.h>
@@ -246,34 +247,76 @@ void weighted_merge_avx2(BYTE* p1, const BYTE* p2, int p1_pitch, int p2_pitch,
     weighted_merge_uint16_avx2_impl<true>(p1, p2, p1_pitch, p2_pitch, rowsize, height, weight, invweight);
 }
 
-void weighted_merge_float_avx2(BYTE* p1, const BYTE* p2, int p1_pitch, int p2_pitch,
+// The sample type by an IO class: 32 bit float, or 16 bit float widened in registers (F16C) and rounded once
+// at the store (round to nearest even, as ConvertBits(16.0)). The same arithmetic for both. AVX2 CPUs have
+// F16C; gcc/clang -mavx2 does not enable it: the half members and the template carry the target.
+#if defined(__GNUC__) || defined(__clang__)
+#define AVS_TARGET_F16C_BC __attribute__((target("f16c")))
+#else
+#define AVS_TARGET_F16C_BC
+#endif
+namespace {
+struct MergeIOFloat8 {
+  typedef float pixel_t;
+  static AVS_FORCEINLINE __m256 load8(const float* p) { return _mm256_loadu_ps(p); }
+  static AVS_FORCEINLINE void store8(float* p, __m256 v) { _mm256_storeu_ps(p, v); }
+  static AVS_FORCEINLINE float load1(const float* p) { return *p; }
+  static AVS_FORCEINLINE void store1(float* p, float v) { *p = v; }
+};
+struct MergeIOHalf8 {
+  typedef uint16_t pixel_t;
+  AVS_TARGET_F16C_BC static AVS_FORCEINLINE __m256 load8(const uint16_t* p) {
+    return _mm256_cvtph_ps(_mm_loadu_si128(reinterpret_cast<const __m128i*>(p)));
+  }
+  AVS_TARGET_F16C_BC static AVS_FORCEINLINE void store8(uint16_t* p, __m256 v) {
+    _mm_storeu_si128(reinterpret_cast<__m128i*>(p), _mm256_cvtps_ph(v, _MM_FROUND_TO_NEAREST_INT));
+  }
+  // scalar tail: exact widening and round to nearest even, the same bits as F16C (core/float16.h)
+  static AVS_FORCEINLINE float load1(const uint16_t* p) { return half_to_float(*p); }
+  static AVS_FORCEINLINE void store1(uint16_t* p, float v) { *p = float_to_half(v); }
+};
+} // namespace
+
+template<typename IO>
+AVS_TARGET_F16C_BC
+static void weighted_merge_float_avx2_t(BYTE* p1b, const BYTE* p2b, int p1_pitch, int p2_pitch,
   int width, int height, float weight_f)
 {
+  typedef typename IO::pixel_t pixel_t;
   const float invweight_f = 1.0f - weight_f;
   const auto  v_weight    = _mm256_set1_ps(weight_f);
   const auto  v_invweight = _mm256_set1_ps(invweight_f);
-  const int   rowsize     = width * 4;
-  const int   wMod32      = (rowsize / 32) * 32;
+  const int   wMod8       = (width / 8) * 8;
 
   for (int y = 0; y < height; y++) {
-    for (int x = 0; x < wMod32; x += 32) {
-      auto px1 = _mm256_loadu_ps(reinterpret_cast<const float*>(p1 + x));
-      auto px2 = _mm256_loadu_ps(reinterpret_cast<const float*>(p2 + x));
+    pixel_t* p1 = reinterpret_cast<pixel_t*>(p1b + (size_t)y * p1_pitch);
+    const pixel_t* p2 = reinterpret_cast<const pixel_t*>(p2b + (size_t)y * p2_pitch);
+    for (int x = 0; x < wMod8; x += 8) {
+      auto px1 = IO::load8(p1 + x);
+      auto px2 = IO::load8(p2 + x);
       // p1 + (p2 - p1) * w  ==  p1*(1-w) + p2*w
       // choose the latter to match C ref
       auto res = _mm256_fmadd_ps(px1, v_invweight, _mm256_mul_ps(px2, v_weight));
       // Linear interp: auto res = _mm256_add_ps(px1, _mm256_mul_ps(_mm256_sub_ps(px2, px1), v_weight))
-      _mm256_storeu_ps(reinterpret_cast<float*>(p1 + x), res);
+      IO::store8(p1 + x, res);
     }
     // Scalar tail
-    for (int x = wMod32 / 4; x < width; ++x) {
-      reinterpret_cast<float*>(p1)[x] =
-        reinterpret_cast<float*>(p1)[x] * invweight_f +
-        reinterpret_cast<const float*>(p2)[x] * weight_f;
-    }
-    p1 += p1_pitch;
-    p2 += p2_pitch;
+    for (int x = wMod8; x < width; ++x)
+      IO::store1(p1 + x, IO::load1(p1 + x) * invweight_f + IO::load1(p2 + x) * weight_f);
   }
+}
+
+void weighted_merge_float_avx2(BYTE* p1, const BYTE* p2, int p1_pitch, int p2_pitch,
+  int width, int height, float weight_f)
+{
+  weighted_merge_float_avx2_t<MergeIOFloat8>(p1, p2, p1_pitch, p2_pitch, width, height, weight_f);
+}
+
+// needs F16C (every AVX2 CPU known has it; the dispatcher checks it)
+void weighted_merge_float16_avx2(BYTE* p1, const BYTE* p2, int p1_pitch, int p2_pitch,
+  int width, int height, float weight_f)
+{
+  weighted_merge_float_avx2_t<MergeIOHalf8>(p1, p2, p1_pitch, p2_pitch, width, height, weight_f);
 }
 
 // ---------------------------------------------------------------------------

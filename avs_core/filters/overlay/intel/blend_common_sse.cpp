@@ -50,6 +50,7 @@
 
 #include <stdint.h>
 #include <type_traits>
+#include "../../../core/float16.h"
 #include <vector>
 
 /********************************
@@ -463,34 +464,69 @@ void weighted_merge_sse2(BYTE* p1, const BYTE* p2, int p1_pitch, int p2_pitch,
     weighted_merge_uint16_sse2_impl<true>(p1, p2, p1_pitch, p2_pitch, rowsize, height, weight, invweight);
 }
 
-void weighted_merge_float_sse2(BYTE* p1, const BYTE* p2, int p1_pitch, int p2_pitch,
+// The sample type by an IO class: 32 bit float, or 16 bit float (no F16C here: scalar conversion,
+// core/float16.h, the same bits), rounded once at the store. The same arithmetic for both.
+namespace {
+struct MergeIOFloat4 {
+  typedef float pixel_t;
+  static AVS_FORCEINLINE __m128 load4(const float* p) { return _mm_loadu_ps(p); }
+  static AVS_FORCEINLINE void store4(float* p, __m128 v) { _mm_storeu_ps(p, v); }
+  static AVS_FORCEINLINE float load1(const float* p) { return *p; }
+  static AVS_FORCEINLINE void store1(float* p, float v) { *p = v; }
+};
+struct MergeIOHalf4 {
+  typedef uint16_t pixel_t;
+  static AVS_FORCEINLINE __m128 load4(const uint16_t* p) {
+    return _mm_setr_ps(half_to_float(p[0]), half_to_float(p[1]), half_to_float(p[2]), half_to_float(p[3]));
+  }
+  static AVS_FORCEINLINE void store4(uint16_t* p, __m128 v) {
+    alignas(16) float f[4];
+    _mm_store_ps(f, v);
+    for (int i = 0; i < 4; i++) p[i] = float_to_half(f[i]);
+  }
+  static AVS_FORCEINLINE float load1(const uint16_t* p) { return half_to_float(*p); }
+  static AVS_FORCEINLINE void store1(uint16_t* p, float v) { *p = float_to_half(v); }
+};
+} // namespace
+
+template<typename IO>
+static void weighted_merge_float_sse2_t(BYTE* p1b, const BYTE* p2b, int p1_pitch, int p2_pitch,
   int width, int height, float weight_f)
 {
+  typedef typename IO::pixel_t pixel_t;
   const float invweight_f = 1.0f - weight_f;
   const auto  v_weight    = _mm_set1_ps(weight_f);
   const auto  v_invweight = _mm_set1_ps(invweight_f);
-  const int   rowsize     = width * 4;
-  const int   wMod16      = (rowsize / 16) * 16;
+  const int   wMod4       = (width / 4) * 4;
 
   for (int y = 0; y < height; y++) {
-    for (int x = 0; x < wMod16; x += 16) {
-      auto px1 = _mm_loadu_ps(reinterpret_cast<const float*>(p1 + x));
-      auto px2 = _mm_loadu_ps(reinterpret_cast<const float*>(p2 + x));
+    pixel_t* p1 = reinterpret_cast<pixel_t*>(p1b + (size_t)y * p1_pitch);
+    const pixel_t* p2 = reinterpret_cast<const pixel_t*>(p2b + (size_t)y * p2_pitch);
+    for (int x = 0; x < wMod4; x += 4) {
+      auto px1 = IO::load4(p1 + x);
+      auto px2 = IO::load4(p2 + x);
       // p1 + (p2 - p1) * w  ==  p1*(1-w) + p2*w
       // choose the latter to match C ref
       auto res = _mm_add_ps(_mm_mul_ps(px1, v_invweight), _mm_mul_ps(px2, v_weight));
       // old linear interpolation: _mm_add_ps(px1, _mm_mul_ps(_mm_sub_ps(px2, px1), v_weight))
-      _mm_storeu_ps(reinterpret_cast<float*>(p1 + x), res);
+      IO::store4(p1 + x, res);
     }
     // Scalar tail
-    for (int x = wMod16 / 4; x < width; ++x) {
-      reinterpret_cast<float*>(p1)[x] =
-        reinterpret_cast<float*>(p1)[x] * invweight_f +
-        reinterpret_cast<const float*>(p2)[x] * weight_f;
-    }
-    p1 += p1_pitch;
-    p2 += p2_pitch;
+    for (int x = wMod4; x < width; ++x)
+      IO::store1(p1 + x, IO::load1(p1 + x) * invweight_f + IO::load1(p2 + x) * weight_f);
   }
+}
+
+void weighted_merge_float_sse2(BYTE* p1, const BYTE* p2, int p1_pitch, int p2_pitch,
+  int width, int height, float weight_f)
+{
+  weighted_merge_float_sse2_t<MergeIOFloat4>(p1, p2, p1_pitch, p2_pitch, width, height, weight_f);
+}
+
+void weighted_merge_float16_sse2(BYTE* p1, const BYTE* p2, int p1_pitch, int p2_pitch,
+  int width, int height, float weight_f)
+{
+  weighted_merge_float_sse2_t<MergeIOHalf4>(p1, p2, p1_pitch, p2_pitch, width, height, weight_f);
 }
 
 // ---------------------------------------------------------------------------

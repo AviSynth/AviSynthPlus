@@ -44,6 +44,7 @@ void masked_merge_float_avx2(BYTE* p1, const BYTE* p2, const BYTE* mask,
 void weighted_merge_avx2(BYTE* p1, const BYTE* p2, int p1_pitch, int p2_pitch,
   int width, int height, int weight, int invweight, int bits_per_pixel);
 
+void weighted_merge_float16_avx2(BYTE* p1, const BYTE* p2, int p1_pitch, int p2_pitch, int width, int height, float weight_f); // F16C
 void weighted_merge_float_avx2(BYTE* p1, const BYTE* p2, int p1_pitch, int p2_pitch,
   int width, int height, float weight_f);
 

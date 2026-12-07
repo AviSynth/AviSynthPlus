@@ -37,6 +37,8 @@ Syntax and Parameters
     | Clips must have the same color format and dimensions.
     | Audio, FrameRate and FrameCount are taken from the first clip.
     | If clips contain an alpha channel, it is also processed.
+    | 16 bit float (half) clips are merged in 32 bit float and the result is rounded once to 16 bit float.
+      MergeLuma does not mix 16 bit float and 16 bit integer clips.
 
 .. describe:: weight
 
@@ -101,6 +103,8 @@ Changelog
 +-----------------+-----------------------------------------------------------------+
 | Version         | Changes                                                         |
 +=================+=================================================================+
+| AviSynth+ 3.7.7 | 16 bit float (half) clips handled natively.                     |
++-----------------+-----------------------------------------------------------------+
 | AviSynth+ r2487 || Merge: added planar RGB(A) and YUV(A) support.                 |
 |                 || Merge: SSE2 for 10-14 bits (10-16 for SSE4.1 still work).      |
 |                 || Merge (Merge,MergeChroma/Luma): add AVX2.                      |

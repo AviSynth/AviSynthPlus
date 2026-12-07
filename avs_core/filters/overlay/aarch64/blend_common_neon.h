@@ -48,6 +48,7 @@ void weighted_merge_neon(BYTE* p1, const BYTE* p2,
   int weight, int invweight,
   int bits_per_pixel);
 
+void weighted_merge_float16_neon(BYTE* p1, const BYTE* p2, int p1_pitch, int p2_pitch, int width, int height, float weight_f);
 void weighted_merge_float_neon(BYTE* p1, const BYTE* p2,
   int p1_pitch, int p2_pitch,
   int width, int height,

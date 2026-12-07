@@ -42,6 +42,8 @@
 #include <stdint.h>
 #include <cstring>
 #include <type_traits>
+#include <vector>
+#include "../../core/float16.h"
 
 
 /******************************
@@ -192,6 +194,29 @@ void weighted_merge_float_c(BYTE* p1, const BYTE* p2,
     }
     p1 += p1_pitch;
     p2 += p2_pitch;
+  }
+}
+
+// 16 bit float: each row widened exactly into 32 bit float buffers, weighted_merge_float_c itself on them, the
+// result rounded once. Not a twin loop: the compiler may contract p1 * inv + p2 * w into an FMA, and it chose
+// differently in the vectorized 32 bit float loop and a scalar 16 bit float loop (GCC on AArch64, 1 ULP); calling
+// the same function keeps the bits of the 32 bit float merge on every compiler.
+void weighted_merge_float16_c(BYTE* p1, const BYTE* p2,
+  int p1_pitch, int p2_pitch,
+  int width, int height,
+  float weight_f)
+{
+  std::vector<float> row1(width), row2(width);
+  for (int y = 0; y < height; y++) {
+    uint16_t* h1 = reinterpret_cast<uint16_t*>(p1 + (size_t)y * p1_pitch);
+    const uint16_t* h2 = reinterpret_cast<const uint16_t*>(p2 + (size_t)y * p2_pitch);
+    for (int x = 0; x < width; x++) {
+      row1[x] = half_to_float(h1[x]);
+      row2[x] = half_to_float(h2[x]);
+    }
+    weighted_merge_float_c(reinterpret_cast<BYTE*>(row1.data()), reinterpret_cast<const BYTE*>(row2.data()), 0, 0, width, 1, weight_f);
+    for (int x = 0; x < width; x++)
+      h1[x] = float_to_half(row1[x]);
   }
 }
 

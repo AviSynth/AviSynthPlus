@@ -134,33 +134,72 @@ void weighted_merge_neon(BYTE* p1, const BYTE* p2,
 // weighted_merge_float_neon
 // No mask.  kernel: p1*(1-weight_f) + p2*weight_f
 // ============================================================
-void weighted_merge_float_neon(BYTE* p1, const BYTE* p2,
+// The sample type by an IO class: 32 bit float, or 16 bit float widened in registers (fcvtl) and rounded once
+// at the store (fcvtn, round to nearest even). The same arithmetic for both.
+namespace {
+struct MergeIOFloatN {
+  typedef float pixel_t;
+  static AVS_FORCEINLINE float32x4_t load4(const float* p) { return vld1q_f32(p); }
+  static AVS_FORCEINLINE void store4(float* p, float32x4_t v) { vst1q_f32(p, v); }
+  static AVS_FORCEINLINE float load1(const float* p) { return *p; }
+  static AVS_FORCEINLINE void store1(float* p, float v) { *p = v; }
+};
+struct MergeIOHalfN {
+  typedef uint16_t pixel_t;
+  static AVS_FORCEINLINE float32x4_t load4(const uint16_t* p) { return vcvt_f32_f16(vreinterpret_f16_u16(vld1_u16(p))); }
+  static AVS_FORCEINLINE void store4(uint16_t* p, float32x4_t v) { vst1_u16(p, vreinterpret_u16_f16(vcvt_f16_f32(v))); }
+  // scalar tail: the same conversions on lane 0
+  static AVS_FORCEINLINE float load1(const uint16_t* p) {
+    return vgetq_lane_f32(vcvt_f32_f16(vreinterpret_f16_u16(vdup_n_u16(*p))), 0);
+  }
+  static AVS_FORCEINLINE void store1(uint16_t* p, float v) {
+    *p = vget_lane_u16(vreinterpret_u16_f16(vcvt_f16_f32(vdupq_n_f32(v))), 0);
+  }
+};
+} // namespace
+
+template<typename IO>
+static void weighted_merge_float_neon_t(BYTE* p1b, const BYTE* p2b,
   int p1_pitch, int p2_pitch,
   int width, int height,
   float weight_f)
 {
+  typedef typename IO::pixel_t pixel_t;
   const float       invweight_f = 1.0f - weight_f;
   const float32x4_t w_v   = vdupq_n_f32(weight_f);
   const float32x4_t inv_v = vdupq_n_f32(invweight_f);
 
   const int vec_width = (width / 4) * 4;
   for (int y = 0; y < height; y++) {
-    const float* srcp2 = reinterpret_cast<const float*>(p2);
-    float*       dstp  = reinterpret_cast<float*>(p1);
+    const pixel_t* srcp2 = reinterpret_cast<const pixel_t*>(p2b + (size_t)y * p2_pitch);
+    pixel_t*       dstp  = reinterpret_cast<pixel_t*>(p1b + (size_t)y * p1_pitch);
 
     for (int x = 0; x < vec_width; x += 4) {
-      float32x4_t v1 = vld1q_f32(dstp  + x);
-      float32x4_t v2 = vld1q_f32(srcp2 + x);
+      float32x4_t v1 = IO::load4(dstp  + x);
+      float32x4_t v2 = IO::load4(srcp2 + x);
       // p1*inv + p2*w, fused like the C tail (GCC contracts it as fmadd(p1, inv, p2*w)).
       // vmlaq_f32 is not fused on AArch64 (fmul + fadd): the row body and tail rounded differently.
-      vst1q_f32(dstp + x, vfmaq_f32(vmulq_f32(v2, w_v), v1, inv_v));
+      IO::store4(dstp + x, vfmaq_f32(vmulq_f32(v2, w_v), v1, inv_v));
     }
     for (int x = vec_width; x < width; x++)
-      dstp[x] = dstp[x] * invweight_f + srcp2[x] * weight_f;
-
-    p1 += p1_pitch;
-    p2 += p2_pitch;
+      IO::store1(dstp + x, IO::load1(dstp + x) * invweight_f + IO::load1(srcp2 + x) * weight_f);
   }
+}
+
+void weighted_merge_float_neon(BYTE* p1, const BYTE* p2,
+  int p1_pitch, int p2_pitch,
+  int width, int height,
+  float weight_f)
+{
+  weighted_merge_float_neon_t<MergeIOFloatN>(p1, p2, p1_pitch, p2_pitch, width, height, weight_f);
+}
+
+void weighted_merge_float16_neon(BYTE* p1, const BYTE* p2,
+  int p1_pitch, int p2_pitch,
+  int width, int height,
+  float weight_f)
+{
+  weighted_merge_float_neon_t<MergeIOHalfN>(p1, p2, p1_pitch, p2_pitch, width, height, weight_f);
 }
 
 // Row kernel, out of line on purpose (noinline): the row loop in masked_merge_neon_impl calls the mask row

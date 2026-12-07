@@ -278,6 +278,7 @@ static const struct { const AVSFunction* table; Float16WrapMode mode; } float16_
   { Conditional_funtions_filters, Float16WrapMode::PreOnly }, // statistics return numbers (prop getters: below)
   { Convert_filters, Float16WrapMode::None },        // ConvertBits, ConvertToXXX: native (convert_float16_wrap)
   { Resample_filters, Float16WrapMode::None },       // resizers: 16 bit float loads / stores around the 32 bit float code
+  { Merge_filters, Float16WrapMode::None },          // Merge, MergeChroma, MergeLuma: 16 bit float loads / stores
 };
 
 struct Float16NameMode { const char* name; Float16WrapMode mode; };

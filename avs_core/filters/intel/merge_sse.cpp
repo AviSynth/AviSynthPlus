@@ -53,6 +53,8 @@
 
 #include "avs/alignment.h"
 #include <stdint.h>
+#include <avs/config.h>
+#include "../../core/float16.h"
 
 
 /* -----------------------------------
@@ -359,27 +361,57 @@ template void average_plane_sse2<uint16_t>(BYTE* p1, const BYTE* p2, int p1_pitc
 // weighted_merge_planar SSE2 implementations moved to overlay/intel/blend_common_sse.cpp
 // (see weighted_merge_sse2 / weighted_merge_float_sse2)
 
-void average_plane_sse2_float(BYTE *p1, const BYTE *p2, int p1_pitch, int p2_pitch, int rowsize, int height) {
+// The sample type by an IO class: 32 bit float, or 16 bit float (scalar conversion, core/float16.h, the same
+// bits as F16C), rounded once at the store. The same arithmetic for both.
+namespace {
+struct AvgIOFloat4 {
+  typedef float pixel_t;
+  static AVS_FORCEINLINE __m128 load4(const float* p) { return _mm_loadu_ps(p); }
+  static AVS_FORCEINLINE void store4(float* p, __m128 v) { _mm_storeu_ps(p, v); }
+  static AVS_FORCEINLINE float load1(const float* p) { return *p; }
+  static AVS_FORCEINLINE void store1(float* p, float v) { *p = v; }
+};
+struct AvgIOHalf4 {
+  typedef uint16_t pixel_t;
+  static AVS_FORCEINLINE __m128 load4(const uint16_t* p) {
+    return _mm_setr_ps(half_to_float(p[0]), half_to_float(p[1]), half_to_float(p[2]), half_to_float(p[3]));
+  }
+  static AVS_FORCEINLINE void store4(uint16_t* p, __m128 v) {
+    alignas(16) float f[4];
+    _mm_store_ps(f, v);
+    for (int i = 0; i < 4; i++) p[i] = float_to_half(f[i]);
+  }
+  static AVS_FORCEINLINE float load1(const uint16_t* p) { return half_to_float(*p); }
+  static AVS_FORCEINLINE void store1(uint16_t* p, float v) { *p = float_to_half(v); }
+};
+} // namespace
+
+template<typename IO>
+static void average_plane_sse2_float_t(BYTE* p1b, const BYTE* p2b, int p1_pitch, int p2_pitch, int width, int height) {
+  typedef typename IO::pixel_t pixel_t;
   auto OneHalf = _mm_set1_ps(0.5f);
 
-  int wMod16 = (rowsize / 16) * 16;
+  const int wMod4 = (width / 4) * 4;
 
   for (int y = 0; y < height; y++) {
-    for (int x = 0; x < wMod16; x += 16) {
-      auto px1 = _mm_loadu_ps(reinterpret_cast<const float*>(p1 + x));
-      auto px2 = _mm_loadu_ps(reinterpret_cast<const float*>(p2 + x));
-
-      auto result = _mm_mul_ps(_mm_add_ps(px1, px2), OneHalf);
-
-      _mm_storeu_ps(reinterpret_cast<float *>(p1 + x), result);
+    pixel_t* p1 = reinterpret_cast<pixel_t*>(p1b + (size_t)y * p1_pitch);
+    const pixel_t* p2 = reinterpret_cast<const pixel_t*>(p2b + (size_t)y * p2_pitch);
+    for (int x = 0; x < wMod4; x += 4) {
+      auto px1 = IO::load4(p1 + x);
+      auto px2 = IO::load4(p2 + x);
+      IO::store4(p1 + x, _mm_mul_ps(_mm_add_ps(px1, px2), OneHalf));
     }
-
-    for (size_t x = wMod16 / sizeof(float); x < rowsize / sizeof(float); x++) {
-      reinterpret_cast<float *>(p1)[x] = (reinterpret_cast<float *>(p1)[x] + reinterpret_cast<const float *>(p2)[x]) * 0.5f;
-    }
-
-    p1 += p1_pitch;
-    p2 += p2_pitch;
+    for (int x = wMod4; x < width; x++)
+      IO::store1(p1 + x, (IO::load1(p1 + x) + IO::load1(p2 + x)) * 0.5f);
   }
+}
+
+void average_plane_sse2_float(BYTE *p1, const BYTE *p2, int p1_pitch, int p2_pitch, int rowsize, int height) {
+  average_plane_sse2_float_t<AvgIOFloat4>(p1, p2, p1_pitch, p2_pitch, rowsize / 4, height);
+}
+
+// rowsize in bytes
+void average_plane_sse2_float16(BYTE* p1, const BYTE* p2, int p1_pitch, int p2_pitch, int rowsize, int height) {
+  average_plane_sse2_float_t<AvgIOHalf4>(p1, p2, p1_pitch, p2_pitch, rowsize / 2, height);
 }
 

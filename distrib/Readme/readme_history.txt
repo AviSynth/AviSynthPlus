@@ -9,7 +9,7 @@ For online documentation check https://avisynthplus.readthedocs.io/en/latest/
 Actual:
 https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/changelist377.html
 
-20261207 3.7.6.r5127 (pre 3.7.7)
+20261207 3.7.6.r5128 (pre 3.7.7)
 --------------------------------
 All changes since r5111, in short (details: "3.7.7 development" below):
 - Arrays passed to functions are no longer copied over and over: to a script function 13 whole-array copies per
@@ -55,6 +55,8 @@ All changes since r5111, in short (details: "3.7.7 development" below):
 - 16 bit float, step 10: the resizers (PointResize ... UserDefined2Resize) handle 16 bit float themselves: the
   32 bit float result rounded once, as before, but 1.5-6x quicker (4K, one thread); a vertical-only resize is
   quicker than in 32 bit float.
+- 16 bit float, step 11: Merge, MergeChroma, MergeLuma handle 16 bit float themselves (the 32 bit float result
+  rounded once, as before). MergeLuma refuses a 16 bit float and a 16 bit integer clip together.
 
 20261205 3.7.6.r5111 (pre 3.7.7)
 --------------------------------
@@ -770,7 +772,28 @@ Build environment:
     131 / 76 / 177.
   - Test: helper/float16/phase6.cpp, 756 cases: 9 formats (odd sizes, 4:1:1, YUVA, RGBAP, Y) x 21 resizes (every
     kernel, one and two passes, both pass orders, sub-pixel windows, force) x CPU levels (all, avx2, sse2, none),
-    each R(H) == float_to_half(R(W)). ARM64: compiles with llvm-mingw; not run on ARM hardware yet.
+    each R(H) == float_to_half(R(W)). ARM64: compiles with llvm-mingw; qemu (WSL, GCC 12 cross build): phase6
+    378/378 (NEON and C).
+- 16 bit float, step 11: Merge, MergeChroma, MergeLuma, native; the Merge table left the float32 wrap.
+  - The 32 bit float kernels, weighted (SSE2, AVX2, NEON; in overlay/blend_common*) and average (C, SSE2, AVX2),
+    are templates on a sample IO class: 16 bit float widened at the load (F16C, NEON fcvtl; SSE2 scalar),
+    rounded once at the store, the arithmetic unchanged; the 32 bit float instantiation is the old code. Chosen
+    as the 32 bit float kernel is, so bit-identical to the wrap on every CPU level. merge_plane_float16 (full
+    planes, padded rows: no scalar tails).
+  - The C weighted merge for 16 bit float widens a row into 32 bit float and calls the 32 bit float C function:
+    a twin loop was 1 ULP off on AArch64 GCC, which contracted p1 * inv + p2 * w into an FMA differently in the
+    vectorized 32 bit float loop and the scalar 16 bit float one.
+  - The weight rules (0 and 1 return a clip, 0.5 averages) follow 32 bit float for 16 bit float (is_float), not
+    the integer weight scale of the 16 bits.
+  - MergeLuma: a 16 bit float and a 16 bit integer clip (the same component size) are refused.
+  - Test: helper/float16/phase7.cpp, 425 cases (Merge weights 0 / 0.3 / 0.5 / 0.75 / 0.999 / 1, MergeChroma,
+    MergeLuma with another planar format; 9 formats; CPU levels all, avx2, sse2, none), each F(H1, H2) ==
+    float_to_half(F(W1, W2)). qemu AArch64 (NEON and C): 213/213; phase1..phase6 pass there too.
+  - RPi 5, native GCC 14 build: phase1..phase7 all pass (NEON and C; phase6 378/378, phase7 213/213).
+    Resizers, 3840x2160 4:2:0 source, one thread, fps half / wrap / 32 bit float (NEON): Spline36Resize(1920,
+    1080) 37 / 30 / 41, LanczosResize(7680, 4320) 8.0 / 6.5 / 8.3, BilinearResize(3840, 1080) 127 / 58 / 149,
+    BicubicResize(1920, 2160) 55 / 40 / 68, PointResize(1920, 1080) 65 / 44 / 72: quicker than the wrap, not yet
+    as quick as 32 bit float (the vertical NEON half load widens 4 samples per load; the H pass uses strips).
   See https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/FilterSDK/FilterSDK.html#what-s-new-in-the-api-v15
 - C API loader moved from the installed headers to the FilterSDK/c_loader samples.
   Copy the chosen loader and avisynth_c_loader_common.h into your project.
