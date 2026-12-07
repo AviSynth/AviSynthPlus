@@ -53,6 +53,9 @@
 #include <algorithm>
 #include <cmath>
 #include "../core/AVSMap.h"
+#include "../../convert/convert_float16.h"
+#include <vector>
+#include "../../core/float16_pointwise.h"
 
 extern const AVSFunction Conditional_funtions_filters[] = {
   {  "AverageLuma",    BUILTIN_FUNC_PREFIX, "c[offset]i", AveragePlane::Create, (void *)PLANAR_Y },
@@ -153,6 +156,56 @@ AVSValue AveragePlane::Create(AVSValue args, void* user_data, IScriptEnvironment
   return AvgPlane(args[0], user_data, plane, args[1].AsInt(0), env);
 }
 
+// 32 bit float statistics, also for 16 bit float (half): its rows widened exactly (the SIMD row function of
+// ConvertBits) into a 32 bit float row buffer, then the same loop on it. The arithmetic and its order are the same,
+// so a 16 bit float clip gives the result of its 32 bit float copy (the float32 wrap did that copy).
+// A row source gives the 32 bit float row of a frame row: FloatRows the row itself, HalfRows the widened copy.
+struct FloatRows {
+  const float* operator()(const BYTE* p, int) { return reinterpret_cast<const float*>(p); }
+};
+class HalfRows {
+  HalfToFloatRowFn to_float;
+  std::vector<float> buf; // the row functions write up to 32 samples past n (padded rows)
+public:
+  HalfRows(IScriptEnvironment* env, int width) : buf((size_t)width + 64) {
+    FloatToHalfRowFn unused;
+    get_float16_row_functions(env->GetCPUFlags(), to_float, unused);
+  }
+  const float* operator()(const BYTE* p, int n) {
+    to_float(reinterpret_cast<const uint16_t*>(p), buf.data(), n);
+    return buf.data();
+  }
+};
+
+template<typename Rows>
+static double get_sum_of_float_pixels_c(const BYTE* srcp, size_t height, size_t width, size_t pitch, Rows&& rows) {
+  double accum = 0;
+  for (size_t y = 0; y < height; y++) {
+    const float* row = rows(srcp, (int)width);
+    for (size_t x = 0; x < width; x++) {
+      accum += row[x];
+    }
+    srcp += pitch;
+  }
+  return accum;
+}
+
+template<typename Rows1, typename Rows2>
+static double get_sad_float_c(const BYTE* c_plane, const BYTE* t_plane, size_t height, size_t width, size_t c_pitch, size_t t_pitch,
+  Rows1&& c_rows, Rows2&& t_rows) {
+  double accum = 0;
+  for (size_t y = 0; y < height; y++) {
+    const float* c_row = c_rows(c_plane, (int)width);
+    const float* t_row = t_rows(t_plane, (int)width);
+    for (size_t x = 0; x < width; x++) {
+      accum += std::abs(t_row[x] - c_row[x]);
+    }
+    c_plane += c_pitch;
+    t_plane += t_pitch;
+  }
+  return accum;
+}
+
 // Average plane
 template<typename pixel_t>
 static double get_sum_of_pixels_c(const BYTE* srcp8, size_t height, size_t width, size_t pitch) {
@@ -235,6 +288,9 @@ AVSValue AveragePlane::AvgPlane(AVSValue clip, void* , int plane, int offset, IS
 
   double sum = 0.0;
 
+  if (vi.IsFloat16()) {
+    sum = get_sum_of_float_pixels_c(srcp, height, width, pitch, HalfRows(env, width));
+  } else
 #ifdef INTEL_INTRINSICS
   // SIMD: int64 internally, no 32 bit limit
   if ((pixelsize==1) && (env->GetCPUFlags() & CPUF_SSE2) && width >= 16) {
@@ -264,7 +320,7 @@ AVSValue AveragePlane::AvgPlane(AVSValue clip, void* , int plane, int offset, IS
     else if(pixelsize==2)
       sum = get_sum_of_pixels_c<uint16_t>(srcp, height, width, pitch);
     else // pixelsize==4
-      sum = get_sum_of_pixels_c<float>(srcp, height, width, pitch);
+      sum = get_sum_of_float_pixels_c(srcp, height, width, pitch, FloatRows());
   }
 
   const double f = sum / (height * width);
@@ -358,6 +414,15 @@ AVSValue ComparePlane::CmpPlane(AVSValue clip, AVSValue clip2, void* , int plane
   if (!cn.IsInt())
     env->ThrowError("Plane Difference: This filter can only be used within run-time filters");
 
+  // 16 bit float with 32 bit float: the 16 bit float one widened; with 16 bit integer: refused (bit depth check)
+  if (vi.IsFloat16() != vi2.IsFloat16()) {
+    if (vi.IsFloat16() && vi2.BitsPerComponent() == 32) { child = Float16ToFloat32(child, env); vi = child->GetVideoInfo(); }
+    else if (vi2.IsFloat16() && vi.BitsPerComponent() == 32) { child2 = Float16ToFloat32(child2, env); vi2 = child2->GetVideoInfo(); }
+    else
+      env->ThrowError("Plane Difference: Bit-depth are not the same!");
+  }
+  const bool half = vi.IsFloat16();
+
   int n = cn.AsInt();
   n = clamp(n,0,vi.num_frames-1);
 
@@ -419,6 +484,9 @@ AVSValue ComparePlane::CmpPlane(AVSValue clip, AVSValue clip2, void* , int plane
           sad = (double)get_sad_rgb_c<uint16_t>(srcp, srcp2, height, width, pitch, pitch2);
       }
   } else {
+    if (half) {
+      sad = get_sad_float_c(srcp, srcp2, height, width, pitch, pitch2, HalfRows(env, width), HalfRows(env, width));
+    } else
 #ifdef INTEL_INTRINSICS
     if ((pixelsize==2) && (env->GetCPUFlags() & CPUF_SSE2) && rowsize >= 16) {
       sad = (double)calculate_sad_8_or_16_sse2<uint16_t,false>(srcp, srcp2, pitch, pitch2, rowsize, height); // in focus, no overflow
@@ -447,7 +515,7 @@ AVSValue ComparePlane::CmpPlane(AVSValue clip, AVSValue clip2, void* , int plane
         else if(pixelsize==2)
           sad = get_sad_c<uint16_t>(srcp, srcp2, height, width, pitch, pitch2);
         else // pixelsize==4
-          sad = get_sad_c<float>(srcp, srcp2, height, width, pitch, pitch2);
+          sad = get_sad_float_c(srcp, srcp2, height, width, pitch, pitch2, FloatRows(), FloatRows());
       }
   }
 
@@ -534,6 +602,9 @@ AVSValue ComparePlane::CmpPlaneSame(AVSValue clip, void* , int offset, int plane
           sad = get_sad_rgb_c<uint16_t>(srcp, srcp2, height, width, pitch, pitch2);
       }
   } else {
+    if (vi.IsFloat16()) {
+      sad = get_sad_float_c(srcp, srcp2, height, width, pitch, pitch2, HalfRows(env, width), HalfRows(env, width));
+    } else
 #ifdef INTEL_INTRINSICS
     if ((pixelsize==2) && (env->GetCPUFlags() & CPUF_SSE2) && rowsize >= 16) {
       sad = (double)calculate_sad_8_or_16_sse2<uint16_t,false>(srcp, srcp2, pitch, pitch2, rowsize, height); // in focus, no overflow
@@ -561,7 +632,7 @@ AVSValue ComparePlane::CmpPlaneSame(AVSValue clip, void* , int offset, int plane
         else if (pixelsize==2)
           sad = get_sad_c<uint16_t>(srcp, srcp2, height, width, pitch, pitch2);
         else // pixelsize==4
-          sad = get_sad_c<float>(srcp, srcp2, height, width, pitch, pitch2);
+          sad = get_sad_float_c(srcp, srcp2, height, width, pitch, pitch2, FloatRows(), FloatRows());
       }
   }
 
@@ -621,27 +692,66 @@ AVSValue MinMaxPlane::Create_minmax(AVSValue args, void* user_data, IScriptEnvir
   return MinMax(args[0], user_data, args[1].AsDblDef(0.0), args[2].AsInt(0), plane, MinMaxPlane::MINMAX_DIFFERENCE, false, env);
 }
 
-template<bool average>
-void get_minmax_float_c(const BYTE* srcp, int pitch, int w, int h, float& min, float& max, double &sum)
+template<bool average, typename Rows>
+static void get_minmax_float_c(const BYTE* srcp, int pitch, int w, int h, float& min, float& max, double &sum, Rows&& rows)
 {
-  min = *reinterpret_cast<const float*>(srcp);
-  max = min;
-  sum = 0;
+  // locals: the outputs are references the compiler cannot keep apart from the row
+  float lmin = 0, lmax = 0;
+  double lsum = 0;
 
   for (int y = 0; y < h; y++) {
+    const float* row = rows(srcp, w);
+    if (y == 0) {
+      lmin = row[0];
+      lmax = lmin;
+    }
     for (int x = 0; x < w; x++) {
-      const float pix = reinterpret_cast<const float*>(srcp)[x];
+      const float pix = row[x];
       if constexpr(average)
-        sum += pix;
-      if (pix < min) min = pix;
-      if (pix > max) max = pix;
+        lsum += pix;
+      // the if (pix < lmin) lmin = pix; semantics (NaN keeps the old value), branchless (minss / maxss, fmin...)
+      lmin = pix < lmin ? pix : lmin;
+      lmax = pix > lmax ? pix : lmax;
     }
     srcp += pitch;
+  }
+  min = lmin;
+  max = lmax;
+  sum = lsum;
+}
+
+// for float results are always checked with 16 bit precision only
+// or else we cannot populate non-digital steps with this standard method
+// See similar in colors, ColorYUV analyze
+template<typename Rows>
+static void fill_histogram_float_c(const BYTE* srcp, int pitch, int w, int h, bool chroma, uint32_t* accum_buf, Rows&& rows)
+{
+  if (chroma) {
+    const float shift = 32768.0f;
+    for (int y = 0; y < h; y++) {
+      const float* row = rows(srcp, w);
+      for (int x = 0; x < w; x++) {
+        // -0.5..0.5 to 0..65535
+        const float pixel = row[x];
+        accum_buf[clamp((int)(65535.0f*pixel + shift + 0.5f), 0, 65535)]++;
+      }
+      srcp += pitch;
+    }
+  }
+  else {
+    for (int y = 0; y < h; y++) {
+      const float* row = rows(srcp, w);
+      for (int x = 0; x < w; x++) {
+        const float pixel = row[x];
+        accum_buf[clamp((int)(65535.0f * pixel + 0.5f), 0, 65535)]++;
+      }
+      srcp += pitch;
+    }
   }
 }
 
 template<typename pixel_t, bool average>
-void get_minmax_int_c(const BYTE* srcp, int pitch, int w, int h, int& min, int& max, int64_t& sum)
+static void get_minmax_int_c(const BYTE* srcp, int pitch, int w, int h, int& min, int& max, int64_t& sum)
 {
   min = *reinterpret_cast<const pixel_t*>(srcp);
   max = min;
@@ -717,6 +827,8 @@ AVSValue MinMaxPlane::MinMax(AVSValue clip, void* , double threshold, int offset
   const BYTE* srcp = src->GetReadPtr(plane);
   int pitch = src->GetPitch(plane);
   int pixelsize = vi.ComponentSize();
+  const bool half = vi.IsFloat16();
+  const bool is_float = pixelsize == 4 || half; // 32 bit float, or 16 bit float computed as its 32 bit float copy
   int w = src->GetRowSize(plane) / pixelsize; // good for packed rgb as well
   int h = src->GetHeight(plane);
 
@@ -735,14 +847,22 @@ AVSValue MinMaxPlane::MinMax(AVSValue clip, void* , double threshold, int offset
   if (threshold == 0 || mode == MinMaxPlane::STATS) {
     // special case, no histogram needed
 
-    if (pixelsize == 4) // 32 bit float
+    if (is_float) // 32 bit float, 16 bit float
     {
       double sum = 0;
       float fmin, fmax;
-      if (mode == MinMaxPlane::STATS)
-        get_minmax_float_c<true>(srcp, pitch, w, h, fmin, fmax, sum);
-      else
-        get_minmax_float_c<false>(srcp, pitch, w, h, fmin, fmax, sum);
+      if (half) {
+        if (mode == MinMaxPlane::STATS)
+          get_minmax_float_c<true>(srcp, pitch, w, h, fmin, fmax, sum, HalfRows(env, w));
+        else
+          get_minmax_float_c<false>(srcp, pitch, w, h, fmin, fmax, sum, HalfRows(env, w));
+      }
+      else {
+        if (mode == MinMaxPlane::STATS)
+          get_minmax_float_c<true>(srcp, pitch, w, h, fmin, fmax, sum, FloatRows());
+        else
+          get_minmax_float_c<false>(srcp, pitch, w, h, fmin, fmax, sum, FloatRows());
+      }
 
       if (mode == MinMaxPlane::MIN) return fmin;
       else if (mode == MinMaxPlane::MAX) return fmax;
@@ -782,7 +902,7 @@ AVSValue MinMaxPlane::MinMax(AVSValue clip, void* , double threshold, int offset
   const int bits_per_pixel = vi.BitsPerComponent();
   const int max_pixel_value = bits_per_pixel <= 16 ? (1 << bits_per_pixel) - 1 : 0; // float: n/a
 
-  const int buffersize = pixelsize == 4 ? 65536 : (1 << bits_per_pixel); // 65536 for float, too, reason for 10-14 bits: avoid overflow
+  const int buffersize = is_float ? 65536 : (1 << bits_per_pixel); // 65536 for float, too, reason for 10-14 bits: avoid overflow
   uint32_t* accum_buf = new uint32_t[buffersize];
 
   // Reset accumulators
@@ -797,7 +917,7 @@ AVSValue MinMaxPlane::MinMax(AVSValue clip, void* , double threshold, int offset
       srcp += pitch;
     }
   }
-  else if (pixelsize == 2) {
+  else if (!is_float) { // pixelsize == 2
     for (int y = 0; y < h; y++) {
       for (int x = 0; x < w; x++) {
         accum_buf[min((int)(reinterpret_cast<const uint16_t *>(srcp)[x]), max_pixel_value)]++;
@@ -805,31 +925,12 @@ AVSValue MinMaxPlane::MinMax(AVSValue clip, void* , double threshold, int offset
       srcp += pitch;
     }
   }
-  else { //pixelsize==4 float
- // for float results are always checked with 16 bit precision only
- // or else we cannot populate non-digital steps with this standard method
-    // See similar in colors, ColorYUV analyze
+  else { // 32 bit float, 16 bit float
     const bool chroma = (plane == PLANAR_U) || (plane == PLANAR_V);
-    if (chroma) {
-      const float shift = 32768.0f;
-      for (int y = 0; y < h; y++) {
-        for (int x = 0; x < w; x++) {
-          // -0.5..0.5 to 0..65535
-          const float pixel = reinterpret_cast<const float *>(srcp)[x];
-          accum_buf[clamp((int)(65535.0f*pixel + shift + 0.5f), 0, 65535)]++;
-        }
-        srcp += pitch;
-      }
-    }
-    else {
-      for (int y = 0; y < h; y++) {
-        for (int x = 0; x < w; x++) {
-          const float pixel = reinterpret_cast<const float *>(srcp)[x];
-          accum_buf[clamp((int)(65535.0f * pixel + 0.5f), 0, 65535)]++;
-        }
-        srcp += pitch;
-      }
-    }
+    if (half)
+      fill_histogram_float_c(srcp, pitch, w, h, chroma, accum_buf, HalfRows(env, w));
+    else
+      fill_histogram_float_c(srcp, pitch, w, h, chroma, accum_buf, FloatRows());
   }
 
   int pixels = w*h;
@@ -919,7 +1020,7 @@ AVSValue MinMaxPlane::MinMax(AVSValue clip, void* , double threshold, int offset
   //_RPT2(0, "End of MinMax cn=%d n=%d\r", cn.AsInt(), n);
 
   if (mode == MinMaxPlane::STATS) {
-    if (pixelsize == 4) {
+    if (is_float) {
       const bool chroma = (plane == PLANAR_U) || (plane == PLANAR_V);
       const double shift = chroma ? 32768.0 : 0;
       if (threshold != 0) {
@@ -944,7 +1045,7 @@ AVSValue MinMaxPlane::MinMax(AVSValue clip, void* , double threshold, int offset
     return ret;
   }
 
-  if (pixelsize == 4) {
+  if (is_float) {
     const bool chroma = (plane == PLANAR_U) || (plane == PLANAR_V);
     if (chroma && (mode == MIN || mode == MAX)) {
       const float shift = 32768.0f;

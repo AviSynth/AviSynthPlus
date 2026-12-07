@@ -9,7 +9,7 @@ For online documentation check https://avisynthplus.readthedocs.io/en/latest/
 Actual:
 https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/changelist377.html
 
-20261207 3.7.6.r5131 (pre 3.7.7)
+20261207 3.7.6.r5132 (pre 3.7.7)
 --------------------------------
 All changes since r5111, in short (details: "3.7.7 development" below):
 - Arrays passed to functions are no longer copied over and over: to a script function 13 whole-array copies per
@@ -66,10 +66,8 @@ All changes since r5111, in short (details: "3.7.7 development" below):
 - 16 bit float, step 13: ColorYUV, Invert, Greyscale (YUV) handle 16 bit float themselves by the same per plane
   tables: the same result as before. 4K, one thread: ColorYUV with gamma 30 -> 135 fps (x86), 8 -> 55 fps (RPi 5).
   ColorYUV analyze= / autowhite= / autogain= / conditional= / showyuv=, Greyscale on RGB: as before.
-
-20261205 3.7.6.r5111 (pre 3.7.7)
---------------------------------
-All changes since r5092, in short (details: "3.7.7 development" below):
+- 16 bit float, step 14: the runtime functions (AverageLuma, *Difference, *PlaneMax..., PlaneMinMaxStats) read
+  16 bit float themselves: same results, 1.3-2.4x quicker in ScriptClip.
 - AvsPmod (Fast Clip, gispos, doom9 p=2053182): a clip made on one host thread while another host thread was inside
   a frame request got no frame caches: the refresh did not return for minutes and playback stayed slow. The
   per-call state is kept per OS thread now (existed since 3.6.0).
@@ -855,6 +853,13 @@ Build environment:
     f2c / autogain / analyze / autowhite, Invert channels, Greyscale YUV and RGB), and the _ColorRange property of
     each result must equal the 32 bit float one. qemu AArch64 and RPi 5 (NEON and C): 374/374; phase1..phase7
     pass.
+- 16 bit float, step 14: the runtime functions (conditional_functions.cpp) native, out of the float32 wrap.
+  - The 32 bit float statistics read through a row source: 32 bit float the frame row, 16 bit float a row widened
+    by the SIMD row function. Same loops and order: the values and types of the 32 bit float copy.
+  - min / max loop: locals and branchless compares (same semantics); 32 bit float results unchanged.
+  - *Difference: 16 bit float with 16 bit integer is refused; with 32 bit float the 16 bit float clip is widened.
+  - ScriptClip, 4K, fps half / wrap / 32 bit float (i7-11700): AverageLuma 116 / 70 / 120,
+    YDifferenceFromPrevious 109 / 47 / 125, PlaneMinMaxStats(1.0) 57 / 44 / 59. Test: helper/float16/phase9.cpp.
 - C API loader moved from the installed headers to the FilterSDK/c_loader samples.
   Copy the chosen loader and avisynth_c_loader_common.h into your project.
   CMake location: share/doc/avisynth/examples/c_loader.

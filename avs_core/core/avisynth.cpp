@@ -275,7 +275,7 @@ static const struct { const AVSFunction* table; Float16WrapMode mode; } float16_
   { Fps_filters, Float16WrapMode::None },            // frame selection (except ConvertFPS)
   { Source_filters, Float16WrapMode::None },         // BlankClip, ColorBars: native; Version: below
   { Conditional_filters, Float16WrapMode::None },    // select / evaluate / write props: no pixel work (propShow: below)
-  { Conditional_funtions_filters, Float16WrapMode::PreOnly }, // statistics return numbers (prop getters: below)
+  { Conditional_funtions_filters, Float16WrapMode::None }, // statistics: 16 bit float read as its 32 bit float copy
   { Convert_filters, Float16WrapMode::None },        // ConvertBits, ConvertToXXX: native (convert_float16_wrap)
   { Resample_filters, Float16WrapMode::None },       // resizers: 16 bit float loads / stores around the 32 bit float code
   { Merge_filters, Float16WrapMode::None },          // Merge, MergeChroma, MergeLuma: 16 bit float loads / stores

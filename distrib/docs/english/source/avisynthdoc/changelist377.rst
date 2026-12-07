@@ -76,7 +76,9 @@ Additions, changes
   :doc:`Limiter <corefilters/limiter>` and :doc:`RGBAdjust <corefilters/adjust>` use a table per plane made by
   their 32 bit float code (the same result; Levels with gamma and RGBAdjust 10-15x quicker); so do
   :doc:`ColorYUV <corefilters/coloryuv>`, :doc:`Invert <corefilters/invert>` and
-  :doc:`Greyscale <corefilters/greyscale>` (YUV).
+  :doc:`Greyscale <corefilters/greyscale>` (YUV). The runtime functions (AverageLuma, the *Difference* functions,
+  YPlaneMax..., PlaneMinMaxStats) read 16 bit float directly: the values of the 32 bit float copy, without a frame
+  conversion per call (1.3-2.4x quicker in ScriptClip).
 - RGBAdjust, 32 bit float: channels with gamma 1 (the default) skip ``pow``; same output, 4-11x quicker.
 - ConvertBits: 32 bit float range change (``fulls`` != ``fulld``) with AVX2 and AVX-512 code (FMA, up to 1 ULP
   different from the C/SSE2 code). Whole frames are memory bound (same speed); it is used by the 16 bit float paths.

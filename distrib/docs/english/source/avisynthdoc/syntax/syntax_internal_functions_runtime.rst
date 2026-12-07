@@ -178,8 +178,9 @@ the given threshold is checked against this pixel level-pixel count table.
 This histogram cannot be done for 32 bit float data thus 32 bit float pixels
 are converted to 16 bit integer data before creating the histogram.
 
-Result types: integer for 8-16 bit clips. For 32 bit float clips the minimum and maximum
+Result types: integer for 8-16 bit integer clips. For 32 bit float clips the minimum and maximum
 without threshold are the real pixel values (32 bit float), the other results are 64 bit double.
+16 bit float clips give the results of their 32 bit float copy (the same values and types).
 
 *Examples:*
 ::
@@ -215,6 +216,10 @@ Changelog
 +----------------+------------------------------------------------------------+
 | Version        | Changes                                                    |
 +================+============================================================+
+| Avisynth 3.7.7 | 16 bit float clips read directly (results as for their 32  |
+|                | bit float copy). The *Difference* functions refuse a 16    |
+|                | bit float with a 16 bit integer clip.                      |
++----------------+------------------------------------------------------------+
 | Avisynth 3.7.6 | Average*, *Difference*, PlaneMinMaxStats: 64 bit double    |
 |                | results (were 32 bit float). Min, max of 32 bit float clips|
 |                | stay 32 bit float pixel values.                            |
