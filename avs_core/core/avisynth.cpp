@@ -311,10 +311,11 @@ static const Float16NameMode float16_name_modes[] = {
   { "Version", Float16WrapMode::Wrap, "pixel_type" },
   { "Expr", Float16WrapMode::None, nullptr },              // loads and stores 16 bit float (format="YUV420PH" too)
   { "Overlay", Float16WrapMode::Wrap, "output" },
-  { "ShowAlpha", Float16WrapMode::Wrap, "pixel_type" }, { "ShowRed", Float16WrapMode::Wrap, "pixel_type" },
-  { "ShowGreen", Float16WrapMode::Wrap, "pixel_type" }, { "ShowBlue", Float16WrapMode::Wrap, "pixel_type" },
-  { "ShowY", Float16WrapMode::Wrap, "pixel_type" }, { "ShowU", Float16WrapMode::Wrap, "pixel_type" },
-  { "ShowV", Float16WrapMode::Wrap, "pixel_type" },
+  // Show*: copy one plane, 16 bit float formats and fill values (pixel_type="YUV420" gives YUV420PH)
+  { "ShowAlpha", Float16WrapMode::None, nullptr }, { "ShowRed", Float16WrapMode::None, nullptr },
+  { "ShowGreen", Float16WrapMode::None, nullptr }, { "ShowBlue", Float16WrapMode::None, nullptr },
+  { "ShowY", Float16WrapMode::None, nullptr }, { "ShowU", Float16WrapMode::None, nullptr },
+  { "ShowV", Float16WrapMode::None, nullptr },
 };
 
 Float16WrapInfo GetBuiltinFloat16WrapInfo(const Function* f)

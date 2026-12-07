@@ -56,6 +56,7 @@
 
 #include <avs/alignment.h>
 #include "../core/internal.h"
+#include "../core/float16.h"
 #include "../convert/convert_planar.h"
 #include <algorithm>
 #include <vector>
@@ -953,6 +954,8 @@ ShowChannel::ShowChannel(PClip _child, const char* pixel_type, int _channel, ISc
   input_type_is_planar = vi.IsPlanar();
 
   int orig_channel = channel;
+  // 16 bit float (planar only): the target must be 16 bit float as well; the samples are copied as they are
+  const bool source_is_half = vi.IsFloat16();
 
   // A channel
   // IsYUVA() is also true for YA()
@@ -994,7 +997,9 @@ ShowChannel::ShowChannel(PClip _child, const char* pixel_type, int _channel, ISc
     if (vi.IsPlanar()) {
       // YUV, planar RGB or Y
       // always alphaless planar RGB output
-      switch (bits_per_pixel) {
+      if (source_is_half) // bits_per_pixel == 16 special
+        vi.pixel_type = VideoInfo::CS_RGBPH;
+      else switch (bits_per_pixel) {
       case 8: vi.pixel_type = VideoInfo::CS_RGBP8; break;
       case 10: vi.pixel_type = VideoInfo::CS_RGBP10; break;
       case 12: vi.pixel_type = VideoInfo::CS_RGBP12; break;
@@ -1021,7 +1026,9 @@ ShowChannel::ShowChannel(PClip _child, const char* pixel_type, int _channel, ISc
     //                rgb (planar) is of any bit depths
     //                YUV,Y: 420
       // RGB source, when only 'yuv' is given, convert to 444
-    switch (bits_per_pixel) {
+    if (source_is_half) // bits_per_pixel == 16 special
+      vi.pixel_type = VideoInfo::CS_YUV444PH;
+    else switch (bits_per_pixel) {
     case 8: vi.pixel_type = VideoInfo::CS_YV24; break;
     case 10: vi.pixel_type = VideoInfo::CS_YUV444P10; break;
     case 12: vi.pixel_type = VideoInfo::CS_YUV444P12; break;
@@ -1037,19 +1044,26 @@ ShowChannel::ShowChannel(PClip _child, const char* pixel_type, int _channel, ISc
     // first try
     // Append bit depth and check
     std::string format = pixel_type;
-    // RGBP --> RGBPS, Y -> Y16, YUV420 -> YUV420P10
+    // RGBP --> RGBPS, Y -> Y16, YUV420 -> YUV420P10; 16 bit float: YH, RGBPH, YUV420PH
     if (!lstrcmpi(pixel_type, "y")) {
-      format = format + std::to_string(bits_per_pixel); // Y8..Y16, also Y32
+      if (source_is_half)
+        format = format + "H"; // YH
+      else
+        format = format + std::to_string(bits_per_pixel); // Y8..Y16, also Y32
     }
     else if (!lstrcmpi(pixel_type, "rgbp") || !lstrcmpi(pixel_type, "rgbap")) {
-      if (bits_per_pixel == 32)
+      if (source_is_half)
+        format = format + "H"; // RGBAPH
+      else if (bits_per_pixel == 32)
         format = format + "S"; // RGBAPS
       else
         format = format + std::to_string(bits_per_pixel); // RGBP16
     }
     else {
       // hopefully like "yuv420" or "yuva444"
-      if (bits_per_pixel == 32)
+      if (source_is_half)
+        format = format + "PH"; // YUV420PH
+      else if (bits_per_pixel == 32)
         format = format + "PS"; // YUV420PS
       else
         format = format + "P" + std::to_string(bits_per_pixel); // YUV420P16
@@ -1107,6 +1121,9 @@ ShowChannel::ShowChannel(PClip _child, const char* pixel_type, int _channel, ISc
 
   if (target_bits_per_pixel != bits_per_pixel)
     env->ThrowError("Show%s: source bit depth must be %d for %s", ShowText[orig_channel], target_bits_per_pixel, pixel_type);
+  // both 16 bits: 16 bit float and 16 bit integer do not mix (packed RGB64 targets have no 16 bit float either)
+  if (vi.IsFloat16() != source_is_half)
+    env->ThrowError("Show%s: 16 bit float source needs a 16 bit float pixel_type and vice versa (%s)", ShowText[orig_channel], pixel_type);
 
   target_hasalpha = vi.IsRGB32() || vi.IsRGB64() || vi.IsPlanarRGBA() || vi.IsYUVA();
   source_hasalpha = input_type == VideoInfo::CS_BGR32 || input_type == VideoInfo::CS_BGR64 || input_type_is_planar_rgba || input_type_is_yuva;
@@ -1487,7 +1504,12 @@ PVideoFrame ShowChannel::GetFrame(int n, IScriptEnvironment* env)
           BYTE* dstp_v = dst->GetWritePtr(PLANAR_V);
           switch (pixelsize) {
           case 1: fill_chroma<uint8_t>(dstp_u, dstp_v, dstheight, uvrowsize, uvpitch, (uint8_t)0x80); break;
-          case 2: fill_chroma<uint16_t>(dstp_u, dstp_v, dstheight, uvrowsize, uvpitch, 1 << (vi.BitsPerComponent() - 1)); break;
+          case 2:
+            if (vi.IsFloat16())
+              fill_chroma<uint16_t>(dstp_u, dstp_v, dstheight, uvrowsize, uvpitch, float_to_half(chroma_center_f));
+            else
+              fill_chroma<uint16_t>(dstp_u, dstp_v, dstheight, uvrowsize, uvpitch, 1 << (vi.BitsPerComponent() - 1));
+            break;
           case 4: fill_chroma<float>(dstp_u, dstp_v, dstheight, uvrowsize, uvpitch, chroma_center_f); break;
           }
         }
@@ -1558,7 +1580,10 @@ PVideoFrame ShowChannel::GetFrame(int n, IScriptEnvironment* env)
             fill_plane<uint8_t>(dstp_a, heightA, dst_rowsizeA, dst_pitchA, 0xFF);
             break;
           case 2:
-            fill_plane<uint16_t>(dstp_a, heightA, dst_rowsizeA, dst_pitchA, (1 << vi.BitsPerComponent()) - 1);
+            if (vi.IsFloat16())
+              fill_plane<uint16_t>(dstp_a, heightA, dst_rowsizeA, dst_pitchA, float_to_half(1.0f));
+            else
+              fill_plane<uint16_t>(dstp_a, heightA, dst_rowsizeA, dst_pitchA, (1 << vi.BitsPerComponent()) - 1);
             break;
           case 4:
             fill_plane<float>(dstp_a, heightA, dst_rowsizeA, dst_pitchA, 1.0f);

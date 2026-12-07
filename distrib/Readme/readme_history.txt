@@ -9,7 +9,7 @@ For online documentation check https://avisynthplus.readthedocs.io/en/latest/
 Actual:
 https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/changelist377.html
 
-20261207 3.7.6.r5123 (pre 3.7.7)
+20261207 3.7.6.r5124 (pre 3.7.7)
 --------------------------------
 All changes since r5111, in short (details: "3.7.7 development" below):
 - Arrays passed to functions are no longer copied over and over: to a script function 13 whole-array copies per
@@ -46,6 +46,8 @@ All changes since r5111, in short (details: "3.7.7 development" below):
   (7-8 ms); RPi 5 NEON 9 ms (32 bit float 12 ms).
 - 16 bit float, step 6: the plane filters (ExtractX, UToY/VToY, UToY8/VToY8, PlaneToY, YToUV, CombinePlanes, SwapUV)
   take 16 bit float themselves: no float32 conversion around them.
+- 16 bit float, step 7: ShowRed/Green/Blue/Alpha, ShowY/U/V take 16 bit float themselves; pixel_type="yuv420",
+  "y", "rgbp" give the 16 bit float format (YUV420PH, YH, RGBPH) from a 16 bit float source.
 
 20261205 3.7.6.r5111 (pre 3.7.7)
 --------------------------------
@@ -721,6 +723,15 @@ Build environment:
     and CombinePlanes.
   - The wrap's mode lookup is one hash lookup per built-in function call now (a table built once).
   - Test: helper/float16/phase3.cpp (68 cases, the plane filters with their fills), tests_phase3.txt.
+- 16 bit float, step 7: Show* (ShowChannel in layer.cpp), native; out of the float32 wrap, their pixel_type is not
+  caught any more.
+  - Output format: 16 bit float sources (planar only) give YUV444PH / RGBPH by default; the short names get
+    "H" / "PH" ("y" -> YH, "rgbap" -> RGBAPH, "yuv420" -> YUV420PH). A 16 bit float source with a 16 bit integer
+    format, packed RGB64 included, or the reverse, is an error (the bit depth check alone passed them).
+  - Fills in 16 bit float: neutral chroma 0.0, opaque alpha 1.0. The plane itself is copied as it is.
+  - Test: helper/float16/phase3.cpp (76 cases, 8 Show* cases against the 32 bit float result), tests_phase3.txt.
+    tests_phase2.txt: ShowRed(RGB32, pixel_type="YH") now says "must be 16 for YH" (was "32 for Y32", from the
+    wrap's format rewrite).
   See https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/FilterSDK/FilterSDK.html#what-s-new-in-the-api-v15
 - C API loader moved from the installed headers to the FilterSDK/c_loader samples.
   Copy the chosen loader and avisynth_c_loader_common.h into your project.

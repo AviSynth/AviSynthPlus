@@ -37,6 +37,11 @@ If pixel_type is "y" or "rgbp" or "rgbap" then output type is
 
 - Y, RGBP or RGBAP respectively with the matching bit depth.
 
+"Matching bit depth" includes the sample type: a 16 bit float (half) source gives 16 bit float output
+(``YUV444PH``, ``RGBPH``, ``YH``), and short names like "yuv420" or "yuva444" get the same ending
+("yuv420" gives ``YUV420PH``). A 16 bit float source and a 16 bit integer pixel_type (or the other way
+round, or packed RGB64) is an error.
+
 At all other cases, the pixel_type should be explicitely given.
 
 Conversion rules:
@@ -45,7 +50,8 @@ For RGB output the selected channel is copied to all R, G and B channels,
 but not the Alpha channel which is left untouched (if target format has alpha).
 
 For Y or YUV output the selected channel is copied to the Luma channel.
-For YUV output the chroma (U and Y) channels are set to grey (0x80 when 8 bits).
+For YUV output the chroma (U and Y) channels are set to grey (0x80 when 8 bits, 0.0 for 32 and 16 bit float).
+A target alpha channel without a source alpha is opaque (255 when 8 bits, 1.0 for 32 and 16 bit float).
 
 If output is set to a Y/YUV format, they are are full range (8 bits: 0-255), and so 
 can be used as the mask argument to Overlay. 
@@ -66,6 +72,8 @@ See also :doc:`plane Extract functions <extract>` (AviSynth+)
 +-----------+---------------------------------------+
 | Changelog |                                       |
 +===========+=======================================+
+| v3.7.7    | 16 bit float (half) source and output |
++-----------+---------------------------------------+
 | v3.7.4    | Fix swapped ShowGreen/ShowBlue for    |
 |           | planar RGB input                      |
 +-----------+---------------------------------------+
