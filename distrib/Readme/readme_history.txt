@@ -9,7 +9,7 @@ For online documentation check https://avisynthplus.readthedocs.io/en/latest/
 Actual:
 https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/changelist377.html
 
-20261207 3.7.6.r5120 (pre 3.7.7)
+20261207 3.7.6.r5121 (pre 3.7.7)
 --------------------------------
 All changes since r5111, in short (details: "3.7.7 development" below):
 - Arrays passed to functions are no longer copied over and over: to a script function 13 whole-array copies per
@@ -41,6 +41,8 @@ All changes since r5111, in short (details: "3.7.7 development" below):
   Merge, Levels, Overlay, Layer, Subtitle, Expr...) get their input as 32 bit float and their 32 bit float result
   back as 16 bit float: the same as the filter's 32 bit float result rounded once. Filters that only move pixels
   (Crop, Trim, Stack..., Turn) keep 16 bit float. Plugins get the clip as it is.
+- 16 bit float, step 5: Expr loads and stores 16 bit float itself (format="YUV420PH" too), in the x86 JIT
+  (with F16C) and in C. 4K 4:2:0: 4-5 ms per frame in the JIT, quicker than 32 bit float (7-8 ms).
 
 20261205 3.7.6.r5111 (pre 3.7.7)
 --------------------------------
@@ -679,6 +681,24 @@ Build environment:
     (IsFloat16, avs_is_float16 tell them).
   - Test: helper/float16/phase3.cpp, every case F(H) == float_to_half(F(W)) with W the exact 32 bit float copy
     of H (62 cases, wrapped and byte-moving filters, ScriptClip runtime calls, output formats).
+- 16 bit float, step 5: Expr, native (no more float32 wrap, no format string catching).
+  - Loads (x, and relative x[dx,dy] with every border mode) widen the half pixels exactly, the expression runs in
+    32 bit float, the store rounds to the nearest 16 bit float (round half to even, as ConvertBits). No clamp, as
+    for 32 bit float; above 65504: infinity.
+  - 16 bit float is float for the expression: scale_inputs, clamp_float, floatUV shift and the constants (ymin,
+    range_max...) as for 32 bit float (ExprBits). format="YUV420PH" from any input; 16 bit float input to any
+    output format.
+  - x86 JIT: SSE2/SSE4.1, AVX2 and AVX-512 code (vcvtph2ps / vcvtps2ph, the instructions the code inherited from
+    VapourSynth's Expr, completed: format selection, relative loads, zmm). They need F16C: a CPU without it (SSE
+    only, before Ivy Bridge) runs a 16 bit float plane in C. C: both interpreters (vector and scalar).
+    aarch64: the NEON JIT does not take 16 bit float yet, such planes run in C.
+  - The "copy" shortcut (expression "x") compares the sample type too: 16 bit float to 16 bit integer converts.
+    The constant "fill" shortcut writes the 16 bit float value. LUT mode: not for float (as for 32 bit float).
+  - Test: helper/float16/phase5.cpp, 501 cases, every x86 path (opt=1,2,3,5,6), each Expr(H) == float_to_half of
+    Expr(W) on the same path (arithmetic, math functions, relative loads with all border modes, two inputs,
+    scale_inputs, clamp_float, half <-> integer and float output, fill and copy). Speed (helper/float16/
+    expr_bench.cpp, 4K 4:2:0, one thread): "x 0.5 * 0.1 +" C 62-66 ms, SSE2 5, AVX2 4, AVX-512 4-5 ms;
+    32 bit float: C 32, JIT 7-7.5 ms (half moves half the bytes).
   See https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/FilterSDK/FilterSDK.html#what-s-new-in-the-api-v15
 - C API loader moved from the installed headers to the FilterSDK/c_loader samples.
   Copy the chosen loader and avisynth_c_loader_common.h into your project.

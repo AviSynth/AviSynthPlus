@@ -77,7 +77,7 @@ Container& split(
 
 typedef enum {
   opLoadSrc8, opLoadSrc16, opLoadSrcF32, opLoadSrcF16,
-  opLoadRelSrc8, opLoadRelSrc16, opLoadRelSrcF32,
+  opLoadRelSrc8, opLoadRelSrc16, opLoadRelSrcF32, opLoadRelSrcF16, // F16: 16 bit float (half), avs+ V15
   opLoadConst,
   opLoadSpatialX, opLoadSpatialY,
   opLoadInternalVar,

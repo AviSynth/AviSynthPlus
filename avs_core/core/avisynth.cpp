@@ -310,7 +310,7 @@ static const Float16NameMode float16_name_modes[] = {
   { "propGetAsArray", Float16WrapMode::None, nullptr }, { "propGetAll", Float16WrapMode::None, nullptr },
   // output format parameters: a 16 bit float format is made as 32 bit float and rounded
   { "Version", Float16WrapMode::Wrap, "pixel_type" },
-  { "Expr", Float16WrapMode::Wrap, "format" },             // until Expr loads and stores 16 bit float
+  { "Expr", Float16WrapMode::None, nullptr },              // loads and stores 16 bit float (format="YUV420PH" too)
   { "Overlay", Float16WrapMode::Wrap, "output" },
   { "ShowAlpha", Float16WrapMode::Wrap, "pixel_type" }, { "ShowRed", Float16WrapMode::Wrap, "pixel_type" },
   { "ShowGreen", Float16WrapMode::Wrap, "pixel_type" }, { "ShowBlue", Float16WrapMode::Wrap, "pixel_type" },
