@@ -161,8 +161,8 @@ float storeMax(uint32_t op) {
 // change of the stack depth; false: the operation is not supported
 bool stackEffect(uint32_t op, int& effect) {
   switch (op) {
-  case opLoadSrc8: case opLoadSrc16: case opLoadSrcF32:
-  case opLoadRelSrc8: case opLoadRelSrc16: case opLoadRelSrcF32:
+  case opLoadSrc8: case opLoadSrc16: case opLoadSrcF32: case opLoadSrcF16:
+  case opLoadRelSrc8: case opLoadRelSrc16: case opLoadRelSrcF32: case opLoadRelSrcF16:
   case opLoadConst:
   case opLoadSpatialX: case opLoadSpatialY:
   case opLoadInternalVar: case opLoadFramePropVar: case opLoadVar:
@@ -181,19 +181,19 @@ bool stackEffect(uint32_t op, int& effect) {
   case opAnd: case opOr: case opXor:
   case opPow: case opAtan2: case opFmod:
   case opStoreVarAndDrop1:
-  case opStore8: case opStore10: case opStore12: case opStore14: case opStore16: case opStoreF32:
+  case opStore8: case opStore10: case opStore12: case opStore14: case opStore16: case opStoreF32: case opStoreF16:
     effect = -1;
     return true;
   case opTernary: case opClip:
     effect = -2;
     return true;
-  default: // asin, acos, atan, half float
+  default: // asin, acos, atan
     return false;
   }
 }
 
 bool isRelativeLoad(uint32_t op) {
-  return op == opLoadRelSrc8 || op == opLoadRelSrc16 || op == opLoadRelSrcF32;
+  return op == opLoadRelSrc8 || op == opLoadRelSrc16 || op == opLoadRelSrcF32 || op == opLoadRelSrcF16;
 }
 
 class Generator {
@@ -362,7 +362,8 @@ private:
     if (usesX)
       xRampReg = pool[used++];
 
-    // 8/16 bit source rows with at least two relative loads, as many as fit
+    // 8/16 bit source rows with at least two relative loads, as many as fit. Not 16 bit float: hoisting its rows
+    // (fcvtl in place of uxtl + ucvtf) measured the same on the RPi 5, 4K "x[-1,0] x[1,0] + x 2 * + 0.25 *" 15.9 ms
     for (const ExprOp& op : ops) {
       if (op.op != opLoadRelSrc8 && op.op != opLoadRelSrc16)
         continue;
@@ -459,7 +460,14 @@ private:
   }
 
   // the bytes (8 bit) or words in vtmp: 8 values for two lanes, 4 for one
-  void widen(const Item& r, int i, bool pair, int bytesPerPixel) {
+  // half: 16 bit float pixels in vtmp, converted to float (fcvtl, fcvtl2: exact), not integers
+  void widen(const Item& r, int i, bool pair, int bytesPerPixel, bool half = false) {
+    if (half) {
+      e.fcvtl(V{ r[i] }, vtmp);
+      if (pair)
+        e.fcvtl2(V{ r[i + 1] }, vtmp);
+      return;
+    }
     if (bytesPerPixel == 1)
       e.uxtl(vtmp, vtmp, a64::B8);
     e.uxtl(V{ r[i] }, vtmp, a64::H16);
@@ -467,8 +475,8 @@ private:
       e.uxtl2(V{ r[i + 1] }, vtmp, a64::H16);
   }
 
-  // pixels at xptr as float; bytesPerPixel 1, 2 (unsigned integers) or 4 (float)
-  void loadAtPointer(const Item& r, int ln, int bytesPerPixel) {
+  // pixels at xptr as float; bytesPerPixel 1, 2 (unsigned integers) or 4 (float); half: 2 byte 16 bit floats
+  void loadAtPointer(const Item& r, int ln, int bytesPerPixel, bool half = false) {
     if (bytesPerPixel == 4) {
       for (int i = 0; i < ln; i++)
         e.ldr(a64::Q128, V{ r[i] }, xptr, 16 * i);
@@ -478,10 +486,11 @@ private:
       const bool pair = i + 1 < ln; // 8 pixels in one load, else 4
       const a64::Elem size = bytesPerPixel == 1 ? (pair ? a64::D64 : a64::S32) : (pair ? a64::Q128 : a64::D64);
       e.ldr(size, vtmp, xptr, 4 * bytesPerPixel * i);
-      widen(r, i, pair, bytesPerPixel);
+      widen(r, i, pair, bytesPerPixel, half);
     }
-    for (int i = 0; i < ln; i++)
-      e.ucvtf(V{ r[i] }, V{ r[i] });
+    if (!half)
+      for (int i = 0; i < ln; i++)
+        e.ucvtf(V{ r[i] }, V{ r[i] });
   }
 
   // d = n + value
@@ -565,7 +574,7 @@ private:
   }
 
   // gather one group pixel by pixel; xptr: the current position in the source row
-  void gather(const ExprOp& op, const Item& r, int ln, int bytesPerPixel) {
+  void gather(const ExprOp& op, const Item& r, int ln, int bytesPerPixel, bool half = false) {
     const int shift = bytesPerPixel == 4 ? 2 : bytesPerPixel - 1;
     const a64::Elem elem = bytesPerPixel == 1 ? a64::B8 : bytesPerPixel == 2 ? a64::H16 : a64::S32;
     e.ldr(wx, rwptrs, 8 * RWPTR_START_OF_XCOUNTER);
@@ -581,10 +590,10 @@ private:
         // 8 pixels (two lanes) or 4 are collected in vtmp, then widened
         e.ld1lane(elem, vtmp, k & 7, xaddr);
         if ((k & 7) == 7 || k == count - 1)
-          widen(r, k / 8 * 2, (k & 7) == 7, bytesPerPixel);
+          widen(r, k / 8 * 2, (k & 7) == 7, bytesPerPixel, half);
       }
     }
-    if (bytesPerPixel != 4)
+    if (bytesPerPixel != 4 && !half)
       for (int i = 0; i < ln; i++)
         e.ucvtf(V{ r[i] }, V{ r[i] });
   }
@@ -604,7 +613,8 @@ private:
         return;
       }
     }
-    const int bytesPerPixel = op.op == opLoadRelSrc8 ? 1 : op.op == opLoadRelSrc16 ? 2 : 4;
+    const int bytesPerPixel = op.op == opLoadRelSrc8 ? 1 : (op.op == opLoadRelSrc16 || op.op == opLoadRelSrcF16) ? 2 : 4;
+    const bool half = op.op == opLoadRelSrcF16;
     const Row* row = op.dy != 0 ? findRow(op) : nullptr;
     loadPointer(RWPTR_START_OF_INPUTS + op.e.ival);
     if (row) {
@@ -616,7 +626,7 @@ private:
       // like a normal load, no horizontal border (groupBody checked the whole group)
       if (op.dx != 0)
         addConstant(xptr, xptr, op.dx * bytesPerPixel);
-      loadAtPointer(r, ln, bytesPerPixel);
+      loadAtPointer(r, ln, bytesPerPixel, half);
       convert(op.conv, r, ln);
     }
     else {
@@ -631,12 +641,12 @@ private:
         e.cmp(windex, wb1);
         e.b(a64::HI, edge); // unsigned: negative too
         addConstant(xptr, xptr, op.dx * bytesPerPixel);
-        loadAtPointer(r, ln, bytesPerPixel);
+        loadAtPointer(r, ln, bytesPerPixel, half);
         convert(op.conv, r, ln);
         e.b(done);
       }
       e.bind(edge);
-      gather(op, r, ln, bytesPerPixel);
+      gather(op, r, ln, bytesPerPixel, half);
       convert(op.conv, r, ln);
       if (op.bc == borderConstant) { // off screen pixels: the filler, not converted
         e.ldr(wx, rwptrs, 8 * RWPTR_START_OF_XCOUNTER);
@@ -815,15 +825,18 @@ private:
       switch (op.op) {
       case opLoadSrc8:
       case opLoadSrc16:
-      case opLoadSrcF32: {
+      case opLoadSrcF32:
+      case opLoadSrcF16: {
         const Item r = push(ln);
         loadPointer(RWPTR_START_OF_INPUTS + op.e.ival);
-        loadAtPointer(r, ln, op.op == opLoadSrc8 ? 1 : op.op == opLoadSrc16 ? 2 : 4);
+        loadAtPointer(r, ln, op.op == opLoadSrc8 ? 1 : (op.op == opLoadSrc16 || op.op == opLoadSrcF16) ? 2 : 4,
+          op.op == opLoadSrcF16);
         break;
       }
       case opLoadRelSrc8:
       case opLoadRelSrc16:
       case opLoadRelSrcF32:
+      case opLoadRelSrcF16:
         loadRelative(op, ln);
         break;
       case opLoadConst: {
@@ -955,6 +968,20 @@ private:
         loadPointer(RWPTR_START_OF_OUTPUT);
         for (int i = 0; i < ln; i++)
           e.str(a64::Q128, V{ r[i] }, xptr, 16 * i);
+        release(r, ln);
+        break;
+      }
+      case opStoreF16: {
+        // fcvtn: round by FPCR.RMode, to nearest even by default, as the C code (float_to_half) and x86 vcvtps2ph
+        const Item r = pop();
+        loadPointer(RWPTR_START_OF_OUTPUT);
+        for (int i = 0; i < ln; i += 2) {
+          const bool pair = i + 1 < ln; // 8 halves in one store, else 4
+          e.fcvtn(vtmp, V{ r[i] });
+          if (pair)
+            e.fcvtn2(vtmp, V{ r[i + 1] });
+          e.str(pair ? a64::Q128 : a64::D64, vtmp, xptr, 8 * i);
+        }
         release(r, ln);
         break;
       }

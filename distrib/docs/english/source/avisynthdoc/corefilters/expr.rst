@@ -950,7 +950,7 @@ Changelog
 +=================+==========================================================+
 | 3.7.7           || New: 16 bit float (half) input and output, also         |
 |                 |  relative loads, in every code path (JIT on x86 with     |
-|                 |  F16C, else C; aarch64: C for now).                      |
+|                 |  F16C, else C; aarch64: NEON JIT).                       |
 |                 || x64, AVX-512 CPUs: AVX-512 (ZMM) code, 16 pixels per    |
 |                 |  register, 32 registers. Same output, 1.6-2.3x faster    |
 |                 |  (memory bound float: about the same).                   |

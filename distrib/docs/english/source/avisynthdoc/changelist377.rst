@@ -65,7 +65,7 @@ Additions, changes
   (x86 F16C and AVX-512, ARM64 NEON code, bit-identical to C). The other built-in filters get 16 bit float input as
   32 bit float and give back their 32 bit float result rounded to 16 bit float (a central wrap in the core); filters
   that only move pixels keep it. Plugins get 16 bit float clips as they are. :doc:`Expr <corefilters/expr>` loads
-  and stores 16 bit float itself (x86 JIT with F16C, C elsewhere), ``format="YUV420PH"`` too.
+  and stores 16 bit float itself (x86 JIT with F16C, ARM64 NEON JIT, C), ``format="YUV420PH"`` too.
 - ConvertBits: 32 bit float range change (``fulls`` != ``fulld``) with AVX2 and AVX-512 code (FMA, up to 1 ULP
   different from the C/SSE2 code). Whole frames are memory bound (same speed); it is used by the 16 bit float paths.
   16 bit float range changes (half to half, half to and from 32 bit float) are one fused pass on AVX2/AVX-512 CPUs.
