@@ -66,6 +66,9 @@ Changelog
 +-----------------+---------------------------------------------------------------+
 | Version         | Changes                                                       |
 +=================+===============================================================+
+| AviSynth+ 3.7.7 | 16 bit float (half) clips give a 16 bit float greyscale clip  |
+|                 | (``YH``).                                                     |
++-----------------+---------------------------------------------------------------+
 | AviSynth+ 3.7.1 | ExtractY/U/V/R/G/B/A, PlaneToY: delete _ChromaLocation        |
 |                 | property. Set _ColorRange property to "full" if source is     |
 |                 | Alpha plane.                                                  |

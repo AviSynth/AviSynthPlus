@@ -53,8 +53,15 @@
 #include "aarch64/planeswap_neon.h"
 #endif
 #include "../core/internal.h"
+#include "../core/float16.h"
 #include "../core/strings.h"
 #include <algorithm>
+
+// the same sample format: the bit depth and, at 16 bits, integer or 16 bit float
+static bool SameSampleFormat(const VideoInfo& a, const VideoInfo& b)
+{
+  return a.BitsPerComponent() == b.BitsPerComponent() && a.IsFloat16() == b.IsFloat16();
+}
 #include <avs/alignment.h>
 #include "../convert/convert_planar.h"
 #include "../convert/convert_rgb.h"
@@ -271,15 +278,9 @@ SwapUVToY::SwapUVToY(PClip _child, int _mode, IScriptEnvironment* env)
 
   if (mode == YToY8 || mode == UToY8 || mode == VToY8 || mode == YUY2UToY8 || mode == YUY2VToY8 || RGBmode || Alphamode)
   {
-    switch (vi.BitsPerComponent()) // although name is Y8, it means that greyscale stays in the same bitdepth
-    {
-    case 8: vi.pixel_type = VideoInfo::CS_Y8; break;
-    case 10: vi.pixel_type = VideoInfo::CS_Y10; break;
-    case 12: vi.pixel_type = VideoInfo::CS_Y12; break;
-    case 14: vi.pixel_type = VideoInfo::CS_Y14; break;
-    case 16: vi.pixel_type = VideoInfo::CS_Y16; break;
-    case 32: vi.pixel_type = VideoInfo::CS_Y32; break;
-    }
+    // although the name is Y8, greyscale keeps the source's sample format (bit depth, 16 bit float too):
+    // CS_Y8, Y10..Y16, Y32, YH
+    vi.pixel_type = VideoInfo::CS_GENERIC_Y | (vi.pixel_type & VideoInfo::CS_Sample_Bits_Mask);
   }
 }
 
@@ -514,6 +515,9 @@ PVideoFrame __stdcall SwapUVToY::GetFrame(int n, IScriptEnvironment* env)
   if (vi.ComponentSize() == 1) {  // 8bit
     fill_chroma<BYTE>(dstp_u, dstp_v, height, rowsize, pitch, 0x80);
   }
+  else if (vi.IsFloat16()) { // 16 bit float: as 32 bit float, rounded
+    fill_chroma<uint16_t>(dstp_u, dstp_v, height, rowsize, pitch, float_to_half(uv8tof(128)));
+  }
   else if (vi.ComponentSize() == 2) {  // 16bit
     uint16_t grey_val = 1 << (vi.BitsPerComponent() - 1); // 0x8000 for 16 bit
     fill_chroma<uint16_t>(dstp_u, dstp_v, height, rowsize, pitch, grey_val);
@@ -531,6 +535,8 @@ PVideoFrame __stdcall SwapUVToY::GetFrame(int n, IScriptEnvironment* env)
     const int rowsize_a = dst->GetRowSize(PLANAR_A);
     if (vi.ComponentSize() == 1)
       fill_plane<BYTE>(dstp_a, height_a, rowsize_a, pitch_a, 255);
+    else if (vi.IsFloat16())
+      fill_plane<uint16_t>(dstp_a, height_a, rowsize_a, pitch_a, float_to_half(1.0f));
     else if (vi.ComponentSize() == 2)
       fill_plane<uint16_t>(dstp_a, height_a, rowsize_a, pitch_a, (uint16_t)((1 << vi.BitsPerComponent()) - 1));
     else
@@ -572,7 +578,7 @@ SwapYToUV::SwapYToUV(PClip _child, PClip _clip, PClip _clipY, PClip _clipA, IScr
   const VideoInfo& vi2 = clip->GetVideoInfo();
   if (!vi2.IsYUV() && !vi2.IsYUVA())
     env->ThrowError("YToUV: V clip: only Y, YA, YUV or YUVA data accepted");
-  if (vi.BitsPerComponent() != vi2.BitsPerComponent())
+  if (!SameSampleFormat(vi, vi2))
     env->ThrowError("YToUV: different U and V clip bit depth");
   if (vi.height != vi2.height)
     env->ThrowError("YToUV: Clips do not have the same height (U & V mismatch) !");
@@ -586,14 +592,8 @@ SwapYToUV::SwapYToUV(PClip _child, PClip _clip, PClip _clipY, PClip _clipA, IScr
     if (vi.IsYUY2())
       vi.width *= 2;
     else if (vi.IsY() || vi.IsYA()) { // only the Y plane is used
-      switch(vi.BitsPerComponent()) {
-      case 8: vi.pixel_type = VideoInfo::CS_YV24; break;
-      case 10: vi.pixel_type = VideoInfo::CS_YUV444P10; break;
-      case 12: vi.pixel_type = VideoInfo::CS_YUV444P12; break;
-      case 14: vi.pixel_type = VideoInfo::CS_YUV444P14; break;
-      case 16: vi.pixel_type = VideoInfo::CS_YUV444P16; break;
-      case 32: vi.pixel_type = VideoInfo::CS_YUV444PS; break;
-      }
+      // 4:4:4 in the source's sample format (CS_YV24, YUV444P10..16, PS, PH)
+      vi.pixel_type = VideoInfo::CS_GENERIC_YUV444 | (vi.pixel_type & VideoInfo::CS_Sample_Bits_Mask);
     }
     else {
       vi.height <<= vi.GetPlaneHeightSubsampling(PLANAR_U);
@@ -606,7 +606,7 @@ SwapYToUV::SwapYToUV(PClip _child, PClip _clip, PClip _clipY, PClip _clipA, IScr
   const VideoInfo& vi3 = clipY->GetVideoInfo();
   if (!vi3.IsYUV() && !vi3.IsYUVA())
     env->ThrowError("YToUV: Y clip: only Y, YA, YUV or YUVA data accepted");
-  if (vi.BitsPerComponent() != vi3.BitsPerComponent())
+  if (!SameSampleFormat(vi, vi3))
     env->ThrowError("YToUV: different U and Y clip bit depth");
   if (vi.IsYUY2() != vi3.IsYUY2())
     env->ThrowError("YToUV: YUY2 Clips must have same colorspace (UV & Y mismatch) !");
@@ -629,20 +629,13 @@ SwapYToUV::SwapYToUV(PClip _child, PClip _clip, PClip _clipY, PClip _clipA, IScr
       env->ThrowError("YToUV: A clip: only Y, YA, YUV, YUVA, planar RGBA, RGB32 or RGB64 data accepted");
     if (vi4.width != vi3.width || vi4.height != vi3.height) // Y width == A width
       env->ThrowError("YToUV: different Y and A clip dimensions");
-    if(vi4.BitsPerComponent() != vi3.BitsPerComponent())
+    if (!SameSampleFormat(vi4, vi3))
       env->ThrowError("YToUV: different Y and A clip bit depth");
   }
 
-  // Autogenerate destination colorformat
-  switch (vi.BitsPerComponent())
-  { // CS_Sub_Width_2 and CS_Sub_Height_2 are 0, vi bitfield can or'd if change needed
-  case  8: vi.pixel_type = clipA ? VideoInfo::CS_YUVA420 : vi.pixel_type = VideoInfo::CS_YV12; break;
-  case 10: vi.pixel_type = clipA ? VideoInfo::CS_YUVA420P10 : vi.pixel_type = VideoInfo::CS_YUV420P10; break;
-  case 12: vi.pixel_type = clipA ? VideoInfo::CS_YUVA420P12 : vi.pixel_type = VideoInfo::CS_YUV420P12; break;
-  case 14: vi.pixel_type = clipA ? VideoInfo::CS_YUVA420P14 : VideoInfo::CS_YUV420P14; break;
-  case 16: vi.pixel_type = clipA ? VideoInfo::CS_YUVA420P16 : VideoInfo::CS_YUV420P16; break;
-  case 32: vi.pixel_type = clipA ? VideoInfo::CS_YUVA420PS : VideoInfo::CS_YUV420PS; break;
-  }
+  // Autogenerate destination colorformat: 4:2:0 (CS_Sub_Width_2 and CS_Sub_Height_2 are 0, the subsampling bits
+  // are or'd below) in the source's sample format (8..16 bit, 32 bit float, 16 bit float)
+  vi.pixel_type = (clipA ? VideoInfo::CS_GENERIC_YUVA420 : VideoInfo::CS_GENERIC_YUV420) | (vi.pixel_type & VideoInfo::CS_Sample_Bits_Mask);
 
   // subsampling factor: Y/U size
   const int sub_w = vi3.width / vi.width;
@@ -761,6 +754,8 @@ PVideoFrame __stdcall SwapYToUV::GetFrame(int n, IScriptEnvironment* env) {
 
   if (vi.ComponentSize() == 1)  // 8bit
     fill_plane<BYTE>(dstp, vi.height, rowsize, pitch, 0x7e);
+  else if (vi.IsFloat16()) // 16 bit float: as 32 bit float, rounded
+    fill_plane<uint16_t>(dstp, vi.height, rowsize, pitch, float_to_half(y8tof(0x7e)));
   else if (vi.ComponentSize() == 2) // 16bit
     fill_plane<uint16_t>(dstp, vi.height, rowsize, pitch, (uint16_t)(0x7e << (vi.BitsPerComponent() - 8)));
   else // 32bit(float)
@@ -774,6 +769,8 @@ PVideoFrame __stdcall SwapYToUV::GetFrame(int n, IScriptEnvironment* env) {
 
     if (vi.ComponentSize() == 1)  // 8bit
       fill_plane<BYTE>(dstp, vi.height, rowsize, pitch, 255);
+    else if (vi.IsFloat16())
+      fill_plane<uint16_t>(dstp, vi.height, rowsize, pitch, float_to_half(1.0f));
     else if (vi.ComponentSize() == 2) // 16bit
       fill_plane<uint16_t>(dstp, vi.height, rowsize, pitch, (uint16_t)((1 << vi.BitsPerComponent()) - 1));
     else // 32bit(float)
@@ -965,6 +962,8 @@ CombinePlanes::CombinePlanes(PClip _child, PClip _clip2, PClip _clip3, PClip _cl
 
     if(src_vi.BitsPerComponent() != bits_per_pixel)
       env->ThrowError("CombinePlanes: source bit depth is different from %d", bits_per_pixel);
+    if (src_vi.IsFloat16() != vi_default.IsFloat16()) // both 16 bits: integer and 16 bit float do not mix
+      env->ThrowError("CombinePlanes: 16 bit float and 16 bit integer clips do not mix");
 
     bool sourceIsYUV = src_vi.IsYUV() || src_vi.IsYUVA();
     bool sourceHasAlpha = src_vi.IsYUVA() || src_vi.IsPlanarRGBA();
@@ -1363,6 +1362,9 @@ PVideoFrame __stdcall CombinePlanes::GetFrame(int n, IScriptEnvironment* env) {
       if (pixelsize == 1)
         fill_plane<uint8_t>(dstp, height, rowsize, dst_pitch,
           (uint8_t)(isChroma ? 128 : isAlpha ? 255 : fullRange ? 0 : 16));
+      else if (vi.IsFloat16()) // 16 bit float: as 32 bit float, rounded
+        fill_plane<uint16_t>(dstp, height, rowsize, dst_pitch,
+          float_to_half(isChroma ? 0.0f : isAlpha ? 1.0f : fullRange ? 0.0f : y8tof(16)));
       else if (pixelsize == 2)
         fill_plane<uint16_t>(dstp, height, rowsize, dst_pitch,
           (uint16_t)(isChroma ? (1 << (bits_per_pixel - 1)) : isAlpha ? ((1 << bits_per_pixel) - 1) : fullRange ? 0 : (16 << (bits_per_pixel - 8))));

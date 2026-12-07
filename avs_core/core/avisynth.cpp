@@ -44,6 +44,7 @@
 #include "bitblt.h"
 #include "FilterConstructor.h"
 #include "float16_wrap.h"
+#include <unordered_map>
 #include "PluginManager.h"
 #include "../filters/conditional/conditional_reader.h"
 #include "MappedList.h"
@@ -269,8 +270,7 @@ static const struct { const AVSFunction* table; Float16WrapMode mode; } float16_
   { Device_filters, Float16WrapMode::None },
   { Debug_filters, Float16WrapMode::None },          // Null, Echo, Preroll: pass frames through
   { Turn_filters, Float16WrapMode::None },           // moves 2 byte samples
-  // Swap_filters: not listed (wrap). Besides moving planes they build the output format from the bit depth and
-  // fill missing planes (neutral chroma, opaque alpha) with integer values. SwapUV: below.
+  { Swap_filters, Float16WrapMode::None },           // plane filters: 16 bit float output formats and fill values
   { Field_filters, Float16WrapMode::None },          // moves fields, rows, columns, frames (except Bob)
   { Fps_filters, Float16WrapMode::None },            // frame selection (except ConvertFPS)
   { Source_filters, Float16WrapMode::None },         // BlankClip, ColorBars: native; Version: below
@@ -294,7 +294,6 @@ static const Float16NameMode float16_name_modes[] = {
   { "AudioDubEx", Float16WrapMode::None, nullptr }, { "Reverse", Float16WrapMode::None, nullptr },
   { "Loop", Float16WrapMode::None, nullptr },
   { "RemoveAlphaPlane", Float16WrapMode::None, nullptr },
-  { "SwapUV", Float16WrapMode::None, nullptr },
   // compute pixels, in tables that only move bytes
   { "Bob", Float16WrapMode::Wrap, nullptr },               // resizes
   { "ConvertFPS", Float16WrapMode::Wrap, nullptr },        // blends frames
@@ -316,35 +315,30 @@ static const Float16NameMode float16_name_modes[] = {
   { "ShowGreen", Float16WrapMode::Wrap, "pixel_type" }, { "ShowBlue", Float16WrapMode::Wrap, "pixel_type" },
   { "ShowY", Float16WrapMode::Wrap, "pixel_type" }, { "ShowU", Float16WrapMode::Wrap, "pixel_type" },
   { "ShowV", Float16WrapMode::Wrap, "pixel_type" },
-  { "CombinePlanes", Float16WrapMode::Wrap, "pixel_type" },
 };
 
 Float16WrapInfo GetBuiltinFloat16WrapInfo(const Function* f)
 {
-  // the table of f: built-in functions are used from these arrays directly (Lookup returns the entry)
-  struct Range { const AVSFunction* begin; const AVSFunction* end; };
-  static const std::vector<Range> ranges = [] {
-    std::vector<Range> r;
+  // Called for every built-in function call (script loops too): one hash lookup. The map is built once from the
+  // tables (built-in functions are used from these arrays directly, Lookup returns the entry): for each entry
+  // its name list mode, else its table mode, else Wrap. Not in the map: a plugin or script function.
+  static const std::unordered_map<const Function*, Float16WrapInfo> modes = [] {
+    std::unordered_map<const Function*, Float16WrapInfo> m;
     for (const AVSFunction* t : builtin_functions) {
-      const AVSFunction* e = t;
-      while (!e->empty()) ++e;
-      r.push_back({ t, e });
+      Float16WrapInfo table_info{ Float16WrapMode::Wrap, nullptr };
+      for (const auto& tm : float16_table_modes)
+        if (tm.table == t) table_info = { tm.mode, nullptr };
+      for (const AVSFunction* e = t; !e->empty(); ++e) {
+        Float16WrapInfo info = table_info;
+        for (const Float16NameMode& nm : float16_name_modes)
+          if (streqi(nm.name, e->name)) { info = { nm.mode, nm.format_param }; break; }
+        m.emplace(static_cast<const Function*>(e), info);
+      }
     }
-    return r;
+    return m;
   }();
-  const AVSFunction* af = static_cast<const AVSFunction*>(f);
-  const AVSFunction* table = nullptr;
-  for (const Range& r : ranges)
-    if (af >= r.begin && af < r.end) { table = r.begin; break; }
-  if (!table)
-    return { Float16WrapMode::None, nullptr }; // plugin or script function
-  for (const Float16NameMode& nm : float16_name_modes)
-    if (streqi(nm.name, f->name))
-      return { nm.mode, nm.format_param };
-  for (const auto& tm : float16_table_modes)
-    if (tm.table == table)
-      return { tm.mode, nullptr };
-  return { Float16WrapMode::Wrap, nullptr };
+  const auto it = modes.find(f);
+  return it == modes.end() ? Float16WrapInfo{ Float16WrapMode::None, nullptr } : it->second;
 }
 
 #if 0

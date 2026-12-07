@@ -71,7 +71,7 @@ UToY8 / VToY8
 
 **UToY8** and **VToY8** extract the U or V chroma channel to a Y-only greyscale
 clip. Despite the names, all bit depths are supported. Resulting clip will be Y8,
-Y10 etc. as appropriate.
+Y10 etc. as appropriate (``YH`` for 16 bit float).
 
 .. rubric:: Syntax and Parameters
 
@@ -94,7 +94,8 @@ The Y channel of each of the supplied clips are then copied onto the respective
 channel of the output clip. Note that all of the parameters are unnamed, however,
 only the first two clips are mandatory.
 
-All clips must have the same bit depth. Which plane is copied, and what is rejected:
+All clips must have the same bit depth (and at 16 bits the same sample type: 16 bit float and 16 bit integer do
+not mix). Which plane is copied, and what is rejected:
 
 .. table::
     :widths: auto
@@ -155,8 +156,8 @@ All clips must have the same bit depth. Which plane is copied, and what is rejec
     If ``clipY`` is not given, the Y channel of the output clip will be set to
     grey: 126 (0x7e) in 8 bit limited range, converted to the actual bit depth like
     :doc:`ConvertBits <convertbits>` does, e.g. 32256 at 16 bits and 126/255 at 32 bit
-    float. If ``clipU`` is YUVA, the output clip is YUVA as well, and its alpha
-    channel will be fully opaque (255 at 8 bits, 1.0 for 32 bit float).
+    float (16 bit float: that value rounded). If ``clipU`` is YUVA, the output clip is YUVA as well, and its alpha
+    channel will be fully opaque (255 at 8 bits, 1.0 for 32 and 16 bit float).
 
 .. describe:: clipA
 
@@ -275,7 +276,9 @@ Changelog
     +-----------------+----------------------------------------------+
     | Version         | Changes                                      |
     +=================+==============================================+
-    | AviSynth+ 3.7.7 || YToUV: reject clips of different bit depth  |
+    | AviSynth+ 3.7.7 || 16 bit float (half) clips: output formats   |
+    |                 |  and fill values in 16 bit float.            |
+    |                 || YToUV: reject clips of different bit depth  |
     |                 |  and formats which do not fit the output.    |
     |                 || YToUV: ``clipA`` RGB32, RGB64: alpha plane. |
     |                 || YToUV: no ``clipY``, YUVA: opaque alpha.    |

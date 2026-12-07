@@ -9,7 +9,7 @@ For online documentation check https://avisynthplus.readthedocs.io/en/latest/
 Actual:
 https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/changelist377.html
 
-20261207 3.7.6.r5122 (pre 3.7.7)
+20261207 3.7.6.r5123 (pre 3.7.7)
 --------------------------------
 All changes since r5111, in short (details: "3.7.7 development" below):
 - Arrays passed to functions are no longer copied over and over: to a script function 13 whole-array copies per
@@ -44,6 +44,8 @@ All changes since r5111, in short (details: "3.7.7 development" below):
 - 16 bit float, step 5: Expr loads and stores 16 bit float itself (format="YUV420PH" too), in the x86 JIT
   (with F16C), the ARM64 NEON JIT and in C. 4K 4:2:0: 4-5 ms per frame in the x86 JIT, quicker than 32 bit float
   (7-8 ms); RPi 5 NEON 9 ms (32 bit float 12 ms).
+- 16 bit float, step 6: the plane filters (ExtractX, UToY/VToY, UToY8/VToY8, PlaneToY, YToUV, CombinePlanes, SwapUV)
+  take 16 bit float themselves: no float32 conversion around them.
 
 20261205 3.7.6.r5111 (pre 3.7.7)
 --------------------------------
@@ -709,6 +711,16 @@ Build environment:
   - RPi 5, native GCC 14 build: helper/float16 phase1..phase5 all pass (phase5: 501 Expr cases, C and NEON).
     4K 4:2:0, one thread, ms per frame: "x 0.5 * 0.1 +" half 9.2 (C 103), 32 bit float 11.6-12.0, 16 bit
     integer 13.2; "x[-1,0] x[1,0] + x 2 * + 0.25 *" half 15.7 (C 260), 32 bit float 10.7, 16 bit integer 21.7.
+- 16 bit float, step 6: the plane filters (planeswap.cpp), native; they left the float32 wrap (the Swap table is
+  "none" again, CombinePlanes' pixel_type is not caught any more).
+  - Output formats keep the source's sample format: the family or'd with its sample bits (CS_GENERIC_Y | bits
+    and so on) instead of a switch over the bit depth, which turned 16 bit float into 16 bit integer (Y16).
+  - Filled planes in 16 bit float, the 32 bit float value rounded: neutral chroma (UToY), the luma 126/255 and
+    opaque alpha (YToUV without clipY), missing planes of CombinePlanes (chroma 0, alpha 1.0, black).
+  - Clips of the same bit depth but another sample type (16 bit float and 16 bit integer) are rejected by YToUV
+    and CombinePlanes.
+  - The wrap's mode lookup is one hash lookup per built-in function call now (a table built once).
+  - Test: helper/float16/phase3.cpp (68 cases, the plane filters with their fills), tests_phase3.txt.
   See https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/FilterSDK/FilterSDK.html#what-s-new-in-the-api-v15
 - C API loader moved from the installed headers to the FilterSDK/c_loader samples.
   Copy the chosen loader and avisynth_c_loader_common.h into your project.

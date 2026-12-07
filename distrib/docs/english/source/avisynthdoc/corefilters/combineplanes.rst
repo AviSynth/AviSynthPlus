@@ -222,6 +222,10 @@ Changelog
     +-----------------+----------------------------------------------+
     | Version         | Changes                                      |
     +=================+==============================================+
+    | AviSynth+ 3.7.7 | 16 bit float (half) clips: filled planes in  |
+    |                 | 16 bit float; 16 bit float and 16 bit        |
+    |                 | integer clips do not mix (error).            |
+    +-----------------+----------------------------------------------+
     | AviSynth 3.7.6  | YA: ``planes="YA"`` from greyscale clips     |
     |                 | gives YA, default source planes "YA" for a   |
     |                 | YA target                                    |
