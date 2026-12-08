@@ -191,6 +191,7 @@ Changelog
 +=================+==================================================================+
 | AviSynth+ 3.7.7 | Added ``utf8`` (file name in UTF-8; true by default in a UTF-8   |
 |                 | script with BOM).                                                |
+|                 | 16 bit float (half) input is refused like 32 bit float.          |
 +-----------------+------------------------------------------------------------------+
 | AviSynth+ 3.7.6 | Add YUV440 (4:4:0) and YUV410 (4:1:0) round-trip examples.       |
 +-----------------+------------------------------------------------------------------+
@@ -220,7 +221,7 @@ Changelog
 | AviSynth 2.5.1  | Added ImageWriter filter in limited form.                        |
 +-----------------+------------------------------------------------------------------+
 
-$Date: 2026/09/14 11:09:00 $
+$Date: 2026/12/08 14:54:00 $
 
 .. _DevIL library:
     https://github.com/DentonW/DevIL

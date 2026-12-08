@@ -9,7 +9,7 @@ For online documentation check https://avisynthplus.readthedocs.io/en/latest/
 Actual:
 https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/changelist377.html
 
-20261208 3.7.6.r5147 (pre 3.7.7)
+20261208 3.7.6.r5148 (pre 3.7.7)
 --------------------------------
 All changes since r5111, in short (details: "3.7.7 development" below):
 - Arrays passed to functions are no longer copied over and over: to a script function 13 whole-array copies per
@@ -93,6 +93,9 @@ All changes since r5111, in short (details: "3.7.7 development" below):
   luma: 3x3 13.7 -> 10.0 ms per frame, 5x5 22.9 -> 19.2 ms.
 - 16 bit float, step 27: Histogram handles 16 bit float itself (the same result as before), the last built-in
   filter on the float32 wrap. 4K 4:2:0: classic 11.1 -> 8.4 ms per frame, luma 5.9 -> 2.3 ms.
+- 16 bit float, step 28: VfW export checked (as 32 bit float: 16 bit integer YUV, RGB64 with
+  OPT_Enable_PlanarToPackedRGB). ImageWriter and the VirtualDub filter proxy refuse 16 bit float.
+- Fix: VirtualDub filter proxy, 32 bit float input: the error said "colorspaces are supported" (existed since 3.4.0).
 - Blur, Sharpen, planar formats: both passes in one filter on strips of rows (the same output). 4K, one thread:
   2-2.5x quicker (4:2:0 8 bit 186 -> 450 fps, 16 bit 87 -> 178, 32 bit float 47 -> 108).
 - Blur, Sharpen, planar: AVX2 32 bit float, AVX-512 8-32 bit (float: FMA, 1 ulp). 4K 4:2:0, one thread, AVX2 / AVX-512:
@@ -940,6 +943,11 @@ Build environment:
   Classic, Levels, Color, Color2: the 32 bit float drawing reads the source's 32 bit float copy, the source part
   of the output is copied in 16 bit float, only the drawn part is rounded. Luma: a table of all 65536 codes made
   by the 32 bit float formula. The other modes refuse 16 bit float, as 32 bit float. Test: phase13.cpp.
+- 16 bit float, step 28: VfW export (AviSource on a script, VirtualDub, ...): every format exports the same bytes
+  and FourCC as its 32 bit float copy (silent 16 bit integer YUV, planar RGB(A) as RGB64 with
+  OPT_Enable_PlanarToPackedRGB); formats without a FourCC are refused the same way. No code change (since the
+  ConvertBits step). Bundled plugins: ImageWriter (DevIL, greyscale) took YH as 16 bit integer, the VirtualDub filter
+  proxy took 16 bit float YUV as 16 bit integer: both refuse it now. Test: vfw_export.cpp.
 - Blur, Sharpen, planar 8-32 bit: one filter (AdjustFocusHV) instead of the vertical and the horizontal filter in a
   chain. Per plane and strip of rows the vertical pass runs in place in the output frame, then the horizontal one,
   while the strip is in the cache. Strip height as the horizontal resizer's: 3/4 of the L2 cache (AEP_CACHESIZE_L2)
@@ -993,6 +1001,8 @@ Bugfixes:
   comparing the output of the different CPU paths, then analysed and fixed with AI tools. Some were reported by users.
 
 Bugfixes, bugs in normal use:
+- Fix: VirtualDub filter proxy (LoadVirtualdubPlugin filters): 32 bit float input stopped with "32 bit float
+  colorspaces are supported"; now "float colorspaces are not supported". Existed since 3.4.0.
 - Fix: FlipVertical, FlipHorizontal, Y+Alpha (YA) clips: the alpha plane was not copied, the output held whatever
   the new frame's memory had. The alpha copy was inside the chroma plane branch, which YA does not enter.
   Existed since 3.7.6 (new YA formats).

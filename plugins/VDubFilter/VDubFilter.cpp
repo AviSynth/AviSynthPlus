@@ -840,8 +840,8 @@ public:
     if (!fd)
       env->ThrowError("VirtualdubFilterProxy: No FilterDefinition structure!");
 
-    if (vi.BitsPerComponent() == 32)
-      throw AvisynthError("VirtualdubFilterProxy: 32 bit float colorspaces are supported");
+    if (vi.IsFloatSample()) // 32 and 16 bit float
+      throw AvisynthError("VirtualdubFilterProxy: float colorspaces are not supported");
 
     if (!vi.IsRGB24() && !vi.IsRGB32() && !vi.IsRGB64() && !(vi.IsYV411() || vi.Is420() || vi.Is422() || vi.Is444() || vi.IsY()))
       throw AvisynthError("VirtualdubFilterProxy: video format not supported");

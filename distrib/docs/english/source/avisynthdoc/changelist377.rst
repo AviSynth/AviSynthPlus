@@ -265,6 +265,8 @@ the output of the different CPU paths, then analysed and fixed with AI tools. So
 
 Bugs in normal use
 ^^^^^^^^^^^^^^^^^^
+- Fix: VirtualDub filter proxy, 32 bit float input: the error message said "colorspaces are supported".
+  Existed since 3.4.0.
 - Fix: FlipVertical, FlipHorizontal on Y+Alpha (YA) clips: the alpha plane was not copied, it held garbage.
   Existed since 3.7.6 (new YA formats).
 - Fix: ColorKeyMask, 32 bit float: every color darker than the key color was keyed (only the upper side of the

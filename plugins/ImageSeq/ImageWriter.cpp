@@ -92,8 +92,9 @@ ImageWriter::ImageWriter(PClip _child, const char * _base_name, const int _start
     if (!lstrcmpi(ext, "raw"))
       should_flip = false;
 
-    if (!((vi.IsY() && (vi.BitsPerComponent() == 8 || vi.BitsPerComponent() == 16)) || (vi.IsRGB() && !vi.IsPlanar())))
-      env->ThrowError("ImageWriter: DevIL requires 8 or 16 bits per channel RGB or greyscale input");
+    // 16 bit float has 16 bits per channel too
+    if (!((vi.IsY() && (vi.BitsPerComponent() == 8 || vi.BitsPerComponent() == 16) && !vi.IsFloat16()) || (vi.IsRGB() && !vi.IsPlanar())))
+      env->ThrowError("ImageWriter: DevIL requires 8 or 16 bits per channel integer RGB or greyscale input");
 
 
     {
