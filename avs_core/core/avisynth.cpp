@@ -272,11 +272,11 @@ static const struct { const AVSFunction* table; Float16WrapMode mode; } float16_
   { Turn_filters, Float16WrapMode::None },           // moves 2 byte samples
   { Swap_filters, Float16WrapMode::None },           // plane filters: 16 bit float output formats and fill values
   { Field_filters, Float16WrapMode::None },          // moves fields, rows, columns, frames (Bob: the resizers, native)
-  { Fps_filters, Float16WrapMode::None },            // frame selection (except ConvertFPS)
+  { Fps_filters, Float16WrapMode::None },            // frame selection; ConvertFPS: 16 bit float weighted merge (Merge's)
   { Source_filters, Float16WrapMode::None },         // BlankClip, ColorBars: native; Version: below
   { Conditional_filters, Float16WrapMode::None },    // select / evaluate / write props: no pixel work (propShow: Text)
   { Conditional_funtions_filters, Float16WrapMode::None }, // statistics: 16 bit float read as its 32 bit float copy
-  { Convert_filters, Float16WrapMode::None },        // ConvertBits, ConvertToXXX: native (convert_float16_wrap)
+  { Convert_filters, Float16WrapMode::None },        // ConvertBits, ConvertToXXX: native (convert_float16_wrap); ConvertBackToYUY2: calls ConvertToYUY2
   { Resample_filters, Float16WrapMode::None },       // resizers: 16 bit float loads / stores around the 32 bit float code
   { Merge_filters, Float16WrapMode::None },          // Merge, MergeChroma, MergeLuma: 16 bit float loads / stores
   { Levels_filters, Float16WrapMode::None },         // Levels, Limiter, RGBAdjust: per plane tables; Tweak, MaskHS: 32 bit float code on 16 bit float loads / stores
@@ -302,8 +302,6 @@ static const Float16NameMode float16_name_modes[] = {
   { "Loop", Float16WrapMode::None },
   { "RemoveAlphaPlane", Float16WrapMode::None },
   // compute pixels, in tables that only move bytes
-  { "ConvertFPS", Float16WrapMode::Wrap },        // blends frames
-  { "ConvertBackToYUY2", Float16WrapMode::Wrap },
   { "Mask", Float16WrapMode::Wrap },              // Layer table: luma of the mask clip
   { "ColorKeyMask", Float16WrapMode::Wrap },
   { "Subtract", Float16WrapMode::Wrap },

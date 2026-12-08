@@ -397,6 +397,7 @@ Changelog
 | AviSynth+ 3.7.7 | ChangeFPS: runs on all Prefetch threads (MT_NICE_FILTER,   |
 |                 | was MT_SERIALIZED). ``linear=true`` reads ahead only the   |
 |                 | dropped frames. ChangeFPS(0) gives an error (crashed).     |
+|                 | ConvertFPS: 16 bit float (half) support.                   |
 +-----------------+------------------------------------------------------------+
 | AviSynth+ r2632 | ConvertFPS: added 10-32bits support.                       |
 +-----------------+------------------------------------------------------------+

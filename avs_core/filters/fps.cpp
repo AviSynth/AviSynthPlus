@@ -684,6 +684,8 @@ PVideoFrame __stdcall ConvertFPS::GetFrame(int n, IScriptEnvironment* env)
       const int cpuFlags = env->GetCPUFlags();
       if (bits_per_pixel == 32) {
         get_weighted_merge_float_fn(cpuFlags)(a_data, b_data, a_pitch, b_pitch, width, height, weight);
+      } else if (vi.IsFloat16()) { // the 32 bit float weighted merge on 16 bit float loads / stores (Merge's)
+        get_weighted_merge_float16_fn(cpuFlags)(a_data, b_data, a_pitch, b_pitch, width, height, weight);
       } else {
         const int weight_i = (int)(weight * 32768.0f + 0.5f);
         get_weighted_merge_fn(cpuFlags, weight_i)(a_data, b_data, a_pitch, b_pitch, width, height, weight_i, 32768 - weight_i, bits_per_pixel);
