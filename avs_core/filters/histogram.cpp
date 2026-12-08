@@ -46,6 +46,9 @@
 #include "../convert/convert_helper.h"
 #include "../convert/convert_matrix.h"
 #include "colorbars_const.h"
+#include "../convert/convert_float16.h"
+#include "../core/float16.h"
+#include "../core/float16_pointwise.h"
 
 #ifdef AVS_WINDOWS
     #include <avs/win.h>
@@ -72,6 +75,15 @@ extern const AVSFunction Histogram_filters[] = {
   { 0 }
 };
 
+// Histogram("luma"), 32 bit float: simulated by converting to 8 bits
+static float AmplifyLumaFloat(float pixel_f)
+{
+  const int pixel_i = (int)(pixel_f * 255.0f + 0.5f);
+  const int pixel = (int)((unsigned)pixel_i << 4); // *16, also below 0.0
+  const int pixel_out = BYTE((pixel & 256) ? (255 - (pixel & 0xff)) : pixel & 0xff);
+  return pixel_out / 255.0f;
+}
+
 /***********************************
  *******   Histogram Filter   ******
  **********************************/
@@ -81,8 +93,10 @@ Histogram::Histogram(PClip _child, Mode _mode, AVSValue _option, int _show_bits,
 {
   bool optionValid = false;
 
-  pixelsize = vi.ComponentSize();
-  bits_per_pixel = vi.BitsPerComponent();
+  // 16 bit float: the 32 bit float drawing code
+  const bool half_in = vi.IsFloat16();
+  pixelsize = half_in ? 4 : vi.ComponentSize();
+  bits_per_pixel = half_in ? 32 : vi.BitsPerComponent();
 
   if(show_bits < 8 || show_bits>12)
     env->ThrowError("Histogram: bits parameter can only be 8, 9 .. 12");
@@ -254,19 +268,71 @@ Histogram::Histogram(PClip _child, Mode _mode, AVSValue _option, int _show_bits,
 
   if (!optionValid && option.Defined())
     env->ThrowError("Histogram: Unknown optional value.");
+
+  vi_draw = vi;
+  copy_source = keepsource;
+  if (half_in) {
+    vi_draw.pixel_type = (vi.pixel_type & ~VideoInfo::CS_Sample_Bits_Mask) | VideoInfo::CS_Sample_Bits_32;
+    copy_source = false; // copied in 16 bit float
+    if (mode == ModeLuma) {
+      luma_half_lut.resize(65536);
+      for (int c = 0; c < 65536; c++)
+        luma_half_lut[c] = float_to_half(AmplifyLumaFloat(half_to_float((uint16_t)c)));
+    }
+    else
+      child32 = Float16ToFloat32(child, env);
+  }
+}
+
+PVideoFrame Histogram::SourceFrame(int n, IScriptEnvironment* env)
+{
+  return child32 ? child32->GetFrame(n, env) : child->GetFrame(n, env);
+}
+
+// The 16 bit float output: the source part copied, the drawn part (32 bit float) rounded.
+PVideoFrame Histogram::Float16FromDrawing(int n, const PVideoFrame& drawing, IScriptEnvironment* env)
+{
+  PVideoFrame src = child->GetFrame(n, env);
+  PVideoFrame dst = env->NewVideoFrameP(vi, &src);
+  HalfToFloatRowFn unused;
+  FloatToHalfRowFn to_half;
+  get_float16_row_functions(env->GetCPUFlags(), unused, to_half);
+
+  const int planes_y[4] = { PLANAR_Y, PLANAR_U, PLANAR_V, PLANAR_A };
+  const int planes_r[4] = { PLANAR_G, PLANAR_B, PLANAR_R, PLANAR_A };
+  const int planes_grey[2] = { PLANAR_Y, PLANAR_A };
+  const int* planes = vi.IsY() || vi.IsYA() ? planes_grey : vi.IsRGB() ? planes_r : planes_y;
+  for (int p = 0; p < vi.NumComponents(); p++) {
+    const int plane = planes[p];
+    if (keepsource)
+      env->BitBlt(dst->GetWritePtr(plane), dst->GetPitch(plane), src->GetReadPtr(plane), src->GetPitch(plane),
+        src->GetRowSize(plane), src->GetHeight(plane));
+    const int width = dst->GetRowSize(plane) / sizeof(uint16_t);
+    const int height = dst->GetHeight(plane);
+    const int src_width = keepsource ? src->GetRowSize(plane) / (int)sizeof(uint16_t) : 0;
+    const int src_height = keepsource ? src->GetHeight(plane) : 0;
+    const BYTE* drawp = drawing->GetReadPtr(plane);
+    BYTE* dstp = dst->GetWritePtr(plane);
+    for (int y = 0; y < height; y++) {
+      const int x0 = y < src_height ? src_width : 0;
+      to_half(reinterpret_cast<const float*>(drawp + (size_t)y * drawing->GetPitch(plane)) + x0,
+        reinterpret_cast<uint16_t*>(dstp + (size_t)y * dst->GetPitch(plane)) + x0, width - x0);
+    }
+  }
+  return dst;
 }
 
 PVideoFrame __stdcall Histogram::GetFrame(int n, IScriptEnvironment* env)
 {
   switch (mode) {
   case ModeClassic:
-    return DrawModeClassic(n, env);
+    return child32 ? Float16FromDrawing(n, DrawModeClassic(n, env), env) : DrawModeClassic(n, env);
   case ModeLevels:
-    return DrawModeLevels(n, env);
+    return child32 ? Float16FromDrawing(n, DrawModeLevels(n, env), env) : DrawModeLevels(n, env);
   case ModeColor:
-    return DrawModeColor(n, env);
+    return child32 ? Float16FromDrawing(n, DrawModeColor(n, env), env) : DrawModeColor(n, env);
   case ModeColor2:
-    return DrawModeColor2(n, env);
+    return child32 ? Float16FromDrawing(n, DrawModeColor2(n, env), env) : DrawModeColor2(n, env);
   case ModeLuma:
     return DrawModeLuma(n, env);
   case ModeStereoY8:
@@ -589,18 +655,21 @@ PVideoFrame Histogram::DrawModeLuma(int n, IScriptEnvironment* env) {
         srcp += pitch;
       }
     }
+    else if (!luma_half_lut.empty()) {
+      // 16 bit float: the 32 bit float result of every code
+      const uint16_t* lut = luma_half_lut.data();
+      for (int y = 0; y < h; y++) {
+        uint16_t* row = reinterpret_cast<uint16_t*>(srcp);
+        for (int x = 0; x < w; x++)
+          row[x] = lut[row[x]];
+        srcp += pitch;
+      }
+    }
     else {
       // 32 bit float
-      // just simulated by converting to 8 bits
       for (int y = 0; y < h; y++) {
-        for (int x = 0; x < w; x++) {
-          const float pixel_f = reinterpret_cast<float*>(srcp)[x];
-          const int pixel_i = (int)(pixel_f * 255.0f + 0.5f);
-          const int pixel = (int)((unsigned)pixel_i << 4); // *16, also below 0.0
-          int pixel_out = BYTE((pixel & 256) ? (255 - (pixel & 0xff)) : pixel & 0xff);
-          const float pixel_out_f = pixel_out / 255.0f;
-          reinterpret_cast<float*>(srcp)[x] = pixel_out_f;
-        }
+        for (int x = 0; x < w; x++)
+          reinterpret_cast<float*>(srcp)[x] = AmplifyLumaFloat(reinterpret_cast<float*>(srcp)[x]);
         srcp += pitch;
       }
     }
@@ -615,6 +684,8 @@ PVideoFrame Histogram::DrawModeLuma(int n, IScriptEnvironment* env) {
         fill_chroma<uint8_t>(dstp_u, dstp_v, height_uv, rowsize_uv, pitch_uv, 128);
       else if (bits_per_pixel <= 16)
         fill_chroma<uint16_t>(dstp_u, dstp_v, height_uv, rowsize_uv, pitch_uv, 128 << (bits_per_pixel - 8));
+      else if (!luma_half_lut.empty())
+        fill_chroma<uint16_t>(dstp_u, dstp_v, height_uv, rowsize_uv, pitch_uv, float_to_half(0.0f));
       else // 32)
         fill_chroma<float>(dstp_u, dstp_v, height_uv, rowsize_uv, pitch_uv, 0.0f);
     }
@@ -629,6 +700,8 @@ PVideoFrame Histogram::DrawModeLuma(int n, IScriptEnvironment* env) {
         fill_plane<uint8_t>(dstp_a, height_a, rowsize_a, pitch_a, 255);
       else if (bits_per_pixel <= 16)
         fill_plane<uint16_t>(dstp_a, height_a, rowsize_a, pitch_a, (1 << bits_per_pixel) -  1);
+      else if (!luma_half_lut.empty())
+        fill_plane<uint16_t>(dstp_a, height_a, rowsize_a, pitch_a, float_to_half(1.0f));
       else // 32)
         fill_plane<float>(dstp_a, height_a, rowsize_a, pitch_a, 1.0f);
     }
@@ -815,8 +888,8 @@ PVideoFrame Histogram::VectorscopePrelude(
   int& dst_pitchA, int& dst_heightA,
   BYTE*& panel, BYTE*& panelU, BYTE*& panelV, BYTE*& panelA)
 {
-  src = child->GetFrame(n, env);
-  PVideoFrame dst = env->NewVideoFrameP(vi, &src);
+  src = SourceFrame(n, env);
+  PVideoFrame dst = env->NewVideoFrameP(vi_draw, &src);
 
   BYTE *pdst = dst->GetWritePtr();
   BYTE *pdstU = dst->GetWritePtr(PLANAR_U);
@@ -873,11 +946,13 @@ PVideoFrame Histogram::VectorscopePrelude(
           bits_per_pixel, full_range);
     }
     // copy source
-    env->BitBlt(pdst, dst_pitch, src->GetReadPtr(), src->GetPitch(), src->GetRowSize(), src->GetHeight());
-    env->BitBlt(pdstU, dst_pitchUV, src->GetReadPtr(PLANAR_U), src->GetPitch(PLANAR_U), src->GetRowSize(PLANAR_U), src->GetHeight(PLANAR_U));
-    env->BitBlt(pdstV, dst_pitchUV, src->GetReadPtr(PLANAR_V), src->GetPitch(PLANAR_V), src->GetRowSize(PLANAR_V), src->GetHeight(PLANAR_V));
-    if (has_alpha)
-      env->BitBlt(pdstA, dst_pitchA, src->GetReadPtr(PLANAR_A), src->GetPitch(PLANAR_A), src->GetRowSize(PLANAR_A), src->GetHeight(PLANAR_A));
+    if (copy_source) {
+      env->BitBlt(pdst, dst_pitch, src->GetReadPtr(), src->GetPitch(), src->GetRowSize(), src->GetHeight());
+      env->BitBlt(pdstU, dst_pitchUV, src->GetReadPtr(PLANAR_U), src->GetPitch(PLANAR_U), src->GetRowSize(PLANAR_U), src->GetHeight(PLANAR_U));
+      env->BitBlt(pdstV, dst_pitchUV, src->GetReadPtr(PLANAR_V), src->GetPitch(PLANAR_V), src->GetRowSize(PLANAR_V), src->GetHeight(PLANAR_V));
+      if (has_alpha)
+        env->BitBlt(pdstA, dst_pitchA, src->GetReadPtr(PLANAR_A), src->GetPitch(PLANAR_A), src->GetRowSize(PLANAR_A), src->GetHeight(PLANAR_A));
+    }
   }
 
   // panel is with the offset into the histogram panel area (past the source copy)
@@ -2014,8 +2089,8 @@ PVideoFrame Histogram::DrawModeColor(int n, IScriptEnvironment* env) {
 
 
 PVideoFrame Histogram::DrawModeLevels(int n, IScriptEnvironment* env) {
-  PVideoFrame src = child->GetFrame(n, env);
-  PVideoFrame dst = env->NewVideoFrameP(vi, &src);
+  PVideoFrame src = SourceFrame(n, env);
+  PVideoFrame dst = env->NewVideoFrameP(vi_draw, &src);
   BYTE* dstp = dst->GetWritePtr();
 
   // Note: drawing colors are of limited range independently from clip range
@@ -2094,12 +2169,12 @@ PVideoFrame Histogram::DrawModeLevels(int n, IScriptEnvironment* env) {
 
   // copy planes
   // luma or G
-  if (keepsource) {
+  if (copy_source) {
     env->BitBlt(dstp, dst->GetPitch(), src->GetReadPtr(), src->GetPitch(), src->GetRowSize(), src->GetHeight());
   }
   if (vi.IsPlanar()) {
     // copy rest planes
-    if (keepsource) {
+    if (copy_source) {
       for (int p = 1; p < vi.NumComponents(); p++) {
         const int plane = planes[p];
         env->BitBlt(dst->GetWritePtr(plane), dst->GetPitch(plane), src->GetReadPtr(plane), src->GetPitch(plane), src->GetRowSize(plane), src->GetHeight(plane));
@@ -2636,19 +2711,19 @@ PVideoFrame Histogram::DrawModeClassic(int n, IScriptEnvironment* env)
   const int source_width = origwidth;
   const int xstart = keepsource ? origwidth : 0; // drawing starts at this column
 
-  PVideoFrame src = child->GetFrame(n, env);
+  PVideoFrame src = SourceFrame(n, env);
   const BYTE* srcp = src->GetReadPtr();
   const int srcpitch = src->GetPitch();
 
-  PVideoFrame dst = env->NewVideoFrameP(vi, &src);
+  PVideoFrame dst = env->NewVideoFrameP(vi_draw, &src);
   BYTE* pdst = dst->GetWritePtr();
   const int dstpitch = dst->GetPitch();
 
-  if (keepsource) {
+  if (copy_source) {
     env->BitBlt(pdst, dst->GetPitch(), src->GetReadPtr(), src->GetPitch(), src->GetRowSize(), src->GetHeight());
   }
   if (vi.IsPlanar()) {
-    if (keepsource) {
+    if (copy_source) {
       env->BitBlt(dst->GetWritePtr(PLANAR_U), dst->GetPitch(PLANAR_U), src->GetReadPtr(PLANAR_U), src->GetPitch(PLANAR_U), src->GetRowSize(PLANAR_U), src->GetHeight(PLANAR_U));
       env->BitBlt(dst->GetWritePtr(PLANAR_V), dst->GetPitch(PLANAR_V), src->GetReadPtr(PLANAR_V), src->GetPitch(PLANAR_V), src->GetRowSize(PLANAR_V), src->GetHeight(PLANAR_V));
       // preserve alpha. no-op if no alpha (0 pitch/rowsize/height)

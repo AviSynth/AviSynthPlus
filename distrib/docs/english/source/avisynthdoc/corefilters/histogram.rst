@@ -498,6 +498,7 @@ Changelog
 |                 || Fix: "Levels", 32 bit float, limited range: luma bars were |
 |                 |  16 levels too high. "Classic" float with ``bits`` above 8. |
 |                 || Fix: "Levels" on Y+Alpha clips, works as on greyscale.     |
+|                 || 16 bit float (half) support.                               |
 +-----------------+-------------------------------------------------------------+
 | AviSynth+ 3.7.6 || Vectorscope modes: added ``matrix``, ``graticule``,        |
 |                 |  ``targets``, ``axes``, ``iq``, ``iq_lines``, ``circle``    |

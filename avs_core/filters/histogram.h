@@ -98,8 +98,18 @@ private:
   double color2_innerF;
   PClip aud_clip;
   AVSValue option;
-  int pixelsize;
-  int bits_per_pixel;
+  int pixelsize; // of the drawing: 4 for a 16 bit float clip
+  int bits_per_pixel; // of the drawing: 32 for a 16 bit float clip
+
+  // 16 bit float clip: Classic, Levels, Color, Color2 draw with their 32 bit float code on child32's frames
+  // into a vi_draw (32 bit float) frame; the source part is copied in 16 bit float, the rest rounded once.
+  // Luma: a table of all 65536 codes, made by the 32 bit float code.
+  PClip child32;
+  VideoInfo vi_draw;
+  bool copy_source = false; // keepsource, and the drawing frame has the source's format
+  std::vector<uint16_t> luma_half_lut;
+  PVideoFrame SourceFrame(int n, IScriptEnvironment* env);
+  PVideoFrame Float16FromDrawing(int n, const PVideoFrame& drawing, IScriptEnvironment* env);
   int show_bits; // e.g. levels for 10 bits
   bool keepsource; // return only the Histogram drawing
   bool markers; // paint hazardous YUV area "levels": draw unsafe zone, "classic"

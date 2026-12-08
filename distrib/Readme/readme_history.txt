@@ -9,7 +9,7 @@ For online documentation check https://avisynthplus.readthedocs.io/en/latest/
 Actual:
 https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/changelist377.html
 
-20261208 3.7.6.r5146 (pre 3.7.7)
+20261208 3.7.6.r5147 (pre 3.7.7)
 --------------------------------
 All changes since r5111, in short (details: "3.7.7 development" below):
 - Arrays passed to functions are no longer copied over and over: to a script function 13 whole-array copies per
@@ -91,6 +91,8 @@ All changes since r5111, in short (details: "3.7.7 development" below):
 - Fix: MultiOverlay on YA clips stopped with an error (existed since 3.7.4).
 - 16 bit float, step 26: GeneralConvolution handles 16 bit float itself (the same result as before). 4K 4:2:0,
   luma: 3x3 13.7 -> 10.0 ms per frame, 5x5 22.9 -> 19.2 ms.
+- 16 bit float, step 27: Histogram handles 16 bit float itself (the same result as before), the last built-in
+  filter on the float32 wrap. 4K 4:2:0: classic 11.1 -> 8.4 ms per frame, luma 5.9 -> 2.3 ms.
 - Blur, Sharpen, planar formats: both passes in one filter on strips of rows (the same output). 4K, one thread:
   2-2.5x quicker (4:2:0 8 bit 186 -> 450 fps, 16 bit 87 -> 178, 32 bit float 47 -> 108).
 - Blur, Sharpen, planar: AVX2 32 bit float, AVX-512 8-32 bit (float: FMA, 1 ulp). 4K 4:2:0, one thread, AVX2 / AVX-512:
@@ -934,6 +936,10 @@ Build environment:
 - 16 bit float, step 26: the Convolution table off the float32 wrap. GeneralConvolution: its 32 bit float code
   on a ring of matrix size rows widened to 32 bit float, one rounding per output row. (Without the wrap a 16 bit
   float clip would have taken the integer path by its bit depth.) Test: phase13.cpp.
+- 16 bit float, step 27: the Histogram table off the float32 wrap, no built-in filter table is wrapped now.
+  Classic, Levels, Color, Color2: the 32 bit float drawing reads the source's 32 bit float copy, the source part
+  of the output is copied in 16 bit float, only the drawn part is rounded. Luma: a table of all 65536 codes made
+  by the 32 bit float formula. The other modes refuse 16 bit float, as 32 bit float. Test: phase13.cpp.
 - Blur, Sharpen, planar 8-32 bit: one filter (AdjustFocusHV) instead of the vertical and the horizontal filter in a
   chain. Per plane and strip of rows the vertical pass runs in place in the output frame, then the horizontal one,
   while the strip is in the cache. Strip height as the horizontal resizer's: 3/4 of the L2 cache (AEP_CACHESIZE_L2)

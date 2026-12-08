@@ -292,6 +292,7 @@ static const struct { const AVSFunction* table; Float16WrapMode mode; } float16_
   { Convolution_filters, Float16WrapMode::None },    // GeneralConvolution: 32 bit float code on a ring of widened rows
   { Edit_filters, Float16WrapMode::None },           // Trim, Splice, Loop...: move frames; Dissolve, Fade*: 16 bit float weighted merge
   { Focus_filters, Float16WrapMode::None },          // Blur, Sharpen, TemporalSoften: 32 bit float code on widened rows; SpatialSoften: YUY2 only
+  { Histogram_filters, Float16WrapMode::None },      // 32 bit float drawing on the widened source, source part copied; luma: table
 };
 
 struct Float16NameMode { const char* name; Float16WrapMode mode; };
