@@ -247,8 +247,10 @@ static AVS_FORCEINLINE bool IsForwardedUserCacheHint(int cachehints) {
 [[maybe_unused]] static AVS_FORCEINLINE bool IsClose(int a, int b, unsigned threshold)
   { return (unsigned(a-b+threshold) <= threshold*2); }
 
+// |a - b| <= threshold. (The unsigned trick of IsClose does not carry over: in float a-b+threshold <= threshold*2
+// is only a - b <= threshold, everything below b passed.)
 [[maybe_unused]] static AVS_FORCEINLINE bool IsCloseFloat(float a, float b, float threshold)
-{ return (a-b+threshold <= threshold*2); }
+{ return std::fabs(a - b) <= threshold; }
 
 #ifdef INTEL_INTRINSICS
 // useful SIMD helpers

@@ -44,4 +44,13 @@ function for pc_range YUV data use :doc:`Overlay <overlay>`:
     # grey clip with luma = 128
     Overlay(clip1, clip2, mode="Difference", pc_range=true)
 
-$Date: 2006/09/27 18:41:25 $
+Changelog
+---------
+
++-----------------+-------------------------------------------------------------+
+| Version         | Changes                                                     |
++=================+=============================================================+
+| AviSynth+ 3.7.7 | 16 bit float (half) support.                                |
++-----------------+-------------------------------------------------------------+
+
+$Date: 2026/12/08 13:00:00 $

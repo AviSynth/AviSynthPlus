@@ -59,6 +59,7 @@
 #include "../core/internal.h"
 #include "../core/float16.h"
 #include "../convert/convert_planar.h"
+#include "../convert/convert_float16.h"
 #include <algorithm>
 #include <cstring>
 #include <vector>
@@ -100,6 +101,28 @@ extern const AVSFunction Layer_filters[] = {
   { NULL }
 };
 
+
+// 16 bit float (Mask, ColorKeyMask, Subtract): rows widened to 32 bit float by the F16C / NEON row converters,
+// the 32 bit float code on them, the result rounded once: the float32 wrap's result without its frame copies.
+// Rows: padded for the SIMD converters (64 bytes past the row).
+struct HalfRows {
+  HalfToFloatRowFn to_float;
+  FloatToHalfRowFn to_half;
+  IScriptEnvironment* env;
+  float* buf;
+  size_t stride; // floats
+  HalfRows(IScriptEnvironment* _env, int width, int rows) : env(_env) {
+    get_float16_row_functions(env->GetCPUFlags(), to_float, to_half);
+    stride = AlignNumber((size_t)width, (size_t)16) + 16;
+    buf = static_cast<float*>(env->Allocate(stride * rows * sizeof(float), 64, AVS_POOLED_ALLOC));
+    if (!buf)
+      env->ThrowError("Could not reserve memory.");
+  }
+  ~HalfRows() { env->Free(buf); }
+  float* row(int i) { return buf + stride * i; }
+  float* widen(int i, const BYTE* src, int width) { to_float(reinterpret_cast<const uint16_t*>(src), row(i), width); return row(i); }
+  void store(int i, BYTE* dst, int width) { to_half(row(i), reinterpret_cast<uint16_t*>(dst), width); }
+};
 
 /******************************
  *******   Mask Filter   ******
@@ -193,6 +216,25 @@ PVideoFrame __stdcall Mask::GetFrame(int n, IScriptEnvironment* env)
   PVideoFrame src2 = child2->GetFrame(std::min(n, mask_frames - 1), env);
 
   env->MakeWritable(&src1);
+
+  if (vi.IsFloat16()) { // RGBAPH: the 32 bit float greyscale on widened rows
+    HalfRows rows(env, vi.width, 4);
+    BYTE* dstp = src1->GetWritePtr(PLANAR_A);
+    const int dst_pitch = src1->GetPitch(PLANAR_A);
+    const BYTE* srcp_g = src2->GetReadPtr(PLANAR_G);
+    const BYTE* srcp_b = src2->GetReadPtr(PLANAR_B);
+    const BYTE* srcp_r = src2->GetReadPtr(PLANAR_R);
+    const int src_pitch = src2->GetPitch(PLANAR_G);
+    for (int y = 0; y < vi.height; y++) {
+      const float* r = rows.widen(0, srcp_r + (size_t)y * src_pitch, vi.width);
+      const float* g = rows.widen(1, srcp_g + (size_t)y * src_pitch, vi.width);
+      const float* b = rows.widen(2, srcp_b + (size_t)y * src_pitch, vi.width);
+      mask_planar_rgb_float_c(reinterpret_cast<BYTE*>(rows.row(3)), reinterpret_cast<const BYTE*>(r),
+        reinterpret_cast<const BYTE*>(g), reinterpret_cast<const BYTE*>(b), 0, 0, vi.width, 1);
+      rows.store(3, dstp + (size_t)y * dst_pitch, vi.width);
+    }
+    return src1;
+  }
 
   if (vi.IsPlanar()) {
     // planar RGB
@@ -368,7 +410,24 @@ PVideoFrame __stdcall ColorKeyMask::GetFrame(int n, IScriptEnvironment* env)
     const int pitch = frame->GetPitch();
     const int width = vi.width;
 
-    if (pixelsize == 1) {
+    if (vi.IsFloat16()) { // the 32 bit float test on widened R, G, B rows; alpha: 0 or kept as it is
+      const float R = ((color >> 16) & 0xff) / 255.0f;
+      const float G = ((color >> 8) & 0xff) / 255.0f;
+      const float B = (color & 0xff) / 255.0f;
+      const float tol_b = tolB / 255.0f, tol_g = tolG / 255.0f, tol_r = tolR / 255.0f;
+      HalfRows rows(env, width, 3);
+      for (int y = 0; y < vi.height; y++) {
+        const float* r = rows.widen(0, pf_r + (size_t)y * pitch, width);
+        const float* g = rows.widen(1, pf_g + (size_t)y * pitch, width);
+        const float* b = rows.widen(2, pf_b + (size_t)y * pitch, width);
+        uint16_t* a = reinterpret_cast<uint16_t*>(pf_a + (size_t)y * pitch);
+        for (int x = 0; x < width; x++) {
+          const bool key = IsCloseFloat(b[x], B, tol_b) & IsCloseFloat(g[x], G, tol_g) & IsCloseFloat(r[x], R, tol_r);
+          a[x] = key ? 0 : a[x]; // 0: the 16 bit float code of 0.0f
+        }
+      }
+    }
+    else if (pixelsize == 1) {
       const int R = (color >> 16) & 0xff;
       const int G = (color >> 8) & 0xff;
       const int B = color & 0xff;
@@ -3366,6 +3425,21 @@ static void subtract_plane(BYTE* src1p, const BYTE* src2p, int src1_pitch, int s
   }
 }
 
+using subtract_plane_fn = void (*)(BYTE* src1p, const BYTE* src2p, int src1_pitch, int src2_pitch, int width, int height, int bits_per_pixel);
+
+// 16 bit float: subtract_plane<float> on widened rows of both clips, rounded once
+static void subtract_plane_half(BYTE* src1p, const BYTE* src2p, int src1_pitch, int src2_pitch, int width, int height,
+  subtract_plane_fn fn, HalfRows& rows)
+{
+  for (int y = 0; y < height; y++) {
+    BYTE* d = src1p + (size_t)y * src1_pitch;
+    float* a = rows.widen(0, d, width);
+    const float* b = rows.widen(1, src2p + (size_t)y * src2_pitch, width);
+    fn(reinterpret_cast<BYTE*>(a), reinterpret_cast<const BYTE*>(b), 0, 0, width, 1, 32);
+    rows.store(0, d, width);
+  }
+}
+
 PVideoFrame __stdcall Subtract::GetFrame(int n, IScriptEnvironment* env)
 {
   PVideoFrame src1 = child1->GetFrame(n, env);
@@ -3381,6 +3455,22 @@ PVideoFrame __stdcall Subtract::GetFrame(int n, IScriptEnvironment* env)
 
   int width = row_size / pixelsize;
   int height = vi.height;
+
+  if (vi.IsFloat16()) { // planar only; the planes and levels of the 32 bit float code below, alpha kept
+    HalfRows rows(env, vi.width, 2);
+    const bool yuv = vi.IsYUV() || vi.IsYUVA();
+    const int planes_yuv[3] = { PLANAR_Y, PLANAR_U, PLANAR_V };
+    const int planes_rgb[3] = { PLANAR_G, PLANAR_B, PLANAR_R };
+    const int nplanes = vi.IsY() || vi.IsYA() ? 1 : 3; // greyscale: Y only (no U plane, as below)
+    for (int p = 0; p < nplanes; p++) {
+      const int plane = yuv ? planes_yuv[p] : planes_rgb[p];
+      const subtract_plane_fn fn = !yuv ? subtract_plane<float, 128, false, false> :
+        p == 0 ? subtract_plane<float, 126, false, true> : subtract_plane<float, 128, true, true>;
+      subtract_plane_half(src1->GetWritePtr(plane), src2->GetReadPtr(plane), src1->GetPitch(plane), src2->GetPitch(plane),
+        src1->GetRowSize(plane) / 2, src1->GetHeight(plane), fn, rows);
+    }
+    return src1;
+  }
 
   if (vi.IsPlanar() && (vi.IsYUV() || vi.IsYUVA())) {
     // alpha

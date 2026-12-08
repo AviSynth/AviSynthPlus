@@ -340,6 +340,9 @@ Changelog
 |                 || RemoveAlphaPlane: YA source gives Y.                       |
 |                 || ResetMask: 16 bit float (half) support.                    |
 |                 || AddAlphaPlane: 16 bit float (half) support.                |
+|                 || Mask, ColorKeyMask: 16 bit float (half) support.           |
+|                 || ColorKeyMask, 32 bit float: fix, colors darker than the    |
+|                 |  key color were keyed too.                                  |
 +-----------------+-------------------------------------------------------------+
 | AviSynth+ r2487 || Mask: support RGB64 and all Planar RGBA formats.           |
 |                 || ColorKeyMask: support RGB64 and all Planar RGBA formats.   |

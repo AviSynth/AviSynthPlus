@@ -9,7 +9,7 @@ For online documentation check https://avisynthplus.readthedocs.io/en/latest/
 Actual:
 https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/changelist377.html
 
-20261208 3.7.6.r5142 (pre 3.7.7)
+20261208 3.7.6.r5143 (pre 3.7.7)
 --------------------------------
 All changes since r5111, in short (details: "3.7.7 development" below):
 - Arrays passed to functions are no longer copied over and over: to a script function 13 whole-array copies per
@@ -82,6 +82,8 @@ All changes since r5111, in short (details: "3.7.7 development" below):
 - Fix: FlipVertical, FlipHorizontal on YA clips left the alpha plane uncopied (existed since 3.7.6).
 - 16 bit float, step 22: ConvertFPS handles 16 bit float itself (the same result as before), 4K 4:2:0 blend
   11.9 -> 3.4 ms per frame; ConvertBackToYUY2 off the wrap (it calls ConvertToYUY2).
+- 16 bit float, step 23: Mask, ColorKeyMask, Subtract handle 16 bit float themselves (the same result as before).
+- Fix: ColorKeyMask, 32 bit float: everything darker than the key color was keyed (existed since r2487).
 - Blur, Sharpen, planar formats: both passes in one filter on strips of rows (the same output). 4K, one thread:
   2-2.5x quicker (4:2:0 8 bit 186 -> 450 fps, 16 bit 87 -> 178, 32 bit float 47 -> 108).
 - Blur, Sharpen, planar: AVX2 32 bit float, AVX-512 8-32 bit (float: FMA, 1 ulp). 4K 4:2:0, one thread, AVX2 / AVX-512:
@@ -910,6 +912,9 @@ Build environment:
 - 16 bit float, step 22: ConvertFPS off the float32 wrap: the blend is Merge's 32 bit float weighted merge on
   16 bit float loads / stores (F16C / NEON), zone= stays YUY2 only. ConvertBackToYUY2 forwards to ConvertToYUY2,
   which reads 16 bit float itself: off the wrap, the same YUY2 output. Test: phase13.cpp.
+- 16 bit float, step 23: Mask, ColorKeyMask, Subtract off the float32 wrap: their 32 bit float code on rows
+  widened by the F16C / NEON row converters, the result rounded once (ColorKeyMask: alpha 0 or kept as it is).
+  Test: phase13.cpp.
 - Blur, Sharpen, planar 8-32 bit: one filter (AdjustFocusHV) instead of the vertical and the horizontal filter in a
   chain. Per plane and strip of rows the vertical pass runs in place in the output frame, then the horizontal one,
   while the strip is in the cache. Strip height as the horizontal resizer's: 3/4 of the L2 cache (AEP_CACHESIZE_L2)
@@ -966,6 +971,9 @@ Bugfixes, bugs in normal use:
 - Fix: FlipVertical, FlipHorizontal, Y+Alpha (YA) clips: the alpha plane was not copied, the output held whatever
   the new frame's memory had. The alpha copy was inside the chroma plane branch, which YA does not enter.
   Existed since 3.7.6 (new YA formats).
+- Fix: ColorKeyMask, 32 bit float (and 16 bit float): a pixel was keyed when each component was at most the key
+  color + tolerance, any amount below the key color passed. IsCloseFloat was the unsigned IsClose trick
+  (a - b + t <= 2t), which in float has no lower bound; now |a - b| <= t. Existed since r2487.
 - Fix: two host threads using one environment at the same time shared their call stack state. The per-thread data
   (ScriptEnvironmentTLS) exists only for AviSynth's own threads (Prefetch workers); threads started by the host
   had none and all used the core's copy:

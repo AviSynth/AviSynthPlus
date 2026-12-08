@@ -282,7 +282,8 @@ static const struct { const AVSFunction* table; Float16WrapMode mode; } float16_
   { Levels_filters, Float16WrapMode::None },         // Levels, Limiter, RGBAdjust: per plane tables; Tweak, MaskHS: 32 bit float code on 16 bit float loads / stores
   { Color_filters, Float16WrapMode::None },          // ColorYUV: per plane tables
   { Greyscale_filters, Float16WrapMode::None },      // Greyscale: YUV per plane tables, RGB the wrap's steps inside
-  { Layer_filters, Float16WrapMode::None },          // Layer: window only; ResetMask, Invert: tables; MergeRGB, Show*: copy
+  { Layer_filters, Float16WrapMode::None },          // Layer: window only; ResetMask, Invert: tables; MergeRGB, Show*: copy;
+                                                     // Mask, ColorKeyMask, Subtract: 32 bit float code on widened rows
   { Text_filters, Float16WrapMode::None },           // Text, Subtitle, Show*, Info: text rectangle only; ShowCRC32: CRC of the 16 bit float bytes; Compare: no float
   { Transform_filters, Float16WrapMode::None },      // Flip*, Crop: move bytes; AddBorders, Letterbox: 16 bit float fill (r=: the resizers)
   { Focus_filters, Float16WrapMode::None },          // Blur, Sharpen, TemporalSoften: 32 bit float code on widened rows; SpatialSoften: YUY2 only
@@ -301,10 +302,6 @@ static const Float16NameMode float16_name_modes[] = {
   { "AudioDubEx", Float16WrapMode::None }, { "Reverse", Float16WrapMode::None },
   { "Loop", Float16WrapMode::None },
   { "RemoveAlphaPlane", Float16WrapMode::None },
-  // compute pixels, in tables that only move bytes
-  { "Mask", Float16WrapMode::Wrap },              // Layer table: luma of the mask clip
-  { "ColorKeyMask", Float16WrapMode::Wrap },
-  { "Subtract", Float16WrapMode::Wrap },
   // frame properties: no pixel work
   { "propGetAny", Float16WrapMode::None }, { "propGetInt", Float16WrapMode::None },
   { "propGetFloat", Float16WrapMode::None }, { "propGetString", Float16WrapMode::None },
