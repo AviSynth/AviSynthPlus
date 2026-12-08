@@ -9,7 +9,7 @@ For online documentation check https://avisynthplus.readthedocs.io/en/latest/
 Actual:
 https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/changelist377.html
 
-20261208 3.7.6.r5139 (pre 3.7.7)
+20261208 3.7.6.r5140 (pre 3.7.7)
 --------------------------------
 All changes since r5111, in short (details: "3.7.7 development" below):
 - Arrays passed to functions are no longer copied over and over: to a script function 13 whole-array copies per
@@ -80,6 +80,8 @@ All changes since r5111, in short (details: "3.7.7 development" below):
 - 16 bit float, step 21: Blur, Sharpen, TemporalSoften handle 16 bit float themselves (the same result as before).
   4K, one thread: Blur 36 -> 125 fps (32 bit float: 46), Sharpen 29 -> 104 fps.
 - Fix: FlipVertical, FlipHorizontal on YA clips left the alpha plane uncopied (existed since 3.7.6).
+- Blur, Sharpen, planar formats: both passes in one filter on strips of rows (the same output). 4K, one thread:
+  2-2.5x quicker (4:2:0 8 bit 186 -> 450 fps, 16 bit 87 -> 178, 32 bit float 47 -> 108).
 - AvsPmod (Fast Clip, gispos, doom9 p=2053182): a clip made on one host thread while another host thread was inside
   a frame request got no frame caches: the refresh did not return for minutes and playback stayed slow. The
   per-call state is kept per OS thread now (existed since 3.6.0).
@@ -897,10 +899,16 @@ Build environment:
   rows widened to 32 bit float (F16C / NEON row converters), the dither patterns kept in place; MaskHS reads
   16 bit float and writes a YH mask. Tests: phase8.cpp, levels_bench.cpp.
 - 16 bit float, step 21: Focus off the float32 wrap. Blur / Sharpen: both passes in one filter on 32 bit float
-  strips of 32 rows (two native filters would round between them); an output row needs only the source rows
+  strips (two native filters would round between them); an output row needs only the source rows
   next to it, so the strips give the whole-plane result. The strips stay in the cache: quicker than 32 bit float.
   TemporalSoften: 32 bit float rows of each frame, the scene change SAD in the 32 bit float summing order.
   SpatialSoften: YUY2 only, as before. Tests: phase12.cpp, focus_bench.cpp.
+- Blur, Sharpen, planar 8-32 bit: one filter (AdjustFocusHV) instead of the vertical and the horizontal filter in a
+  chain. Per plane and strip of rows the vertical pass runs in place in the output frame, then the horizontal one,
+  while the strip is in the cache. Strip height as the horizontal resizer's: 3/4 of the L2 cache (AEP_CACHESIZE_L2)
+  over the source + output row bytes (512 KB L2, 4K: 51 rows of 8 bit luma, 12 of 32 bit float); 8-32 rows measured
+  about the same, 64+ fall out of L2. Same output (old/new hashes, all formats and CPU levels); whole planes one
+  after the other would give only 1.3x. Packed formats: as before.
 - C API loader moved from the installed headers to the FilterSDK/c_loader samples.
   Copy the chosen loader and avisynth_c_loader_common.h into your project.
   CMake location: share/doc/avisynth/examples/c_loader.

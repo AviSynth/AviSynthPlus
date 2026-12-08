@@ -112,13 +112,13 @@ private:
   int half_amount;
 };
 
-class AdjustFocusHalf : public GenericVideoFilter
+class AdjustFocusHV : public GenericVideoFilter
 /**
-  * 16 bit float Blur/Sharpen: AdjustFocusV, then AdjustFocusH, both in one filter (see focus.cpp)
+  * Planar Blur/Sharpen: AdjustFocusV, then AdjustFocusH, both in one filter on strips of rows (see focus.cpp)
  **/
 {
 public:
-  AdjustFocusHalf(double _amountH, double _amountV, bool _doH, bool _doV, PClip _child);
+  AdjustFocusHV(double _amountH, double _amountV, bool _doH, bool _doV, PClip _child, IScriptEnvironment* env);
   PVideoFrame __stdcall GetFrame(int n, IScriptEnvironment* env) override;
 
   int __stdcall SetCacheHints(int cachehints, int frame_range) override {
@@ -128,7 +128,11 @@ public:
 
 private:
   const double amountH, amountV; // 2^amount, as amountd of AdjustFocusH / AdjustFocusV
+  int half_amountH, half_amountV;
   const bool doH, doV;
+  size_t l2_cache_size; // AEP_CACHESIZE_L2, 0: unknown
+
+  PVideoFrame GetFrameHalf(PVideoFrame& src, PVideoFrame& dst, IScriptEnvironment* env);
 };
 
 AVSValue __cdecl Create_Sharpen(AVSValue args, void*, IScriptEnvironment* env);

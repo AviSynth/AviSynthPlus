@@ -366,6 +366,56 @@ static void copy_frame(const PVideoFrame &src, PVideoFrame &dst, IScriptEnvironm
   }
 }
 
+// Blur/Sharpen horizontal, planar, in-place: the dispatch for one plane (AdjustFocusH, AdjustFocusHV)
+static void af_horizontal_planar_process(BYTE* q, int height, int pitch, int row_size, int half_amount, double amountd,
+  int pixelsize, int bits_per_pixel, IScriptEnvironment* env)
+{
+#ifdef INTEL_INTRINSICS
+  if (pixelsize == 1 && (env->GetCPUFlags() & CPUF_AVX2) && row_size > 32) {
+    af_horizontal_planar_avx2(q, height, pitch, row_size, half_amount);
+  }
+  else if (pixelsize == 1 && (env->GetCPUFlags() & CPUF_SSSE3) && row_size > 16) {
+    af_horizontal_planar_ssse3(q, height, pitch, row_size, half_amount);
+  }
+  else if (pixelsize == 1 && (env->GetCPUFlags() & CPUF_SSE2) && row_size > 16) {
+    af_horizontal_planar_sse2(q, height, pitch, row_size, half_amount);
+  }
+  else if (pixelsize == 2 && (env->GetCPUFlags() & CPUF_AVX2) && row_size > 32) {
+    af_horizontal_planar_uint16_t_avx2(q, height, pitch, row_size, half_amount, bits_per_pixel);
+  }
+  else if (pixelsize == 2 && (env->GetCPUFlags() & CPUF_SSE4_1) && row_size > 16) {
+    af_horizontal_planar_uint16_t_sse41(q, height, pitch, row_size, half_amount, bits_per_pixel);
+  }
+  else if (pixelsize == 2 && (env->GetCPUFlags() & CPUF_SSE2) && row_size > 16) {
+    af_horizontal_planar_uint16_t_sse2(q, height, pitch, row_size, half_amount, bits_per_pixel);
+  }
+  else if (pixelsize == 4 && (env->GetCPUFlags() & CPUF_SSE2) && row_size > 16) {
+    af_horizontal_planar_float_sse2(q, height, pitch, row_size, (float)amountd);
+  }
+  else
+#elif defined(NEON_INTRINSICS)
+  // any width: the NEON functions do the row ends per pixel
+  if (pixelsize == 1 && (env->GetCPUFlags() & CPUF_ARM_NEON)) {
+    af_horizontal_planar_neon(q, height, pitch, row_size, half_amount);
+  }
+  else if (pixelsize == 2 && (env->GetCPUFlags() & CPUF_ARM_NEON)) {
+    af_horizontal_planar_uint16_t_neon(q, height, pitch, row_size, half_amount, bits_per_pixel);
+  }
+  else if (pixelsize == 4 && (env->GetCPUFlags() & CPUF_ARM_NEON)) {
+    af_horizontal_planar_float_neon(q, height, pitch, row_size, (float)amountd);
+  }
+  else
+#endif
+  {
+    switch (pixelsize) {
+    case 1: af_horizontal_planar_c<uint8_t>(q, height, pitch, row_size, half_amount, bits_per_pixel); break;
+    case 2: af_horizontal_planar_c<uint16_t>(q, height, pitch, row_size, half_amount, bits_per_pixel); break;
+    default: // 4: float
+      af_horizontal_planar_float_c(q, height, pitch, row_size, (float)amountd); break;
+    }
+  }
+}
+
 // ----------------------------------
 // Blur/Sharpen Horizontal GetFrame()
 // ----------------------------------
@@ -394,50 +444,7 @@ PVideoFrame __stdcall AdjustFocusH::GetFrame(int n, IScriptEnvironment* env)
       BYTE* q = dst->GetWritePtr(plane);
       int pitch = dst->GetPitch(plane);
       int height = dst->GetHeight(plane);
-#ifdef INTEL_INTRINSICS
-      if (pixelsize == 1 && (env->GetCPUFlags() & CPUF_AVX2) && row_size > 32) {
-        af_horizontal_planar_avx2(q, height, pitch, row_size, half_amount);
-      }
-      else if (pixelsize == 1 && (env->GetCPUFlags() & CPUF_SSSE3) && row_size > 16) {
-        af_horizontal_planar_ssse3(q, height, pitch, row_size, half_amount);
-      }
-      else if (pixelsize == 1 && (env->GetCPUFlags() & CPUF_SSE2) && row_size > 16) {
-        af_horizontal_planar_sse2(q, height, pitch, row_size, half_amount);
-      }
-      else if (pixelsize == 2 && (env->GetCPUFlags() & CPUF_AVX2) && row_size > 32) {
-        af_horizontal_planar_uint16_t_avx2(q, height, pitch, row_size, half_amount, bits_per_pixel);
-      }
-      else if (pixelsize == 2 && (env->GetCPUFlags() & CPUF_SSE4_1) && row_size > 16) {
-        af_horizontal_planar_uint16_t_sse41(q, height, pitch, row_size, half_amount, bits_per_pixel);
-      }
-      else if (pixelsize == 2 && (env->GetCPUFlags() & CPUF_SSE2) && row_size > 16) {
-        af_horizontal_planar_uint16_t_sse2(q, height, pitch, row_size, half_amount, bits_per_pixel);
-      }
-      else if (pixelsize == 4 && (env->GetCPUFlags() & CPUF_SSE2) && row_size > 16) {
-        af_horizontal_planar_float_sse2(q, height, pitch, row_size, (float)amountd);
-      }
-      else
-#elif defined(NEON_INTRINSICS)
-      // any width: the NEON functions do the row ends per pixel
-      if (pixelsize == 1 && (env->GetCPUFlags() & CPUF_ARM_NEON)) {
-        af_horizontal_planar_neon(q, height, pitch, row_size, half_amount);
-      }
-      else if (pixelsize == 2 && (env->GetCPUFlags() & CPUF_ARM_NEON)) {
-        af_horizontal_planar_uint16_t_neon(q, height, pitch, row_size, half_amount, bits_per_pixel);
-      }
-      else if (pixelsize == 4 && (env->GetCPUFlags() & CPUF_ARM_NEON)) {
-        af_horizontal_planar_float_neon(q, height, pitch, row_size, (float)amountd);
-      }
-      else
-#endif
-      {
-        switch (pixelsize) {
-        case 1: af_horizontal_planar_c<uint8_t>(q, height, pitch, row_size, half_amount, bits_per_pixel); break;
-        case 2: af_horizontal_planar_c<uint16_t>(q, height, pitch, row_size, half_amount, bits_per_pixel); break;
-        default: // 4: float
-          af_horizontal_planar_float_c(q, height, pitch, row_size, (float)amountd); break;
-        }
-      }
+      af_horizontal_planar_process(q, height, pitch, row_size, half_amount, amountd, pixelsize, bits_per_pixel, env);
     }
   }
   else {
@@ -488,42 +495,93 @@ PVideoFrame __stdcall AdjustFocusH::GetFrame(int n, IScriptEnvironment* env)
 
 
 /************************************************
- *******   Sharpen/Blur, 16 bit float       *******
+ *******   Sharpen/Blur, planar, one filter *******
  ***********************************************/
 
-// The 32 bit float horizontal pass, the dispatch of AdjustFocusH::GetFrame
-static void af_horizontal_planar_float_process(BYTE* q, size_t height, size_t pitch, size_t row_size, float amount, IScriptEnvironment* env)
-{
-#ifdef INTEL_INTRINSICS
-  if ((env->GetCPUFlags() & CPUF_SSE2) && row_size > 16) {
-    af_horizontal_planar_float_sse2(q, height, pitch, row_size, amount);
-    return;
-  }
-#elif defined(NEON_INTRINSICS)
-  if (env->GetCPUFlags() & CPUF_ARM_NEON) {
-    af_horizontal_planar_float_neon(q, height, pitch, row_size, amount);
-    return;
-  }
-#endif
-  af_horizontal_planar_float_c(q, height, pitch, row_size, amount);
-}
-
-// The wrap would be: 32 bit float copy, AdjustFocusV on the whole plane, AdjustFocusH on the whole plane, rounding
-// to 16 bit float. Two native filters would round between the passes, so both run here, on 32 bit float strips.
-// Exact by construction: an output row needs only the source rows above, at and below it (vertical pass), then
-// the same row (horizontal pass). A strip of h rows is widened with the source row below it and the source row
-// above it in line_buf (the first strip: its own first row, "map centre as upper"); the vertical pass runs on
-// h + 1 rows and the extra row is dropped (the last strip has no extra row: its last row is the plane's last).
-// Source and output are different frames, so the source rows stay unchanged.
-AdjustFocusHalf::AdjustFocusHalf(double _amountH, double _amountV, bool _doH, bool _doV, PClip _child)
+// Blur/Sharpen as one filter: AdjustFocusV on the whole plane, then AdjustFocusH on the whole plane gives the same
+// output as doing both on strips of rows: an output row needs only the source rows above, at and below it (vertical
+// pass), then the same row (horizontal pass). Per plane and strip of h rows: the strip and the source row below it
+// go to the output frame, line_buf gets the source row above (the first strip: its own first row, "map centre as
+// upper"), the vertical pass runs in place on h + 1 rows (the extra row is copied again by the next strip; the
+// last strip has none: its last row is the plane's last), then the horizontal pass on the h rows.
+// The two-filter chain reads and writes the whole frame twice; here a strip stays in the cache between the passes.
+// 16 bit float: the same on 32 bit float strips, rounded once (two native filters would round between the passes).
+AdjustFocusHV::AdjustFocusHV(double _amountH, double _amountV, bool _doH, bool _doV, PClip _child, IScriptEnvironment* env)
   : GenericVideoFilter(_child), amountH(pow(2.0, _amountH)), amountV(pow(2.0, _amountV)), doH(_doH), doV(_doV)
 {
+  l2_cache_size = (size_t)env->GetEnvProperty(AEP_CACHESIZE_L2);
+  half_amountH = int(32768 * amountH + 0.5);
+  half_amountV = int(32768 * amountV + 0.5);
 }
 
-PVideoFrame __stdcall AdjustFocusHalf::GetFrame(int n, IScriptEnvironment* env)
+// Rows per strip, as the horizontal resizer's strips (ResamplingProgram::resampler_h_detect_optimal_scanline):
+// 3/4 of the L2 cache is the working set, the rest is left for everything else (line_buf, stack, other data).
+// bytes_per_row: what one strip row keeps in the cache (source row + output row; 16 bit float: source row, 32 bit
+// float buffer row, output row). L2 unknown (0): 256 KB. 4K, one thread, i7-11700 (512 KB L2): 8-32 rows give
+// about the same speed, 64+ rows fall out of L2 (32 bit float 4:2:0: 108 -> 70 fps at 128); the two-filter chain
+// is 2-2.5x slower, whole planes one after the other in one filter about 2x.
+static int af_strip_rows(size_t bytes_per_row, size_t l2_cache_size)
+{
+  const size_t reserved = (l2_cache_size ? l2_cache_size : 256 * 1024) / 4 * 3;
+  const size_t rows = reserved / (bytes_per_row ? bytes_per_row : 1);
+  return (int)std::min<size_t>(256, std::max<size_t>(8, rows));
+}
+
+PVideoFrame __stdcall AdjustFocusHV::GetFrame(int n, IScriptEnvironment* env)
 {
   PVideoFrame src = child->GetFrame(n, env);
   PVideoFrame dst = env->NewVideoFrameP(vi, &src);
+  if (vi.IsFloat16())
+    return GetFrameHalf(src, dst, env);
+
+  const int planesYUVA[4] = { PLANAR_Y, PLANAR_U, PLANAR_V, PLANAR_A };
+  const int planesYA[2] = { PLANAR_Y, PLANAR_A };
+  const int planesRGB[4] = { PLANAR_G, PLANAR_B, PLANAR_R, PLANAR_A };
+  const int* planes = vi.IsYA() ? planesYA : vi.IsYUV() || vi.IsYUVA() ? planesYUVA : planesRGB;
+  const int cplanes_to_filter = (vi.IsY() || vi.IsYA()) ? 1 : 3; // greyscale: Y only
+  const int pixelsize = vi.ComponentSize();
+  const int bits_per_pixel = vi.BitsPerComponent();
+
+  BYTE* line_buf = reinterpret_cast<BYTE*>(env->Allocate(AlignNumber(src->GetRowSize(), FRAME_ALIGN), FRAME_ALIGN, AVS_POOLED_ALLOC));
+  if (!line_buf)
+    env->ThrowError("Blur/Sharpen: Could not reserve memory.");
+
+  for (int p = 0; p < vi.NumComponents(); p++) {
+    const int plane = planes[p];
+    const BYTE* srcp = src->GetReadPtr(plane);
+    BYTE* dstp = dst->GetWritePtr(plane);
+    const int src_pitch = src->GetPitch(plane);
+    const int dst_pitch = dst->GetPitch(plane);
+    const int row_size = src->GetRowSize(plane);
+    const int height = src->GetHeight(plane);
+    if (p >= cplanes_to_filter) { // alpha
+      env->BitBlt(dstp, dst_pitch, srcp, src_pitch, row_size, height);
+      continue;
+    }
+    const int strip_rows = af_strip_rows((size_t)row_size * 2, l2_cache_size);
+    for (int y0 = 0; y0 < height; y0 += strip_rows) {
+      const int h = std::min(strip_rows, height - y0);
+      const int rows_in = h + (y0 + h < height ? 1 : 0); // with the source row below the strip
+      BYTE* q = dstp + (size_t)y0 * dst_pitch;
+      env->BitBlt(q, dst_pitch, srcp + (size_t)y0 * src_pitch, src_pitch, row_size, rows_in);
+      if (doV) {
+        memcpy(line_buf, srcp + (size_t)(y0 > 0 ? y0 - 1 : 0) * src_pitch, row_size);
+        switch (pixelsize) {
+        case 1: af_vertical_process<uint8_t>(line_buf, q, rows_in, dst_pitch, row_size, half_amountV, bits_per_pixel, env); break;
+        case 2: af_vertical_process<uint16_t>(line_buf, q, rows_in, dst_pitch, row_size, half_amountV, bits_per_pixel, env); break;
+        default: af_vertical_process_float(line_buf, q, rows_in, dst_pitch, row_size, amountV, env); break;
+        }
+      }
+      if (doH)
+        af_horizontal_planar_process(q, h, dst_pitch, row_size, half_amountH, amountH, pixelsize, bits_per_pixel, env);
+    }
+  }
+  env->Free(line_buf);
+  return dst;
+}
+
+PVideoFrame AdjustFocusHV::GetFrameHalf(PVideoFrame& src, PVideoFrame& dst, IScriptEnvironment* env)
+{
 
   HalfToFloatRowFn to_float;
   FloatToHalfRowFn to_half;
@@ -535,7 +593,8 @@ PVideoFrame __stdcall AdjustFocusHalf::GetFrame(int n, IScriptEnvironment* env)
   const int* planes = vi.IsYA() ? planesYA : vi.IsYUV() || vi.IsYUVA() ? planesYUVA : planesRGB;
   const int cplanes_to_filter = (vi.IsY() || vi.IsYA()) ? 1 : 3; // greyscale: Y only
 
-  const int strip = 32;
+  // by the luma row (the widest); the buffer holds this many rows
+  const int strip = af_strip_rows((size_t)vi.width * (2 + sizeof(float) + 2), l2_cache_size);
   // padded row converters and SIMD passes: up to 64 bytes past each row
   const int buf_pitch = (int)AlignNumber((size_t)vi.width * sizeof(float), (size_t)64) + 64;
   BYTE* buf = static_cast<BYTE*>(env->Allocate((size_t)buf_pitch * (strip + 2) + 64, 64, AVS_POOLED_ALLOC));
@@ -571,7 +630,7 @@ PVideoFrame __stdcall AdjustFocusHalf::GetFrame(int n, IScriptEnvironment* env)
         af_vertical_process_float(line_buf, rows, rows_in, buf_pitch, row_size, amountV, env);
       }
       if (doH)
-        af_horizontal_planar_float_process(rows, h, buf_pitch, row_size, (float)amountH, env);
+        af_horizontal_planar_process(rows, h, buf_pitch, (int)row_size, half_amountH, amountH, 4, 32, env);
       for (int y = 0; y < h; y++)
         to_half(reinterpret_cast<const float*>(rows + (size_t)y * buf_pitch), reinterpret_cast<uint16_t*>(dstp + (size_t)(y0 + y) * dst_pitch), width);
     }
@@ -593,12 +652,12 @@ AVSValue __cdecl Create_Sharpen(AVSValue args, void*, IScriptEnvironment* env)
       amountH < -1.5849625 || amountH > 1.0 || amountV < -1.5849625 || amountV > 1.0) // log2(3)
     env->ThrowError("Sharpen: arguments must be in the range -1.58 to 1.0");
 
-  // 16 bit float: both passes in one filter (one rounding), see AdjustFocusHalf
-  if (args[0].AsClip()->GetVideoInfo().IsFloat16()) {
+  // planar: both passes in one filter, see AdjustFocusHV
+  if (args[0].AsClip()->GetVideoInfo().IsPlanar()) {
     const bool doH = fabs(amountH) >= 0.00002201361136, doV = fabs(amountV) >= 0.00002201361136;
     if (!doH && !doV)
       return args[0].AsClip();
-    return new AdjustFocusHalf(amountH, amountV, doH, doV, args[0].AsClip());
+    return new AdjustFocusHV(amountH, amountV, doH, doV, args[0].AsClip(), env);
   }
 
   if (fabs(amountH) < 0.00002201361136) { // log2(1+1/65536)
@@ -627,12 +686,12 @@ AVSValue __cdecl Create_Blur(AVSValue args, void*, IScriptEnvironment* env)
       amountH < -1.0 || amountH > 1.5849625 || amountV < -1.0 || amountV > 1.5849625) // log2(3)
     env->ThrowError("Blur: arguments must be in the range -1.0 to 1.58");
 
-  // 16 bit float: both passes in one filter (one rounding), see AdjustFocusHalf
-  if (args[0].AsClip()->GetVideoInfo().IsFloat16()) {
+  // planar: both passes in one filter, see AdjustFocusHV
+  if (args[0].AsClip()->GetVideoInfo().IsPlanar()) {
     const bool doH = fabs(amountH) >= 0.00002201361136, doV = fabs(amountV) >= 0.00002201361136;
     if (!doH && !doV)
       return args[0].AsClip();
-    return new AdjustFocusHalf(-amountH, -amountV, doH, doV, args[0].AsClip());
+    return new AdjustFocusHV(-amountH, -amountV, doH, doV, args[0].AsClip(), env);
   }
 
   if (fabs(amountH) < 0.00002201361136) { // log2(1+1/65536)

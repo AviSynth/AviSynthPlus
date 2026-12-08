@@ -620,6 +620,8 @@ Optimizations
   of the bitmap. About 20-35% quicker (19 lines of text, frame copies excluded) without halo and fading.
 - Optimization: Subtitle (gdi=true) on subsampled formats and YUY2: the chroma mask rows are prepared once per rendered
   text, not on every frame over the full width. Same output; three Subtitles on 1080p YV12 0.44 -> 0.29 ms per frame.
+- Optimization: Blur, Sharpen on planar formats: the vertical and horizontal passes run in one filter on strips of
+  rows that stay in the cache. Same output, 2-2.5x quicker (4K 4:2:0 8 bit, one thread: 186 -> 450 fps).
 - Optimization: x86 SSE2 (no SSE4.1) emulation of unsigned 16 bit min/max (Limiter, Blur/Sharpen, 10-14 bit
   resizers) and the pack + clamp-to-limit in the MSVC SSE2 build of the C resizer: fewer instructions.
 - Optimization: planar YUV <-> RGB conversions, C path (aarch64, no SIMD), exact 16 bit integer calculation: int32
