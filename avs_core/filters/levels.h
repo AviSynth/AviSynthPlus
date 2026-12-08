@@ -215,6 +215,7 @@ private:
   void tweak_calc_chroma(BYTE *srcpU, BYTE *srcpV, int src_pitch, int width, int height, float minUV, float maxUV);
   template<typename pixel_t, bool dither, bool all_pixels>
   void tweak_calc_chroma_impl(BYTE *srcpU, BYTE *srcpV, int src_pitch, int width, int height, float minUV, float maxUV);
+  void tweak_half(PVideoFrame& frame, IScriptEnvironment* env);
 
     int Sin, Cos;
     int Sat, Bright, Cont;
@@ -231,8 +232,9 @@ private:
     bool realcalc_luma;
     bool realcalc_chroma;
 
-    int pixelsize;
-    int bits_per_pixel; // 8,10..16
+    int pixelsize; // 16 bit float: 4, the 32 bit float code
+    int bits_per_pixel; // 8,10..16; 16 bit float: 32
+    bool is_half; // 16 bit float: the 32 bit float code on 32 bit float strips (tweak_half)
     int max_pixel_value;
     int lut_size;
 
@@ -274,6 +276,7 @@ private:
   uint8_t *mapUV;
   // avs+
   bool realcalc_chroma;
+  bool is_half; // 16 bit float: the 32 bit float code on 16 bit float loads / stores
 
   int pixelsize;
   int bits_per_pixel; // 8,10..16

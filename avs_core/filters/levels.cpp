@@ -42,6 +42,8 @@
 #include <avs/alignment.h>
 #include "../core/internal.h"
 #include "../core/float16_pointwise.h"
+#include "../core/float16.h"
+#include "../convert/convert_float16.h"
 #include <algorithm>
 #include <string>
 
@@ -1629,6 +1631,8 @@ void Tweak::tweak_calc_luma(BYTE *srcp, int src_pitch, float minY, float maxY, i
 {
   float ditherval = 0.0f;
   for (int y = 0; y < height; ++y) {
+    // dither row from the local y: tweak_half calls this on 16 row strips starting at multiples of 16
+    // (the luma pattern repeats every 16 rows); keep them in step if this pattern changes
     const int _y = (y << 4) & 0xf0;
     for (int x = 0; x < width; ++x) {
       if (dither)
@@ -1673,8 +1677,10 @@ Tweak::Tweak(PClip _child, double _hue, double _sat, double _bright, double _con
   if (vi.IsRGB())
         env->ThrowError("Tweak: YUV data only (no RGB)");
 
-  pixelsize = vi.ComponentSize();
-  bits_per_pixel = vi.BitsPerComponent();
+  // 16 bit float: everything as for 32 bit float, only the samples are 16 bit float
+  is_half = vi.IsFloat16();
+  pixelsize = is_half ? sizeof(float) : vi.ComponentSize();
+  bits_per_pixel = is_half ? 32 : vi.BitsPerComponent();
   max_pixel_value = bits_per_pixel <= 16 ? (1 << bits_per_pixel) - 1 : 0; // float: n/a
   lut_size = bits_per_pixel <= 16 ? 1 << bits_per_pixel : 0; // float: n/a
   int safe_luma_lookup_size = (pixelsize == 1) ? 256 : 65536; // avoids lut overflow in case of non-standard content of a 10 bit clip
@@ -1928,6 +1934,9 @@ void Tweak::tweak_calc_chroma_impl(BYTE *srcpu, BYTE *srcpv, int src_pitch, int 
   const bool isFloat = sizeof(pixel_t) == 4;
 
   for (int y = 0; y < height; ++y) {
+    // dither row from the local y: tweak_half calls this on 16 row strips starting at multiples of 16
+    // (the chroma pattern repeats every 4 rows); keep them in step if this pattern changes.
+    // Rows and columns of the chroma plane, so the subsampling does not matter (the strips are chroma rows too)
     const int _y = (y << 2) & 0xC;
     for (int x = 0; x < width; ++x) {
       if (dither)
@@ -1981,10 +1990,88 @@ void Tweak::tweak_calc_chroma_impl(BYTE *srcpu, BYTE *srcpv, int src_pitch, int 
 }
 
 
+// 16 bit float: the 32 bit float code on strips of 16 rows widened to 32 bit float, each sample rounded back once.
+// Strips start at multiples of 16 rows: the luma and chroma dither patterns (16 and 4 rows) stay in place.
+void Tweak::tweak_half(PVideoFrame& frame, IScriptEnvironment* env)
+{
+  HalfToFloatRowFn to_float;
+  FloatToHalfRowFn to_half;
+  get_float16_row_functions(env->GetCPUFlags(), to_float, to_half);
+
+  const int strip = 16; // a multiple of the dither pattern heights in tweak_calc_luma (16) and _chroma (4)
+  const int width_y = frame->GetRowSize(PLANAR_Y) / 2;
+  const int width_uv = frame->GetRowSize(PLANAR_U) / 2; // 0: no chroma
+  // padded row converters: up to 64 bytes past each row; the rows are converted in order
+  const int buf_pitch = (int)AlignNumber((size_t)std::max(width_y, width_uv) * sizeof(float), (size_t)64) + 64;
+  const size_t plane_size = (size_t)buf_pitch * strip;
+  BYTE* buf = static_cast<BYTE*>(env->Allocate(plane_size * 2 + 64, 64, AVS_POOLED_ALLOC));
+  if (!buf)
+    env->ThrowError("Tweak: Could not reserve memory.");
+  BYTE* buf_u = buf;
+  BYTE* buf_v = buf + plane_size;
+
+  auto widen = [&](const BYTE* src, int pitch, BYTE* dst, int width, int h) {
+    for (int y = 0; y < h; y++)
+      to_float(reinterpret_cast<const uint16_t*>(src + (size_t)y * pitch), reinterpret_cast<float*>(dst + (size_t)y * buf_pitch), width);
+  };
+  auto narrow = [&](const BYTE* src, BYTE* dst, int pitch, int width, int h) {
+    for (int y = 0; y < h; y++)
+      to_half(reinterpret_cast<const float*>(src + (size_t)y * buf_pitch), reinterpret_cast<uint16_t*>(dst + (size_t)y * pitch), width);
+  };
+
+  // brightness and contrast
+  {
+    const float maxY = coring ? limits.tv_range_hi_luma_f : limits.full_range_hi_luma_f;
+    const float minY = coring ? limits.tv_range_low_luma_f : limits.full_range_low_luma_f;
+    BYTE* dstp = frame->GetWritePtr(PLANAR_Y);
+    const int pitch = frame->GetPitch(PLANAR_Y);
+    const int height = frame->GetHeight(PLANAR_Y);
+    for (int y0 = 0; y0 < height; y0 += strip) {
+      const int h = std::min(strip, height - y0);
+      BYTE* p = dstp + (size_t)y0 * pitch;
+      widen(p, pitch, buf_u, width_y, h);
+      if (dither)
+        tweak_calc_luma<float, false, true>(buf_u, buf_pitch, minY, maxY, width_y, h);
+      else
+        tweak_calc_luma<float, false, false>(buf_u, buf_pitch, minY, maxY, width_y, h);
+      narrow(buf_u, p, pitch, width_y, h);
+    }
+  }
+
+  // hue and saturation
+  if (width_uv > 0) {
+    const float maxUV = coring ? limits.tv_range_hi_chroma_f : limits.full_range_hi_chroma_f;
+    const float minUV = coring ? limits.tv_range_low_chroma_f : limits.full_range_low_chroma_f;
+    BYTE* dstpu = frame->GetWritePtr(PLANAR_U);
+    BYTE* dstpv = frame->GetWritePtr(PLANAR_V);
+    const int pitch = frame->GetPitch(PLANAR_U);
+    const int height = frame->GetHeight(PLANAR_U);
+    for (int y0 = 0; y0 < height; y0 += strip) {
+      const int h = std::min(strip, height - y0);
+      BYTE* pu = dstpu + (size_t)y0 * pitch;
+      BYTE* pv = dstpv + (size_t)y0 * pitch;
+      widen(pu, pitch, buf_u, width_uv, h);
+      widen(pv, pitch, buf_v, width_uv, h);
+      if (dither)
+        tweak_calc_chroma<float, true>(buf_u, buf_v, buf_pitch, width_uv, h, minUV, maxUV);
+      else
+        tweak_calc_chroma<float, false>(buf_u, buf_v, buf_pitch, width_uv, h, minUV, maxUV);
+      narrow(buf_u, pu, pitch, width_uv, h);
+      narrow(buf_v, pv, pitch, width_uv, h);
+    }
+  }
+  env->Free(buf);
+}
+
 PVideoFrame __stdcall Tweak::GetFrame(int n, IScriptEnvironment* env)
 {
     PVideoFrame src = child->GetFrame(n, env);
     env->MakeWritable(&src);
+
+    if (is_half) {
+      tweak_half(src, env);
+      return src;
+    }
 
     BYTE* srcp = src->GetWritePtr();
 
@@ -2274,8 +2361,10 @@ MaskHS::MaskHS(PClip _child, double _startHue, double _endHue, double _maxSat, d
     if (std::isnan(dmaxSat) || dmaxSat <= 0.0 || dmaxSat > 150.0)
         env->ThrowError("MaskHS: maxSat must be greater than 0 and less than or equal to 150.");
 
-    pixelsize = vi.ComponentSize();
-    bits_per_pixel = vi.BitsPerComponent();
+    // 16 bit float: everything as for 32 bit float, only the samples are 16 bit float
+    is_half = vi.IsFloat16();
+    pixelsize = is_half ? 4 : vi.ComponentSize();
+    bits_per_pixel = is_half ? 32 : vi.BitsPerComponent();
     max_pixel_value = bits_per_pixel <= 16 ? (1 << bits_per_pixel) - 1 : 0; // float: n/a
     lut_size = bits_per_pixel <= 16 ? 1 << bits_per_pixel : 0; // float: n/a
 
@@ -2336,7 +2425,7 @@ MaskHS::MaskHS(PClip _child, double _startHue, double _endHue, double _maxSat, d
     case 12: vi.pixel_type = VideoInfo::CS_Y12; break;
     case 14: vi.pixel_type = VideoInfo::CS_Y14; break;
     case 16: vi.pixel_type = VideoInfo::CS_Y16; break;
-    case 32: vi.pixel_type = VideoInfo::CS_Y32; break;
+    case 32: vi.pixel_type = is_half ? VideoInfo::CS_YH : VideoInfo::CS_Y32; break;
     }
 }
 
@@ -2384,7 +2473,7 @@ PVideoFrame __stdcall MaskHS::GetFrame(int n, IScriptEnvironment* env)
         const int srcu_pitch = src->GetPitch(PLANAR_U);
         const uint8_t* srcpu = src->GetReadPtr(PLANAR_U);
         const uint8_t* srcpv = src->GetReadPtr(PLANAR_V);
-        const int width = src->GetRowSize(PLANAR_U) / pixelsize;
+        const int width = src->GetRowSize(PLANAR_U) / (is_half ? 2 : pixelsize);
         const int heightu = src->GetHeight(PLANAR_U);
 
 #ifndef MaskPointResizing
@@ -2412,6 +2501,22 @@ PVideoFrame __stdcall MaskHS::GetFrame(int n, IScriptEnvironment* env)
                 int iSat = 0; // won't be used in MaskHS; interpolation is skipped since p==0:
                 bool ppres = ProcessPixel(destv * uv_range_corr, destu * uv_range_corr, dstartHue, dendHue, maxSat, minSat, 0.0, iSat);
                 reinterpret_cast<uint16_t *>(dstp)[x] = ppres ? mask_high : mask_low;
+              }
+              dstp += dst_pitch;
+              srcpu += srcu_pitch;
+              srcpv += srcu_pitch;
+            }
+          } else if (is_half) {
+            // scalar loads: the per sample hue / saturation test in double is the cost here
+            const uint16_t half_high = float_to_half(mask_high_f);
+            const uint16_t half_low = float_to_half(mask_low_f);
+            for (int y = 0; y < heightu; ++y) {
+              for (int x = 0; x < width; ++x) {
+                const double destu = (half_to_float(reinterpret_cast<const uint16_t *>(srcpu)[x]) - limits.middle_chroma_f);
+                const double destv = (half_to_float(reinterpret_cast<const uint16_t *>(srcpv)[x]) - limits.middle_chroma_f);
+                int iSat = 0; // won't be used in MaskHS; interpolation is skipped since p==0:
+                bool ppres = ProcessPixel(destv * uv_range_corr, destu * uv_range_corr, dstartHue, dendHue, maxSat, minSat, 0.0, iSat);
+                reinterpret_cast<uint16_t *>(dstp)[x] = ppres ? half_high : half_low;
               }
               dstp += dst_pitch;
               srcpu += srcu_pitch;

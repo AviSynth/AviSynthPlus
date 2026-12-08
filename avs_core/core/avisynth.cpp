@@ -279,7 +279,7 @@ static const struct { const AVSFunction* table; Float16WrapMode mode; } float16_
   { Convert_filters, Float16WrapMode::None },        // ConvertBits, ConvertToXXX: native (convert_float16_wrap)
   { Resample_filters, Float16WrapMode::None },       // resizers: 16 bit float loads / stores around the 32 bit float code
   { Merge_filters, Float16WrapMode::None },          // Merge, MergeChroma, MergeLuma: 16 bit float loads / stores
-  { Levels_filters, Float16WrapMode::None },         // Levels, Limiter, RGBAdjust: per plane tables (Tweak, MaskHS: below)
+  { Levels_filters, Float16WrapMode::None },         // Levels, Limiter, RGBAdjust: per plane tables; Tweak, MaskHS: 32 bit float code on 16 bit float loads / stores
   { Color_filters, Float16WrapMode::None },          // ColorYUV: per plane tables
   { Greyscale_filters, Float16WrapMode::None },      // Greyscale: YUV per plane tables, RGB the wrap's steps inside
   { Layer_filters, Float16WrapMode::None },          // Layer: window only; ResetMask, Invert: tables; MergeRGB, Show*: copy
@@ -303,8 +303,6 @@ static const Float16NameMode float16_name_modes[] = {
   // compute pixels, in tables that only move bytes
   { "ConvertFPS", Float16WrapMode::Wrap },        // blends frames
   { "ConvertBackToYUY2", Float16WrapMode::Wrap },
-  { "Tweak", Float16WrapMode::Wrap },             // hue / saturation: U and V together
-  { "MaskHS", Float16WrapMode::Wrap },
   { "Mask", Float16WrapMode::Wrap },              // Layer table: luma of the mask clip
   { "ColorKeyMask", Float16WrapMode::Wrap },
   { "Subtract", Float16WrapMode::Wrap },

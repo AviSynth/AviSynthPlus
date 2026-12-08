@@ -358,10 +358,10 @@ Changelog
     +-----------------+-------------------------------------------------------+
     | Version         | Changes                                               |
     +=================+=======================================================+
-    | 3.7.7           | Rounding of integer results on all paths.             |
-    +-----------------+-------------------------------------------------------+
-    | AviSynth+ 3.7.7 | 32 bit float: ``coring``, ``bright`` and ``dither``   |
-    |                 | fixed, see the table above.                           |
+    | 3.7.7           | | 16 bit float (half) support.                        |
+    |                 | | Rounding of integer results on all paths.           |
+    |                 | | 32 bit float: ``coring``, ``bright`` and ``dither`` |
+    |                 |   fixed, see the table above.                         |
     +-----------------+-------------------------------------------------------+
     | AviSynth r2487  || Added Luma LUT for 10-16 bits, Chroma LUT for 10 bit |
     |                 |  (old: LUT 8 bit only).                               |

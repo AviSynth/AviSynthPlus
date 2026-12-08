@@ -9,7 +9,7 @@ For online documentation check https://avisynthplus.readthedocs.io/en/latest/
 Actual:
 https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/changelist377.html
 
-20261207 3.7.6.r5137 (pre 3.7.7)
+20261208 3.7.6.r5138 (pre 3.7.7)
 --------------------------------
 All changes since r5111, in short (details: "3.7.7 development" below):
 - Arrays passed to functions are no longer copied over and over: to a script function 13 whole-array copies per
@@ -75,6 +75,8 @@ All changes since r5111, in short (details: "3.7.7 development" below):
 - 16 bit float, step 17: AddAlphaPlane handles 16 bit float itself (the same result as before).
 - 16 bit float, step 18: Bob handles 16 bit float itself (its resizers load and store 16 bit float).
 - 16 bit float, step 19: AddBorders, LetterBox handle 16 bit float themselves (the same result as before).
+- 16 bit float, step 20: Tweak, MaskHS handle 16 bit float themselves (the same result as before). 4K, one
+  thread: Tweak 38 -> 52 fps (as fast as 32 bit float).
 - AvsPmod (Fast Clip, gispos, doom9 p=2053182): a clip made on one host thread while another host thread was inside
   a frame request got no frame caches: the refresh did not return for minutes and playback stayed slow. The
   per-call state is kept per OS thread now (existed since 3.6.0).
@@ -888,6 +890,9 @@ Build environment:
 - 16 bit float, step 19: AddBorders, LetterBox off the float32 wrap (the Transform table is native now): the
   border is the 16 bit float code of the 32 bit float color. With r= the blur still runs on a 32 bit float copy,
   since a 16 bit float border cannot hold the exact color it starts from. Test: phase6.cpp.
+- 16 bit float, step 20: Tweak, MaskHS off the float32 wrap. Tweak runs its 32 bit float code on strips of 16
+  rows widened to 32 bit float (F16C / NEON row converters), the dither patterns kept in place; MaskHS reads
+  16 bit float and writes a YH mask. Tests: phase8.cpp, levels_bench.cpp.
 - C API loader moved from the installed headers to the FilterSDK/c_loader samples.
   Copy the chosen loader and avisynth_c_loader_common.h into your project.
   CMake location: share/doc/avisynth/examples/c_loader.
