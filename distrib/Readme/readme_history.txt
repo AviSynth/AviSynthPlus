@@ -9,7 +9,7 @@ For online documentation check https://avisynthplus.readthedocs.io/en/latest/
 Actual:
 https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/changelist377.html
 
-20261208 3.7.6.r5148 (pre 3.7.7)
+20261208 3.7.6.r5149 (pre 3.7.7)
 --------------------------------
 All changes since r5111, in short (details: "3.7.7 development" below):
 - Arrays passed to functions are no longer copied over and over: to a script function 13 whole-array copies per
@@ -96,6 +96,7 @@ All changes since r5111, in short (details: "3.7.7 development" below):
 - 16 bit float, step 28: VfW export checked (as 32 bit float: 16 bit integer YUV, RGB64 with
   OPT_Enable_PlanarToPackedRGB). ImageWriter and the VirtualDub filter proxy refuse 16 bit float.
 - Fix: VirtualDub filter proxy, 32 bit float input: the error said "colorspaces are supported" (existed since 3.4.0).
+- C API loader examples: the clip line shows the sample type (16 bit float has 16 bits per component too).
 - Blur, Sharpen, planar formats: both passes in one filter on strips of rows (the same output). 4K, one thread:
   2-2.5x quicker (4:2:0 8 bit 186 -> 450 fps, 16 bit 87 -> 178, 32 bit float 47 -> 108).
 - Blur, Sharpen, planar: AVX2 32 bit float, AVX-512 8-32 bit (float: FMA, 1 ulp). 4K 4:2:0, one thread, AVX2 / AVX-512:
@@ -948,6 +949,9 @@ Build environment:
   OPT_Enable_PlanarToPackedRGB); formats without a FourCC are refused the same way. No code change (since the
   ConvertBits step). Bundled plugins: ImageWriter (DevIL, greyscale) took YH as 16 bit integer, the VirtualDub filter
   proxy took 16 bit float YUV as 16 bit integer: both refuse it now. Test: vfw_export.cpp.
+- C API loader (FilterSDK/c_loader): V15 was already in (avs_is_float16, avs_is_float_sample, their fallbacks,
+  has_at_least_v15). The example hosts print the clip's bits and sample type (integer or float, by
+  avs_is_float_sample: avs_bits_per_component is 16 for 16 bit float too) and the V15 formats.
 - Blur, Sharpen, planar 8-32 bit: one filter (AdjustFocusHV) instead of the vertical and the horizontal filter in a
   chain. Per plane and strip of rows the vertical pass runs in place in the output frame, then the horizontal one,
   while the strip is in the cache. Strip height as the horizontal resizer's: 3/4 of the L2 cache (AEP_CACHESIZE_L2)

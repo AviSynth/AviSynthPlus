@@ -35,7 +35,10 @@ int main(int argc, char** argv)
   else if (lib.avs_val_is_clip(result)) {
     AVS_Clip* clip = lib.avs_take_clip(result, env); // a new reference: release it as well
     const AVS_VideoInfo* vi = lib.avs_get_video_info(clip);
-    std::printf("clip: %dx%d, %d frames\n", vi->width, vi->height, vi->num_frames);
+    // 16 bit float has 16 bits per component too: tell it by avs_is_float_sample / avs_is_float16 (V15; the
+    // loader's fallbacks answer for older versions)
+    std::printf("clip: %dx%d, %d frames, %d bit %s\n", vi->width, vi->height, vi->num_frames,
+      lib.avs_bits_per_component(vi), lib.avs_is_float_sample(vi) ? "float" : "integer");
     lib.avs_release_clip(clip);
   }
   // The result of avs_invoke is owned by the caller: release it in every case (error, clip or other
@@ -47,6 +50,8 @@ int main(int argc, char** argv)
     std::printf("_Range is the stored range property, _ColorRange its alias\n");
   if (lib.has_at_least_v14_2)
     std::printf("a UTF-8 BOM marks a UTF-8 script (Import, Eval)\n");
+  if (lib.has_at_least_v15)
+    std::printf("16 bit float (half) formats: YUV420PH ... RGBAPH, YH, YAH\n");
 
   lib.avs_delete_script_environment(env); // before lib goes out of scope
   return 0;
