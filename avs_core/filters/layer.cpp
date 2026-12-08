@@ -59,7 +59,7 @@
 #include "../core/internal.h"
 #include "../core/float16.h"
 #include "../convert/convert_planar.h"
-#include "../convert/convert_float16.h"
+#include "../convert/convert_float16.h" // HalfRows
 #include <algorithm>
 #include <cstring>
 #include <vector>
@@ -101,28 +101,6 @@ extern const AVSFunction Layer_filters[] = {
   { NULL }
 };
 
-
-// 16 bit float (Mask, ColorKeyMask, Subtract): rows widened to 32 bit float by the F16C / NEON row converters,
-// the 32 bit float code on them, the result rounded once: the float32 wrap's result without its frame copies.
-// Rows: padded for the SIMD converters (64 bytes past the row).
-struct HalfRows {
-  HalfToFloatRowFn to_float;
-  FloatToHalfRowFn to_half;
-  IScriptEnvironment* env;
-  float* buf;
-  size_t stride; // floats
-  HalfRows(IScriptEnvironment* _env, int width, int rows) : env(_env) {
-    get_float16_row_functions(env->GetCPUFlags(), to_float, to_half);
-    stride = AlignNumber((size_t)width, (size_t)16) + 16;
-    buf = static_cast<float*>(env->Allocate(stride * rows * sizeof(float), 64, AVS_POOLED_ALLOC));
-    if (!buf)
-      env->ThrowError("Could not reserve memory.");
-  }
-  ~HalfRows() { env->Free(buf); }
-  float* row(int i) { return buf + stride * i; }
-  float* widen(int i, const BYTE* src, int width) { to_float(reinterpret_cast<const uint16_t*>(src), row(i), width); return row(i); }
-  void store(int i, BYTE* dst, int width) { to_half(row(i), reinterpret_cast<uint16_t*>(dst), width); }
-};
 
 /******************************
  *******   Mask Filter   ******

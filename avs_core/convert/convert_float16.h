@@ -19,6 +19,7 @@
 #define __Convert_Float16_H__
 
 #include <avisynth.h>
+#include <avs/alignment.h>
 #include <cstdint>
 
 typedef void (*HalfToFloatRowFn)(const uint16_t* src, float* dst, int n);
@@ -64,5 +65,27 @@ void convert_range_f2h_avx512(const BYTE* srcp, BYTE* dstp, int width, int heigh
 #endif // INTEL_INTRINSICS
 // nullptr when there is no fused version for the CPU (C: the row buffer path is used)
 void get_float16_range_functions(int64_t cpuflags, Float16RangeFn& h2h, Float16RangeFn& h2f, Float16RangeFn& f2h);
+
+// 16 bit float filters (Mask, ColorKeyMask, Subtract, Dissolve): rows widened to 32 bit float by the row converters
+// above, the 32 bit float code on them, the result rounded once: the float32 wrap's result without its frame copies.
+// Rows: padded for the SIMD converters (64 bytes past the row).
+struct HalfRows {
+  HalfToFloatRowFn to_float;
+  FloatToHalfRowFn to_half;
+  IScriptEnvironment* env;
+  float* buf;
+  size_t stride; // floats
+  HalfRows(IScriptEnvironment* _env, int width, int rows) : env(_env) {
+    get_float16_row_functions(env->GetCPUFlags(), to_float, to_half);
+    stride = AlignNumber((size_t)width, (size_t)16) + 16;
+    buf = static_cast<float*>(env->Allocate(stride * rows * sizeof(float), 64, AVS_POOLED_ALLOC));
+    if (!buf)
+      env->ThrowError("Could not reserve memory.");
+  }
+  ~HalfRows() { env->Free(buf); }
+  float* row(int i) { return buf + stride * i; }
+  float* widen(int i, const BYTE* src, int width) { to_float(reinterpret_cast<const uint16_t*>(src), row(i), width); return row(i); }
+  void store(int i, BYTE* dst, int width) { to_half(row(i), reinterpret_cast<uint16_t*>(dst), width); }
+};
 
 #endif // __Convert_Float16_H__

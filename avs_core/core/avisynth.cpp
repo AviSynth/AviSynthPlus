@@ -286,6 +286,7 @@ static const struct { const AVSFunction* table; Float16WrapMode mode; } float16_
                                                      // Mask, ColorKeyMask, Subtract: 32 bit float code on widened rows
   { Text_filters, Float16WrapMode::None },           // Text, Subtitle, Show*, Info: text rectangle only; ShowCRC32: CRC of the 16 bit float bytes; Compare: no float
   { Transform_filters, Float16WrapMode::None },      // Flip*, Crop: move bytes; AddBorders, Letterbox: 16 bit float fill (r=: the resizers)
+  { Edit_filters, Float16WrapMode::None },           // Trim, Splice, Loop...: move frames; Dissolve, Fade*: 16 bit float weighted merge
   { Focus_filters, Float16WrapMode::None },          // Blur, Sharpen, TemporalSoften: 32 bit float code on widened rows; SpatialSoften: YUY2 only
 };
 
@@ -295,12 +296,6 @@ static const Float16NameMode float16_name_modes[] = {
   { "StackVertical", Float16WrapMode::None }, { "StackHorizontal", Float16WrapMode::None },
   { "ShowFiveVersions", Float16WrapMode::None },
   { "Animate", Float16WrapMode::None }, { "ApplyRange", Float16WrapMode::None }, // call filters by name
-  { "AudioTrim", Float16WrapMode::None }, { "Trim", Float16WrapMode::None },
-  { "FreezeFrame", Float16WrapMode::None }, { "DeleteFrame", Float16WrapMode::None },
-  { "DuplicateFrame", Float16WrapMode::None }, { "UnalignedSplice", Float16WrapMode::None },
-  { "AlignedSplice", Float16WrapMode::None }, { "AudioDub", Float16WrapMode::None },
-  { "AudioDubEx", Float16WrapMode::None }, { "Reverse", Float16WrapMode::None },
-  { "Loop", Float16WrapMode::None },
   { "RemoveAlphaPlane", Float16WrapMode::None },
   // frame properties: no pixel work
   { "propGetAny", Float16WrapMode::None }, { "propGetInt", Float16WrapMode::None },

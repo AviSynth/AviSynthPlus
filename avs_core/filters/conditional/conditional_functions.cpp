@@ -159,15 +159,15 @@ AVSValue AveragePlane::Create(AVSValue args, void* user_data, IScriptEnvironment
 // 32 bit float statistics, also for 16 bit float (half): its rows widened exactly (the SIMD row function of
 // ConvertBits) into a 32 bit float row buffer, then the same loop on it. The arithmetic and its order are the same,
 // so a 16 bit float clip gives the result of its 32 bit float copy (the float32 wrap did that copy).
-// A row source gives the 32 bit float row of a frame row: FloatRows the row itself, HalfRows the widened copy.
+// A row source gives the 32 bit float row of a frame row: FloatRows the row itself, HalfRowSource the widened copy.
 struct FloatRows {
   const float* operator()(const BYTE* p, int) { return reinterpret_cast<const float*>(p); }
 };
-class HalfRows {
+class HalfRowSource {
   HalfToFloatRowFn to_float;
   std::vector<float> buf; // the row functions write up to 32 samples past n (padded rows)
 public:
-  HalfRows(IScriptEnvironment* env, int width) : buf((size_t)width + 64) {
+  HalfRowSource(IScriptEnvironment* env, int width) : buf((size_t)width + 64) {
     FloatToHalfRowFn unused;
     get_float16_row_functions(env->GetCPUFlags(), to_float, unused);
   }
@@ -289,7 +289,7 @@ AVSValue AveragePlane::AvgPlane(AVSValue clip, void* , int plane, int offset, IS
   double sum = 0.0;
 
   if (vi.IsFloat16()) {
-    sum = get_sum_of_float_pixels_c(srcp, height, width, pitch, HalfRows(env, width));
+    sum = get_sum_of_float_pixels_c(srcp, height, width, pitch, HalfRowSource(env, width));
   } else
 #ifdef INTEL_INTRINSICS
   // SIMD: int64 internally, no 32 bit limit
@@ -485,7 +485,7 @@ AVSValue ComparePlane::CmpPlane(AVSValue clip, AVSValue clip2, void* , int plane
       }
   } else {
     if (half) {
-      sad = get_sad_float_c(srcp, srcp2, height, width, pitch, pitch2, HalfRows(env, width), HalfRows(env, width));
+      sad = get_sad_float_c(srcp, srcp2, height, width, pitch, pitch2, HalfRowSource(env, width), HalfRowSource(env, width));
     } else
 #ifdef INTEL_INTRINSICS
     if ((pixelsize==2) && (env->GetCPUFlags() & CPUF_SSE2) && rowsize >= 16) {
@@ -603,7 +603,7 @@ AVSValue ComparePlane::CmpPlaneSame(AVSValue clip, void* , int offset, int plane
       }
   } else {
     if (vi.IsFloat16()) {
-      sad = get_sad_float_c(srcp, srcp2, height, width, pitch, pitch2, HalfRows(env, width), HalfRows(env, width));
+      sad = get_sad_float_c(srcp, srcp2, height, width, pitch, pitch2, HalfRowSource(env, width), HalfRowSource(env, width));
     } else
 #ifdef INTEL_INTRINSICS
     if ((pixelsize==2) && (env->GetCPUFlags() & CPUF_SSE2) && rowsize >= 16) {
@@ -853,9 +853,9 @@ AVSValue MinMaxPlane::MinMax(AVSValue clip, void* , double threshold, int offset
       float fmin, fmax;
       if (half) {
         if (mode == MinMaxPlane::STATS)
-          get_minmax_float_c<true>(srcp, pitch, w, h, fmin, fmax, sum, HalfRows(env, w));
+          get_minmax_float_c<true>(srcp, pitch, w, h, fmin, fmax, sum, HalfRowSource(env, w));
         else
-          get_minmax_float_c<false>(srcp, pitch, w, h, fmin, fmax, sum, HalfRows(env, w));
+          get_minmax_float_c<false>(srcp, pitch, w, h, fmin, fmax, sum, HalfRowSource(env, w));
       }
       else {
         if (mode == MinMaxPlane::STATS)
@@ -928,7 +928,7 @@ AVSValue MinMaxPlane::MinMax(AVSValue clip, void* , double threshold, int offset
   else { // 32 bit float, 16 bit float
     const bool chroma = (plane == PLANAR_U) || (plane == PLANAR_V);
     if (half)
-      fill_histogram_float_c(srcp, pitch, w, h, chroma, accum_buf, HalfRows(env, w));
+      fill_histogram_float_c(srcp, pitch, w, h, chroma, accum_buf, HalfRowSource(env, w));
     else
       fill_histogram_float_c(srcp, pitch, w, h, chroma, accum_buf, FloatRows());
   }

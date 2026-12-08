@@ -194,9 +194,13 @@ public:
   bool __stdcall GetParity(int n);
 
   static AVSValue __cdecl Create(AVSValue args, void*, IScriptEnvironment* env);
+  // 16 bit float Fade: the 32 bit float twin of its color clip (child or child2), blended instead of the color
+  // rounded to 16 bit float: the float32 wrap's result
+  void SetFloatTwins(PClip _twin1, PClip _twin2) { twin1 = _twin1; twin2 = _twin2; }
 
 private:
   PClip child2;
+  PClip twin1, twin2;
   const int overlap;
   int video_fade_start, video_fade_end;
   int64_t audio_fade_start, audio_fade_end;

@@ -36,6 +36,7 @@
 #include "../convert/convert_audio.h"
 #include "../core/internal.h"
 #include "merge.h"
+#include "../convert/convert_float16.h"
 #include <climits>
 #include <cmath>
 
@@ -704,6 +705,40 @@ PVideoFrame Dissolve::GetFrame(int n, IScriptEnvironment* env)
   planeCount = vi.IsPlanar() ? vi.NumComponents() : 1;
   planes = vi.IsYA() ? planes_ya : (!vi.IsPlanar() || vi.IsYUV() || vi.IsYUVA()) ? planes_yuva : planes_r;
 
+  if (vi.IsFloat16()) {
+    const int cpuFlags = env->GetCPUFlags();
+    if (!twin1 && !twin2) { // the 32 bit float weighted merge on 16 bit float loads / stores (Merge's)
+      for (int j = 0; j < planeCount; ++j) {
+        const int plane = planes[j];
+        get_weighted_merge_float16_fn(cpuFlags)(a->GetWritePtr(plane), b->GetReadPtr(plane), a->GetPitch(plane), b->GetPitch(plane),
+          a->GetRowSize(plane) / 2, a->GetHeight(plane), weight);
+      }
+      return a;
+    }
+    // Fade: one side is the color clip, its 32 bit float twin is blended with the widened rows of the other
+    PVideoFrame t1 = twin1 ? twin1->GetFrame(n, env) : PVideoFrame();
+    PVideoFrame t2 = twin2 ? twin2->GetFrame(n - video_fade_start, env) : PVideoFrame();
+    weighted_merge_float_fn_t* const merge = get_weighted_merge_float_fn(cpuFlags);
+    HalfRows rows(env, vi.width, 2);
+    for (int j = 0; j < planeCount; ++j) {
+      const int plane = planes[j];
+      const int width = a->GetRowSize(plane) / 2;
+      for (int y = 0; y < a->GetHeight(plane); y++) {
+        BYTE* arow = a->GetWritePtr(plane) + (size_t)y * a->GetPitch(plane);
+        float* p1 = rows.row(0);
+        if (t1)
+          memcpy(p1, t1->GetReadPtr(plane) + (size_t)y * t1->GetPitch(plane), (size_t)width * sizeof(float));
+        else
+          rows.widen(0, arow, width);
+        const BYTE* p2 = t2 ? t2->GetReadPtr(plane) + (size_t)y * t2->GetPitch(plane)
+          : reinterpret_cast<const BYTE*>(rows.widen(1, b->GetReadPtr(plane) + (size_t)y * b->GetPitch(plane), width));
+        merge(reinterpret_cast<BYTE*>(p1), p2, 0, 0, width, 1, weight);
+        rows.store(0, arow, width);
+      }
+    }
+    return a;
+  }
+
   const int bits_per_pixel = vi.BitsPerComponent();
   for (int j = 0; j < planeCount; ++j)
   {
@@ -1199,13 +1234,30 @@ AVSValue __cdecl Create_Fade(AVSValue args, void* user_data, IScriptEnvironment*
 
   PClip b = ColorClip(a, duration + offset, args[2] /* color */, args[4] /* color_yuv */, args[5] /* colors */, fps, env);
 
-  if(fade_type == FADE_MODE_OUT0 || fade_type == FADE_MODE_OUT || fade_type == FADE_MODE_OUT2)
-    return new Dissolve(a, b, duration, fps, env);
-  else if (fade_type == FADE_MODE_IN0 || fade_type == FADE_MODE_IN || fade_type == FADE_MODE_IN2)
-    return new Dissolve(b, a, duration, fps, env);
+  // 16 bit float: the color clip in 32 bit float as well (BlankClip on a 32 bit float template of a, no frames of a
+  // are converted), blended in the fade (the color rounded to 16 bit float would be blended otherwise)
+  PClip b32;
+  if (a->GetVideoInfo().IsFloat16()) {
+    AVSValue cb_args[] = { a, 32 };
+    b32 = ColorClip(env->Invoke("ConvertBits", AVSValue(cb_args, 2)).AsClip(), duration + offset, args[2], args[4], args[5], fps, env);
+  }
+
+  if (fade_type == FADE_MODE_OUT0 || fade_type == FADE_MODE_OUT || fade_type == FADE_MODE_OUT2) {
+    Dissolve* d = new Dissolve(a, b, duration, fps, env);
+    d->SetFloatTwins(nullptr, b32);
+    return d;
+  }
+  else if (fade_type == FADE_MODE_IN0 || fade_type == FADE_MODE_IN || fade_type == FADE_MODE_IN2) {
+    Dissolve* d = new Dissolve(b, a, duration, fps, env);
+    d->SetFloatTwins(b32, nullptr);
+    return d;
+  }
   else {
-    /* IO In-Out */
-    AVSValue dissolve_args[] = { b, a, b, duration, fps };
-    return env->Invoke("Dissolve", AVSValue(dissolve_args, 5)).AsClip();
+    /* IO In-Out: Dissolve(b, a, b), the clips pairwise as Dissolve::Create */
+    Dissolve* d1 = new Dissolve(b, a, duration, fps, env);
+    d1->SetFloatTwins(b32, nullptr);
+    Dissolve* d2 = new Dissolve(d1, b, duration, fps, env);
+    d2->SetFloatTwins(nullptr, b32);
+    return d2;
   }
 }

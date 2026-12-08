@@ -9,7 +9,7 @@ For online documentation check https://avisynthplus.readthedocs.io/en/latest/
 Actual:
 https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/changelist377.html
 
-20261208 3.7.6.r5143 (pre 3.7.7)
+20261208 3.7.6.r5144 (pre 3.7.7)
 --------------------------------
 All changes since r5111, in short (details: "3.7.7 development" below):
 - Arrays passed to functions are no longer copied over and over: to a script function 13 whole-array copies per
@@ -84,6 +84,8 @@ All changes since r5111, in short (details: "3.7.7 development" below):
   11.9 -> 3.4 ms per frame; ConvertBackToYUY2 off the wrap (it calls ConvertToYUY2).
 - 16 bit float, step 23: Mask, ColorKeyMask, Subtract handle 16 bit float themselves (the same result as before).
 - Fix: ColorKeyMask, 32 bit float: everything darker than the key color was keyed (existed since r2487).
+- 16 bit float, step 24: Dissolve, FadeIn/Out/IO (all variants) handle 16 bit float themselves (the same result
+  as before). 4K 4:2:0: Dissolve 11.2 -> 5.0 ms per frame, FadeOut 7.1 -> 3.5 ms.
 - Blur, Sharpen, planar formats: both passes in one filter on strips of rows (the same output). 4K, one thread:
   2-2.5x quicker (4:2:0 8 bit 186 -> 450 fps, 16 bit 87 -> 178, 32 bit float 47 -> 108).
 - Blur, Sharpen, planar: AVX2 32 bit float, AVX-512 8-32 bit (float: FMA, 1 ulp). 4K 4:2:0, one thread, AVX2 / AVX-512:
@@ -915,6 +917,10 @@ Build environment:
 - 16 bit float, step 23: Mask, ColorKeyMask, Subtract off the float32 wrap: their 32 bit float code on rows
   widened by the F16C / NEON row converters, the result rounded once (ColorKeyMask: alpha 0 or kept as it is).
   Test: phase13.cpp.
+- 16 bit float, step 24: the Edit table off the float32 wrap. Dissolve: Merge's 16 bit float weighted merge.
+  Fade*: the color clip is also made in 32 bit float (BlankClip on a 32 bit float template, no source frame is
+  converted) and blended with the widened rows: the color rounded to 16 bit float would be 1 ULP off. FadeIO
+  builds its two Dissolves itself. Test: phase13.cpp.
 - Blur, Sharpen, planar 8-32 bit: one filter (AdjustFocusHV) instead of the vertical and the horizontal filter in a
   chain. Per plane and strip of rows the vertical pass runs in place in the output frame, then the horizontal one,
   while the strip is in the cache. Strip height as the horizontal resizer's: 3/4 of the L2 cache (AEP_CACHESIZE_L2)
