@@ -36,6 +36,9 @@
 #ifdef INTEL_INTRINSICS
 #include "intel/focus_sse.h"
 #include "intel/focus_avx2.h"
+#ifdef INTEL_INTRINSICS_AVX512
+#include "intel/focus_avx512.h"
+#endif
 #elif defined(NEON_INTRINSICS)
 #include "aarch64/focus_neon.h"
 #include "aarch64/focus_dp.h"
@@ -159,7 +162,10 @@ static void af_vertical_process(BYTE* line_buf, BYTE* dstp, size_t height, size_
 static void af_vertical_process_float(BYTE* line_buf, BYTE* dstp, size_t height, size_t pitch, size_t row_size, double amountd, IScriptEnvironment* env) {
     size_t width = row_size / sizeof(float);
 #ifdef INTEL_INTRINSICS
-    if ((env->GetCPUFlags() & CPUF_SSE2) && width >= 16) {
+    if (env->GetCPUFlags() & CPUF_AVX2) { // any width: 32 byte steps into the row padding
+        af_vertical_float_avx2(line_buf, dstp, (int)height, (int)pitch, (int)row_size, (float)amountd);
+    }
+    else if ((env->GetCPUFlags() & CPUF_SSE2) && width >= 16) {
         //pitch of aligned frames is always >= 16 so we'll just process some garbage if width is not mod16
         af_vertical_sse2_float(line_buf, dstp, (int)height, (int)pitch, (int)row_size, (float)amountd);
     } 
@@ -371,6 +377,20 @@ static void af_horizontal_planar_process(BYTE* q, int height, int pitch, int row
   int pixelsize, int bits_per_pixel, IScriptEnvironment* env)
 {
 #ifdef INTEL_INTRINSICS
+#ifdef INTEL_INTRINSICS_AVX512
+  // AVX-512: in place, any width, writes only inside the row
+  if ((env->GetCPUFlags() & CPUF_AVX512_BASE) == CPUF_AVX512_BASE) {
+    switch (pixelsize) {
+    case 1: af_horizontal_planar_avx512(q, height, pitch, row_size, half_amount); return;
+    case 2: af_horizontal_planar_uint16_t_avx512(q, height, pitch, row_size, half_amount, bits_per_pixel); return;
+    default: af_horizontal_planar_float_avx512(q, height, pitch, row_size, (float)amountd); return;
+    }
+  }
+#endif
+  if (pixelsize == 4 && (env->GetCPUFlags() & CPUF_AVX2)) { // any width
+    af_horizontal_planar_float_avx2(q, height, pitch, row_size, (float)amountd);
+    return;
+  }
   if (pixelsize == 1 && (env->GetCPUFlags() & CPUF_AVX2) && row_size > 32) {
     af_horizontal_planar_avx2(q, height, pitch, row_size, half_amount);
   }
@@ -566,6 +586,17 @@ PVideoFrame __stdcall AdjustFocusHV::GetFrame(int n, IScriptEnvironment* env)
       env->BitBlt(q, dst_pitch, srcp + (size_t)y0 * src_pitch, src_pitch, row_size, rows_in);
       if (doV) {
         memcpy(line_buf, srcp + (size_t)(y0 > 0 ? y0 - 1 : 0) * src_pitch, row_size);
+#ifdef INTEL_INTRINSICS_AVX512
+        // AVX-512: 64 byte steps, into the row padding of our own output frame (pitch: a multiple of 64)
+        if ((env->GetCPUFlags() & CPUF_AVX512_BASE) == CPUF_AVX512_BASE) {
+          switch (pixelsize) {
+          case 1: af_vertical_avx512(line_buf, q, rows_in, dst_pitch, row_size, half_amountV); break;
+          case 2: af_vertical_uint16_t_avx512(line_buf, q, rows_in, dst_pitch, row_size, half_amountV, bits_per_pixel); break;
+          default: af_vertical_float_avx512(line_buf, q, rows_in, dst_pitch, row_size, (float)amountV); break;
+          }
+        }
+        else
+#endif
         switch (pixelsize) {
         case 1: af_vertical_process<uint8_t>(line_buf, q, rows_in, dst_pitch, row_size, half_amountV, bits_per_pixel, env); break;
         case 2: af_vertical_process<uint16_t>(line_buf, q, rows_in, dst_pitch, row_size, half_amountV, bits_per_pixel, env); break;
@@ -627,6 +658,11 @@ PVideoFrame AdjustFocusHV::GetFrameHalf(PVideoFrame& src, PVideoFrame& dst, IScr
         widen(y0 + y, rows + (size_t)y * buf_pitch);
       if (doV) {
         widen(y0 > 0 ? y0 - 1 : 0, line_buf);
+#ifdef INTEL_INTRINSICS_AVX512
+        if ((env->GetCPUFlags() & CPUF_AVX512_BASE) == CPUF_AVX512_BASE) // own buffer, 64 byte aligned rows
+          af_vertical_float_avx512(line_buf, rows, rows_in, buf_pitch, (int)row_size, (float)amountV);
+        else
+#endif
         af_vertical_process_float(line_buf, rows, rows_in, buf_pitch, row_size, amountV, env);
       }
       if (doH)

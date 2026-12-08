@@ -622,6 +622,8 @@ Optimizations
   text, not on every frame over the full width. Same output; three Subtitles on 1080p YV12 0.44 -> 0.29 ms per frame.
 - Optimization: Blur, Sharpen on planar formats: the vertical and horizontal passes run in one filter on strips of
   rows that stay in the cache. Same output, 2-2.5x quicker (4K 4:2:0 8 bit, one thread: 186 -> 450 fps).
+- Optimization: Blur, Sharpen on planar formats: AVX2 32 bit float and AVX-512 8-32 bit code paths (float: FMA, up
+  to 1 ulp off the C output). 4K 4:2:0 32 bit float, one thread: 108 -> 133 (AVX2) / 150 fps (AVX-512).
 - Optimization: x86 SSE2 (no SSE4.1) emulation of unsigned 16 bit min/max (Limiter, Blur/Sharpen, 10-14 bit
   resizers) and the pack + clamp-to-limit in the MSVC SSE2 build of the C resizer: fewer instructions.
 - Optimization: planar YUV <-> RGB conversions, C path (aarch64, no SIMD), exact 16 bit integer calculation: int32

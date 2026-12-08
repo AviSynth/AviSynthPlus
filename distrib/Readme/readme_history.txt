@@ -9,7 +9,7 @@ For online documentation check https://avisynthplus.readthedocs.io/en/latest/
 Actual:
 https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/changelist377.html
 
-20261208 3.7.6.r5140 (pre 3.7.7)
+20261208 3.7.6.r5141 (pre 3.7.7)
 --------------------------------
 All changes since r5111, in short (details: "3.7.7 development" below):
 - Arrays passed to functions are no longer copied over and over: to a script function 13 whole-array copies per
@@ -82,6 +82,8 @@ All changes since r5111, in short (details: "3.7.7 development" below):
 - Fix: FlipVertical, FlipHorizontal on YA clips left the alpha plane uncopied (existed since 3.7.6).
 - Blur, Sharpen, planar formats: both passes in one filter on strips of rows (the same output). 4K, one thread:
   2-2.5x quicker (4:2:0 8 bit 186 -> 450 fps, 16 bit 87 -> 178, 32 bit float 47 -> 108).
+- Blur, Sharpen, planar: AVX2 32 bit float, AVX-512 8-32 bit (float: FMA, 1 ulp). 4K 4:2:0, one thread, AVX2 / AVX-512:
+  32 bit float 108 -> 133 / 150 fps, 16 bit float 125 -> 160 / 185, 16 bit 178 -> 183 / 205.
 - AvsPmod (Fast Clip, gispos, doom9 p=2053182): a clip made on one host thread while another host thread was inside
   a frame request got no frame caches: the refresh did not return for minutes and playback stayed slow. The
   per-call state is kept per OS thread now (existed since 3.6.0).
@@ -909,6 +911,11 @@ Build environment:
   over the source + output row bytes (512 KB L2, 4K: 51 rows of 8 bit luma, 12 of 32 bit float); 8-32 rows measured
   about the same, 64+ fall out of L2. Same output (old/new hashes, all formats and CPU levels); whole planes one
   after the other would give only 1.3x. Packed formats: as before.
+- Blur, Sharpen, planar: AVX2 kernels for 32 bit float (the 16 bit float buffer too; 8 and 16 bit had them),
+  AVX-512 (F+BW) kernels for 8, 16 bit and 32 bit float, both passes. The float kernels use FMA: up to 1 ulp
+  off the C / SSE2 output (speed about the same as separate multiply and add: memory bound). 8 bit stays at
+  ~450 fps (memory bound). Float horizontal: no C row end (masked last step; AVX2 and AVX-512 give the same
+  output), AVX-512 one load per 16 samples, neighbours by valignd (unaligned loads split cache lines).
 - C API loader moved from the installed headers to the FilterSDK/c_loader samples.
   Copy the chosen loader and avisynth_c_loader_common.h into your project.
   CMake location: share/doc/avisynth/examples/c_loader.

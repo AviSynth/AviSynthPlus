@@ -41,6 +41,9 @@ void af_horizontal_planar_uint16_t_avx2(BYTE* dstp, size_t height, size_t pitch,
 void af_horizontal_planar_avx2(BYTE* dstp, size_t height, size_t pitch, size_t width, size_t amount);
 void af_vertical_avx2(BYTE* line_buf, BYTE* dstp, int height, int pitch, int width, int amount);
 void af_vertical_uint16_t_avx2(BYTE* line_buf, BYTE* dstp, int height, int pitch, int row_size, int amount, int bits_per_pixel);
+// 32 bit float, not fused (the C / SSE2 output). Vertical: whole 32 byte steps; horizontal: any width.
+void af_vertical_float_avx2(BYTE* line_buf, BYTE* dstp, int height, int pitch, int row_size, float amount);
+void af_horizontal_planar_float_avx2(BYTE* dstp, size_t height, size_t pitch, size_t row_size, float amount);
 
 // TemporalSoften. Process only the mod32 bytes of rowsize, the caller handles the rest.
 template<bool maxThreshold>

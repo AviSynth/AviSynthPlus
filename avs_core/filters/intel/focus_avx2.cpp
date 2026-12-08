@@ -447,3 +447,61 @@ template void accumulate_line_16_avx2<false, false>(BYTE* c_plane, const BYTE** 
 template void accumulate_line_16_avx2<false, true>(BYTE* c_plane, const BYTE** planeP, int planes, size_t rowsize_mod32, int threshold, int bits_per_pixel);
 template void accumulate_line_16_avx2<true, false>(BYTE* c_plane, const BYTE** planeP, int planes, size_t rowsize_mod32, int threshold, int bits_per_pixel);
 template void accumulate_line_16_avx2<true, true>(BYTE* c_plane, const BYTE** planeP, int planes, size_t rowsize_mod32, int threshold, int bits_per_pixel);
+
+// -------------------------------------
+// Blur/Sharpen 32 bit float, AVX2
+// -------------------------------------
+
+// center * center_weight + (upper + lower) * outer_weight, as one FMA: may differ by 1 ulp from C / SSE2.
+static AVS_FORCEINLINE __m256 af_blend_float_avx2(__m256 upper, __m256 center, __m256 lower, __m256 center_weight, __m256 outer_weight) {
+  return _mm256_fmadd_ps(center, center_weight, _mm256_mul_ps(_mm256_add_ps(upper, lower), outer_weight));
+}
+
+// any row_size: works in whole 32 byte steps (writes up to 28 bytes into the padding, as the SSE2 version)
+void af_vertical_float_avx2(BYTE* line_buf, BYTE* dstp, int height, int pitch, int row_size, float amount) {
+  const __m256 cw = _mm256_set1_ps(amount);
+  const __m256 ow = _mm256_set1_ps((1.0f - amount) / 2.0f);
+  for (int y = 0; y < height - 1; ++y) {
+    for (int x = 0; x < row_size; x += 32) {
+      const __m256 upper = _mm256_loadu_ps(reinterpret_cast<const float*>(line_buf + x));
+      const __m256 center = _mm256_loadu_ps(reinterpret_cast<const float*>(dstp + x));
+      const __m256 lower = _mm256_loadu_ps(reinterpret_cast<const float*>(dstp + pitch + x));
+      _mm256_storeu_ps(reinterpret_cast<float*>(line_buf + x), center);
+      _mm256_storeu_ps(reinterpret_cast<float*>(dstp + x), af_blend_float_avx2(upper, center, lower, cw, ow));
+    }
+    dstp += pitch;
+  }
+  for (int x = 0; x < row_size; x += 32) { // last line: center instead of lower
+    const __m256 upper = _mm256_loadu_ps(reinterpret_cast<const float*>(line_buf + x));
+    const __m256 center = _mm256_loadu_ps(reinterpret_cast<const float*>(dstp + x));
+    _mm256_storeu_ps(reinterpret_cast<float*>(dstp + x), af_blend_float_avx2(upper, center, center, cw, ow));
+  }
+}
+
+// In place, any width, no C rest. right: unaligned load at x+1; left from the carried blocks (vperm2i128 +
+// vpalignr) instead of the x+7 load: 1.1x (both by shuffles: 0.93x). Rows end in a masked step: right of the
+// last sample is itself. Reads up to the next 32 bytes of the row padding.
+void af_horizontal_planar_float_avx2(BYTE* dstp8, size_t height, size_t pitch, size_t row_size, float amount) {
+  const __m256 cw = _mm256_set1_ps(amount);
+  const __m256 ow = _mm256_set1_ps((1.0f - amount) / 2.0f);
+  const __m256i iota = _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7);
+  const int width = (int)(row_size / sizeof(float));
+  for (size_t y = 0; y < height; ++y) {
+    float* dstp = reinterpret_cast<float*>(dstp8 + y * pitch);
+    __m256i c = _mm256_castps_si256(_mm256_loadu_ps(dstp));
+    __m256i prev = _mm256_broadcastd_epi32(_mm256_castsi256_si128(c)); // lane 7 = sample 0: left of x = 0 is itself
+    int x = 0;
+    for (; x + 8 < width; x += 8) {
+      const __m256 right = _mm256_loadu_ps(dstp + x + 1);
+      const __m256i next = _mm256_castps_si256(_mm256_loadu_ps(dstp + x + 8));
+      const __m256 left = _mm256_castsi256_ps(_mm256_alignr_epi8(c, _mm256_permute2x128_si256(prev, c, 0x21), 12));
+      _mm256_storeu_ps(dstp + x, af_blend_float_avx2(left, _mm256_castsi256_ps(c), right, cw, ow));
+      prev = c;
+      c = next;
+    }
+    const int n = width - x; // 1..8
+    const __m256 left = _mm256_castsi256_ps(_mm256_alignr_epi8(c, _mm256_permute2x128_si256(prev, c, 0x21), 12));
+    const __m256 right = _mm256_permutevar8x32_ps(_mm256_castsi256_ps(c), _mm256_min_epi32(_mm256_add_epi32(iota, _mm256_set1_epi32(1)), _mm256_set1_epi32(n - 1)));
+    _mm256_maskstore_ps(dstp + x, _mm256_cmpgt_epi32(_mm256_set1_epi32(n), iota), af_blend_float_avx2(left, _mm256_castsi256_ps(c), right, cw, ow));
+  }
+}
