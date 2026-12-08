@@ -38,8 +38,10 @@
 #include "intel/resize_sse.h"
 #endif
 #include "../core/internal.h"
+#include "../convert/convert_float16.h"
 #include <avs/alignment.h>
 #include <stdint.h>
+#include <algorithm>
 #include <type_traits>
 
 
@@ -141,10 +143,17 @@ VerticalReduceBy2::VerticalReduceBy2(PClip _child, IScriptEnvironment* env)
 }
 
 
+static void reduce_frame_half(const VideoInfo& vi, PVideoFrame& src, PVideoFrame& dst, bool doV, bool doH, IScriptEnvironment* env);
+
 PVideoFrame VerticalReduceBy2::GetFrame(int n, IScriptEnvironment* env) {
   PVideoFrame src = child->GetFrame(n, env);
   PVideoFrame dst = env->NewVideoFrameP(vi, &src);
   int pixelsize = vi.ComponentSize();
+
+  if (vi.IsFloat16()) {
+    reduce_frame_half(vi, src, dst, true, false, env);
+    return dst;
+  }
 
   if (vi.IsPlanar()) {
     int planesYUVA[4] = { PLANAR_Y, PLANAR_U, PLANAR_V, PLANAR_A };
@@ -202,35 +211,98 @@ HorizontalReduceBy2::HorizontalReduceBy2(PClip _child, IScriptEnvironment* env)
   }
 }
 
+// one row: dst_width output samples from 2 * dst_width source samples
 template<typename pixel_t>
-static void horizontal_reduce_core(PVideoFrame& dst, PVideoFrame& src, int plane) {
-
+static AVS_FORCEINLINE void horizontal_reduce_row(pixel_t* dstp, const pixel_t* srcp, int dst_width) {
   pixel_t rounding;
   if (!std::is_floating_point<pixel_t>::value)
     rounding = 1;
   else
     rounding = 0; // float: no rounding
 
-  const pixel_t* srcp = reinterpret_cast<const pixel_t*>(src->GetReadPtr(plane));
-  pixel_t* dstp = reinterpret_cast<pixel_t*>(dst->GetWritePtr(plane));
-  int src_gap = (src->GetPitch(plane) - src->GetRowSize(plane)) / sizeof(pixel_t);  //aka 'modulo' in VDub filter terminology
-  int dst_gap = (dst->GetPitch(plane) - dst->GetRowSize(plane)) / sizeof(pixel_t);
-  int yloops = dst->GetHeight(plane);
-  int xloops = dst->GetRowSize(plane) / sizeof(pixel_t) - 1;
-  for (int y = 0; y < yloops; y++) {
-    for (int x = 0; x < xloops; x++) {
-      *dstp = (srcp[0] + 2 * srcp[1] + srcp[2] + rounding * 2) / 4; // >> 2; float-friendly
-      dstp++;
-      srcp += 2;
+  const int xloops = dst_width - 1;
+  for (int x = 0; x < xloops; x++) {
+    *dstp = (srcp[0] + 2 * srcp[1] + srcp[2] + rounding * 2) / 4; // >> 2; float-friendly
+    dstp++;
+    srcp += 2;
+  }
+  *dstp = (srcp[0] + srcp[1] + rounding) / 2; // >> 1; float-friendly
+}
+
+template<typename pixel_t>
+static void horizontal_reduce_core(PVideoFrame& dst, PVideoFrame& src, int plane) {
+  const BYTE* srcp = src->GetReadPtr(plane);
+  BYTE* dstp = dst->GetWritePtr(plane);
+  const int src_pitch = src->GetPitch(plane);
+  const int dst_pitch = dst->GetPitch(plane);
+  const int dst_width = dst->GetRowSize(plane) / sizeof(pixel_t);
+  for (int y = 0; y < dst->GetHeight(plane); y++)
+    horizontal_reduce_row<pixel_t>(reinterpret_cast<pixel_t*>(dstp + (size_t)y * dst_pitch),
+      reinterpret_cast<const pixel_t*>(srcp + (size_t)y * src_pitch), dst_width);
+}
+
+// 16 bit float: strips of 16 output rows, the source rows widened to 32 bit float, the 32 bit float code on them
+// (vertical, horizontal, or both without rounding between them: ReduceBy2), rounded once: the float32 wrap's result
+static void reduce_plane_half(const BYTE* srcp, int src_pitch, int src_width, int src_height, BYTE* dstp, int dst_pitch,
+  bool doV, bool doH, IScriptEnvironment* env)
+{
+  constexpr int strip = 16;
+  const int dst_width = doH ? src_width / 2 : src_width;
+  const int dst_height = doV ? src_height / 2 : src_height;
+  // rows: 2 * strip + 2 source, strip + 1 vertical output, 1 horizontal output
+  constexpr int s_row = 0, m_row = 2 * strip + 2, d_row = 3 * strip + 3;
+  HalfRows rows(env, src_width, d_row + 1);
+  const int fpitch = (int)(rows.stride * sizeof(float));
+  for (int y0 = 0; y0 < dst_height; y0 += strip) {
+    const int k = std::min(strip, dst_height - y0);
+    if (doV) {
+      // not the last strip: one more output row (the last row formula, dropped), so the k rows get the formula of
+      // the whole plane; its source rows exist below the strip
+      const bool last = y0 + k == dst_height;
+      const int rows_in = last ? 2 * k : 2 * k + 2;
+      for (int i = 0; i < rows_in; i++)
+        rows.widen(s_row + i, srcp + (size_t)(2 * y0 + i) * src_pitch, src_width);
+      vertical_reduce_c<float>(reinterpret_cast<BYTE*>(rows.row(m_row)), reinterpret_cast<const BYTE*>(rows.row(s_row)),
+        fpitch, fpitch, (size_t)src_width * sizeof(float), last ? k : k + 1);
     }
-    *dstp = (srcp[0] + srcp[1] + rounding) / 2; // >> 1; float-friendly
-    dstp += dst_gap + 1;
-    srcp += src_gap + 2;
+    else {
+      for (int i = 0; i < k; i++)
+        rows.widen(m_row + i, srcp + (size_t)(y0 + i) * src_pitch, src_width);
+    }
+    for (int i = 0; i < k; i++) {
+      BYTE* d = dstp + (size_t)(y0 + i) * dst_pitch;
+      if (doH) {
+        horizontal_reduce_row<float>(rows.row(d_row), rows.row(m_row + i), dst_width);
+        rows.store(d_row, d, dst_width);
+      }
+      else
+        rows.store(m_row + i, d, dst_width);
+    }
+  }
+}
+
+static void reduce_frame_half(const VideoInfo& vi, PVideoFrame& src, PVideoFrame& dst, bool doV, bool doH, IScriptEnvironment* env)
+{
+  const int planesYUVA[4] = { PLANAR_Y, PLANAR_U, PLANAR_V, PLANAR_A };
+  const int planesYA[2] = { PLANAR_Y, PLANAR_A };
+  const int planesRGB[4] = { PLANAR_G, PLANAR_B, PLANAR_R, PLANAR_A };
+  const int* planes = vi.IsYA() ? planesYA : (vi.IsYUV() || vi.IsYUVA()) ? planesYUVA : planesRGB;
+  for (int p = 0; p < vi.NumComponents(); p++) {
+    const int plane = planes[p];
+    reduce_plane_half(src->GetReadPtr(plane), src->GetPitch(plane), src->GetRowSize(plane) / 2, src->GetHeight(plane),
+      dst->GetWritePtr(plane), dst->GetPitch(plane), doV, doH, env);
   }
 }
 
 PVideoFrame HorizontalReduceBy2::GetFrame(int n, IScriptEnvironment* env)
 {
+  if (vi.IsFloat16()) {
+    PVideoFrame src = (fused_source ? fused_source : child)->GetFrame(n, env);
+    PVideoFrame dst = env->NewVideoFrameP(vi, &src);
+    reduce_frame_half(vi, src, dst, !!fused_source, true, env);
+    return dst;
+  }
+
   PVideoFrame src = child->GetFrame(n, env);
   PVideoFrame dst = env->NewVideoFrameP(vi, &src);
   if (vi.IsPlanar()) {
@@ -394,7 +466,13 @@ PVideoFrame HorizontalReduceBy2::GetFrame(int n, IScriptEnvironment* env)
 
 AVSValue __cdecl Create_ReduceBy2(AVSValue args, void*, IScriptEnvironment* env)
 {
-  return new HorizontalReduceBy2(new VerticalReduceBy2(args[0].AsClip(), env), env);
+  PClip clip = args[0].AsClip();
+  if (clip->GetVideoInfo().IsFloat16()) {
+    HorizontalReduceBy2* h = new HorizontalReduceBy2(new VerticalReduceBy2(clip, env), env);
+    h->FuseVertical(clip);
+    return h;
+  }
+  return new HorizontalReduceBy2(new VerticalReduceBy2(clip, env), env);
 }
 
 

@@ -57,6 +57,8 @@ Changelog
 +-----------------+--------------------------------------------------------------------------+
 | Version         | Changes                                                                  |
 +=================+==========================================================================+
+| v3.7.7          | 16 bit float (half) support.                                             |
++-----------------+--------------------------------------------------------------------------+
 | v3.7.6          | Horizontal/VerticalReduceBy2: fixed a crash for 4:1:0 sources near the   |
 |                 | minimum reducible size (a chroma plane could underflow to a huge invalid |
 |                 | row count); also relaxed the overly conservative minimum-size check.     |

@@ -212,7 +212,7 @@ MultiOverlay::MultiOverlay(const std::vector<PClip>& child_array, const std::vec
   if(copy_paste_count * 2 != param_count && copy_paste_count * 6 != param_count)
     env->ThrowError("MultiOverlay: expected 2 or 6 values per source clip.");
 
-  const bool grey = vi.IsY();
+  const bool grey = vi.IsY() || vi.IsYA(); // no subsampled plane (YA: Y and alpha)
   const bool isRGBPfamily = vi.IsPlanarRGB() || vi.IsPlanarRGBA();
 
   const int shift_w = (vi.IsPlanar() && !grey && !isRGBPfamily) ? vi.GetPlaneWidthSubsampling(PLANAR_U) : 0;
@@ -309,8 +309,9 @@ PVideoFrame __stdcall MultiOverlay::GetFrame(int n, IScriptEnvironment* env)
       const int src_pitch = src->GetPitch(plane);
 
       // packed RGB a Y and all 0th plane is not subsampled.
-      const int shift_w = p == 0 ? 0 : vi.GetPlaneWidthSubsampling(plane);
-      const int shift_h = p == 0 ? 0 : vi.GetPlaneHeightSubsampling(plane);
+      // alpha is not subsampled (and for YA the subsampling query throws)
+      const int shift_w = (p == 0 || plane == PLANAR_A) ? 0 : vi.GetPlaneWidthSubsampling(plane);
+      const int shift_h = (p == 0 || plane == PLANAR_A) ? 0 : vi.GetPlaneHeightSubsampling(plane);
 
       int target_x = positions[(i - 1) * params_per_clip + 0] >> shift_w;
       int target_y = positions[(i - 1) * params_per_clip + 1] >> shift_h;

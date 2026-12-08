@@ -9,7 +9,7 @@ For online documentation check https://avisynthplus.readthedocs.io/en/latest/
 Actual:
 https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/changelist377.html
 
-20261208 3.7.6.r5144 (pre 3.7.7)
+20261208 3.7.6.r5145 (pre 3.7.7)
 --------------------------------
 All changes since r5111, in short (details: "3.7.7 development" below):
 - Arrays passed to functions are no longer copied over and over: to a script function 13 whole-array copies per
@@ -86,6 +86,9 @@ All changes since r5111, in short (details: "3.7.7 development" below):
 - Fix: ColorKeyMask, 32 bit float: everything darker than the key color was keyed (existed since r2487).
 - 16 bit float, step 24: Dissolve, FadeIn/Out/IO (all variants) handle 16 bit float themselves (the same result
   as before). 4K 4:2:0: Dissolve 11.2 -> 5.0 ms per frame, FadeOut 7.1 -> 3.5 ms.
+- 16 bit float, step 25: ReduceBy2 (all 3), MultiOverlay, SkewRows handle 16 bit float themselves. 4K 4:2:0:
+  ReduceBy2 5.5 -> 2.6 ms per frame.
+- Fix: MultiOverlay on YA clips stopped with an error (existed since 3.7.4).
 - Blur, Sharpen, planar formats: both passes in one filter on strips of rows (the same output). 4K, one thread:
   2-2.5x quicker (4:2:0 8 bit 186 -> 450 fps, 16 bit 87 -> 178, 32 bit float 47 -> 108).
 - Blur, Sharpen, planar: AVX2 32 bit float, AVX-512 8-32 bit (float: FMA, 1 ulp). 4K 4:2:0, one thread, AVX2 / AVX-512:
@@ -921,6 +924,11 @@ Build environment:
   Fade*: the color clip is also made in 32 bit float (BlankClip on a 32 bit float template, no source frame is
   converted) and blended with the widened rows: the color rounded to 16 bit float would be 1 ULP off. FadeIO
   builds its two Dissolves itself. Test: phase13.cpp.
+- 16 bit float, step 25: the Resize (ReduceBy2), Combine (MultiOverlay) and Misc tables off the float32 wrap.
+  ReduceBy2 family: strips of 16 output rows widened to 32 bit float, the float code, one rounding; ReduceBy2 (a
+  vertical and a horizontal filter) runs both passes in its horizontal filter, as under the wrap. MultiOverlay,
+  SkewRows: move bytes (SkewRows' tail fill: byte 128, as for every format). FixLuminance,
+  FixBrokenChromaUpsampling, PeculiarBlend: YUY2 only. Test: phase13.cpp.
 - Blur, Sharpen, planar 8-32 bit: one filter (AdjustFocusHV) instead of the vertical and the horizontal filter in a
   chain. Per plane and strip of rows the vertical pass runs in place in the output frame, then the horizontal one,
   while the strip is in the cache. Strip height as the horizontal resizer's: 3/4 of the L2 cache (AEP_CACHESIZE_L2)
@@ -980,6 +988,9 @@ Bugfixes, bugs in normal use:
 - Fix: ColorKeyMask, 32 bit float (and 16 bit float): a pixel was keyed when each component was at most the key
   color + tolerance, any amount below the key color passed. IsCloseFloat was the unsigned IsClose trick
   (a - b + t <= 2t), which in float has no lower bound; now |a - b| <= t. Existed since r2487.
+- Fix: MultiOverlay on Y+Alpha (YA) clips: "GetPlaneWidthSubsampling not available on Y or YA pixel type". The
+  constructor took YA for a subsampled format, and GetFrame asked the subsampling of its alpha plane. Existed
+  since 3.7.4.
 - Fix: two host threads using one environment at the same time shared their call stack state. The per-thread data
   (ScriptEnvironmentTLS) exists only for AviSynth's own threads (Prefetch workers); threads started by the host
   had none and all used the core's copy:

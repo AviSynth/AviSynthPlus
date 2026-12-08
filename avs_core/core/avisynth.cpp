@@ -286,6 +286,9 @@ static const struct { const AVSFunction* table; Float16WrapMode mode; } float16_
                                                      // Mask, ColorKeyMask, Subtract: 32 bit float code on widened rows
   { Text_filters, Float16WrapMode::None },           // Text, Subtitle, Show*, Info: text rectangle only; ShowCRC32: CRC of the 16 bit float bytes; Compare: no float
   { Transform_filters, Float16WrapMode::None },      // Flip*, Crop: move bytes; AddBorders, Letterbox: 16 bit float fill (r=: the resizers)
+  { Combine_filters, Float16WrapMode::None },        // Stack*, ShowFiveVersions, MultiOverlay: move bytes; Animate, ApplyRange: call by name
+  { Resize_filters, Float16WrapMode::None },         // ReduceBy2 (all 3): 32 bit float code on widened rows, one rounding
+  { Misc_filters, Float16WrapMode::None },           // SkewRows: moves bytes (fill: byte 128); the others: YUY2 only
   { Edit_filters, Float16WrapMode::None },           // Trim, Splice, Loop...: move frames; Dissolve, Fade*: 16 bit float weighted merge
   { Focus_filters, Float16WrapMode::None },          // Blur, Sharpen, TemporalSoften: 32 bit float code on widened rows; SpatialSoften: YUY2 only
 };
@@ -293,9 +296,6 @@ static const struct { const AVSFunction* table; Float16WrapMode mode; } float16_
 struct Float16NameMode { const char* name; Float16WrapMode mode; };
 static const Float16NameMode float16_name_modes[] = {
   // only move bytes, in tables that compute pixels otherwise
-  { "StackVertical", Float16WrapMode::None }, { "StackHorizontal", Float16WrapMode::None },
-  { "ShowFiveVersions", Float16WrapMode::None },
-  { "Animate", Float16WrapMode::None }, { "ApplyRange", Float16WrapMode::None }, // call filters by name
   { "RemoveAlphaPlane", Float16WrapMode::None },
   // frame properties: no pixel work
   { "propGetAny", Float16WrapMode::None }, { "propGetInt", Float16WrapMode::None },

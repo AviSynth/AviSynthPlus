@@ -269,6 +269,8 @@ Bugs in normal use
   Existed since 3.7.6 (new YA formats).
 - Fix: ColorKeyMask, 32 bit float: every color darker than the key color was keyed (only the upper side of the
   tolerance was checked). Existed since r2487.
+- Fix: MultiOverlay on Y+Alpha (YA) clips stopped with an error ("GetPlaneWidthSubsampling not available").
+  Existed since 3.7.4.
 - Fix: a clip made on one host thread while another host thread was inside a frame request (AvsPmod editing a
   script while a frame was still being drawn) got no frame caches at all: the frames read by its filter
   constructors were recalculated over and over, the refresh did not return for minutes, and playback stayed slow

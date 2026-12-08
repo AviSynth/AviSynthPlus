@@ -82,10 +82,14 @@ public:
   static AVSValue __cdecl Create(AVSValue args, void*, IScriptEnvironment* env) {
     return new HorizontalReduceBy2(args[0].AsClip(), env);
   }
+  // 16 bit float ReduceBy2: both passes here from the source clip (the child: its VerticalReduceBy2, for the
+  // checks and the format), 32 bit float between them as the float32 wrap did
+  void FuseVertical(PClip _source) { fused_source = _source; }
 
 private:
   int source_width;
   int pixelsize;
+  PClip fused_source;
 };
 
 
