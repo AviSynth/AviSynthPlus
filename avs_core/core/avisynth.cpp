@@ -289,6 +289,7 @@ static const struct { const AVSFunction* table; Float16WrapMode mode; } float16_
   { Combine_filters, Float16WrapMode::None },        // Stack*, ShowFiveVersions, MultiOverlay: move bytes; Animate, ApplyRange: call by name
   { Resize_filters, Float16WrapMode::None },         // ReduceBy2 (all 3): 32 bit float code on widened rows, one rounding
   { Misc_filters, Float16WrapMode::None },           // SkewRows: moves bytes (fill: byte 128); the others: YUY2 only
+  { Convolution_filters, Float16WrapMode::None },    // GeneralConvolution: 32 bit float code on a ring of widened rows
   { Edit_filters, Float16WrapMode::None },           // Trim, Splice, Loop...: move frames; Dissolve, Fade*: 16 bit float weighted merge
   { Focus_filters, Float16WrapMode::None },          // Blur, Sharpen, TemporalSoften: 32 bit float code on widened rows; SpatialSoften: YUY2 only
 };

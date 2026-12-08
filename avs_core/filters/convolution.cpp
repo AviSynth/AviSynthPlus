@@ -35,6 +35,7 @@
 
 #include <cstdint>
 #include <cstdlib>
+#include <algorithm>
 #include <cmath>
 
 // Avisynth filter: general convolution
@@ -44,6 +45,7 @@
 
 #include "convolution.h"
 #include "../core/internal.h"
+#include "../convert/convert_float16.h"
 #include "../core/strings.h"
 
 #include <regex>
@@ -229,6 +231,93 @@ template void do_conv_integer<uint16_t, 5, int64_t>(BYTE* dstp8, int dst_pitch, 
 template void do_conv_integer<uint16_t, 7, int64_t>(BYTE* dstp8, int dst_pitch, const BYTE *srcp8, int src_pitch, int width, int height, const int *matrix, int iCountDiv, int iBias, int bits_per_pixel);
 template void do_conv_integer<uint16_t, 9, int64_t>(BYTE* dstp8, int dst_pitch, const BYTE *srcp8, int src_pitch, int width, int height, const int *matrix, int iCountDiv, int iBias, int bits_per_pixel);
 
+// one output row from matrix_size source line pointers (edge rows already clamped by the caller)
+template<int matrix_size>
+static AVS_FORCEINLINE void conv_row_float(float* dstp, const float* const* src_current_lineptrs, int width, const float* matrix,
+  float fCountDiv, float fBias)
+{
+  constexpr int limit = (matrix_size - 1) / 2; // +-1, +-2, +-3
+  int x = 0;
+  // left area: check valid x
+  for (; x < limit; x++)
+  {
+    float sum = 0.0f;
+    const float *current_matrix = matrix + limit; // center of the matrix line
+    for (int yy = 0; yy < matrix_size; yy++) { // 0..limit * 2 + 1
+      const float *current_line = src_current_lineptrs[yy];
+      for (int xx = -limit; xx <= limit; xx++) {
+        int current_x = x + xx;
+        if (current_x < 0) current_x = 0;
+        else if (current_x >= width) current_x = width - 1;
+        const float current_pixel = current_line[current_x];
+        const float current_weight = current_matrix[xx];
+        sum += current_pixel * current_weight;
+      }
+      current_matrix += matrix_size; // next matrix line
+    }
+    float result = sum * fCountDiv + fBias;
+    dstp[x] = result; // no clipping for float
+  }
+  // middle area: no x check: fast!
+  for (; x < width - limit; x++) {
+    float sum = 0.0f;
+    const float *current_matrix = matrix + limit; // center of the matrix line
+    for (int yy = 0; yy < matrix_size; yy++) { // 0..limit * 2 + 1
+      const float *current_line = src_current_lineptrs[yy];
+      // compilers are smart nowadays but let's help them
+      if constexpr (matrix_size == 3) {
+        sum +=
+          current_line[x - 1] * current_matrix[-1] +
+          current_line[x + 0] * current_matrix[0] +
+          current_line[x + 1] * current_matrix[1];
+      }
+      else if constexpr (matrix_size == 5) {
+        sum +=
+          current_line[x - 2] * current_matrix[-2] +
+          current_line[x - 1] * current_matrix[-1] +
+          current_line[x + 0] * current_matrix[0] +
+          current_line[x + 1] * current_matrix[1] +
+          current_line[x + 2] * current_matrix[2];
+      }
+      else {
+        // surprise: even MSVC unrolls this loop for 7 and 9
+        for (int xx = -limit; xx <= limit; xx++) {
+          int current_x = x + xx;
+          // no checking!
+          /*if (current_x < 0) current_x = 0;
+          else if (current_x >= width) current_x = width - 1;*/
+          const float current_pixel = current_line[current_x];
+          const float current_weight = current_matrix[xx];
+          sum += current_pixel * current_weight;
+        }
+      }
+      current_matrix += matrix_size; // next matrix line
+    }
+    float result = sum * fCountDiv + fBias;
+    dstp[x] = result; // no clipping for float
+  }
+  // right area: check valid x
+  for (; x < width; x++)
+  {
+    float sum = 0.0f;
+    const float *current_matrix = matrix + limit; // center of the matrix line
+    for (int yy = 0; yy < matrix_size; yy++) { // 0..limit * 2 + 1
+      const float *current_line = src_current_lineptrs[yy];
+      for (int xx = -limit; xx <= limit; xx++) {
+        int current_x = x + xx;
+        if (current_x < 0) current_x = 0;
+        else if (current_x >= width) current_x = width - 1;
+        const float current_pixel = current_line[current_x];
+        const float current_weight = current_matrix[xx];
+        sum += current_pixel * current_weight;
+      }
+      current_matrix += matrix_size; // next matrix line
+    }
+    float result = sum * fCountDiv + fBias;
+    dstp[x] = result; // no clipping for float
+  }
+}
+
 template<int matrix_size>
 static void do_conv_float(BYTE* dstp8, int dst_pitch, const BYTE *srcp8, int src_pitch, int width, int height, const float *matrix, float fCountDiv, float fBias)
 {
@@ -239,108 +328,37 @@ static void do_conv_float(BYTE* dstp8, int dst_pitch, const BYTE *srcp8, int src
 
   constexpr int limit = (matrix_size - 1) / 2; // +-1, +-2, +-3
 
-  std::vector<const float*> src_lineptrs;
-  src_lineptrs.resize(limit + height + limit);
-
-  // prefill line pointers
-  for (int y = -limit; y < height + limit; y++)
-  {
-    if (y < 0)
-      src_lineptrs[y + limit] = srcp + src_pitch * 0;
-    else if (y < height)
-      src_lineptrs[y + limit] = srcp + src_pitch * y;
-    else
-      src_lineptrs[y + limit] = srcp + src_pitch * (height - 1);
-  }
-
   std::vector<const float *> src_current_lineptrs(matrix_size); // +/-limit => 2*limit + 1
 
   for (int y = 0; y < height; ++y) {
-    // prefill current vertical line pointers
-    for (int yy = -limit; yy <= limit; yy++) {
-      src_current_lineptrs[yy + limit] = src_lineptrs[limit + (y + yy)];
-    }
-    int x = 0;
-    // left area: check valid x
-    for (; x < limit; x++)
-    {
-      float sum = 0.0f;
-      const float *current_matrix = matrix + limit; // center of the matrix line
-      for (int yy = 0; yy < matrix_size; yy++) { // 0..limit * 2 + 1
-        const float *current_line = src_current_lineptrs[yy];
-        for (int xx = -limit; xx <= limit; xx++) {
-          int current_x = x + xx;
-          if (current_x < 0) current_x = 0;
-          else if (current_x >= width) current_x = width - 1;
-          const float current_pixel = current_line[current_x];
-          const float current_weight = current_matrix[xx];
-          sum += current_pixel * current_weight;
-        }
-        current_matrix += matrix_size; // next matrix line
-      }
-      float result = sum * fCountDiv + fBias;
-      dstp[x] = result; // no clipping for float
-    }
-    // middle area: no x check: fast!
-    for (; x < width - limit; x++) {
-      float sum = 0.0f;
-      const float *current_matrix = matrix + limit; // center of the matrix line
-      for (int yy = 0; yy < matrix_size; yy++) { // 0..limit * 2 + 1
-        const float *current_line = src_current_lineptrs[yy];
-        // compilers are smart nowadays but let's help them
-        if constexpr (matrix_size == 3) {
-          sum +=
-            current_line[x - 1] * current_matrix[-1] +
-            current_line[x + 0] * current_matrix[0] +
-            current_line[x + 1] * current_matrix[1];
-        }
-        else if constexpr (matrix_size == 5) {
-          sum +=
-            current_line[x - 2] * current_matrix[-2] +
-            current_line[x - 1] * current_matrix[-1] +
-            current_line[x + 0] * current_matrix[0] +
-            current_line[x + 1] * current_matrix[1] +
-            current_line[x + 2] * current_matrix[2];
-        }
-        else {
-          // surprise: even MSVC unrolls this loop for 7 and 9
-          for (int xx = -limit; xx <= limit; xx++) {
-            int current_x = x + xx;
-            // no checking!
-            /*if (current_x < 0) current_x = 0;
-            else if (current_x >= width) current_x = width - 1;*/
-            const float current_pixel = current_line[current_x];
-            const float current_weight = current_matrix[xx];
-            sum += current_pixel * current_weight;
-          }
-        }
-        current_matrix += matrix_size; // next matrix line
-      }
-      float result = sum * fCountDiv + fBias;
-      dstp[x] = result; // no clipping for float
-    }
-    // right area: check valid x
-    for (; x < width; x++)
-    {
-      float sum = 0.0f;
-      const float *current_matrix = matrix + limit; // center of the matrix line
-      for (int yy = 0; yy < matrix_size; yy++) { // 0..limit * 2 + 1
-        const float *current_line = src_current_lineptrs[yy];
-        for (int xx = -limit; xx <= limit; xx++) {
-          int current_x = x + xx;
-          if (current_x < 0) current_x = 0;
-          else if (current_x >= width) current_x = width - 1;
-          const float current_pixel = current_line[current_x];
-          const float current_weight = current_matrix[xx];
-          sum += current_pixel * current_weight;
-        }
-        current_matrix += matrix_size; // next matrix line
-      }
-      float result = sum * fCountDiv + fBias;
-      dstp[x] = result; // no clipping for float
-    }
+    // current vertical line pointers, the edge rows repeated
+    for (int yy = -limit; yy <= limit; yy++)
+      src_current_lineptrs[yy + limit] = srcp + (size_t)src_pitch * std::min(std::max(y + yy, 0), height - 1);
+    conv_row_float<matrix_size>(dstp, src_current_lineptrs.data(), width, matrix, fCountDiv, fBias);
     dstp += dst_pitch;
-    srcp += src_pitch;
+  }
+}
+
+// 16 bit float: the source rows widened to 32 bit float into a ring of matrix_size rows, the 32 bit float row code
+// on them, each output row rounded once: the float32 wrap's result
+template<int matrix_size>
+static void do_conv_float16(BYTE* dstp, int dst_pitch, const BYTE* srcp, int src_pitch, int width, int height, const float* matrix,
+  float fCountDiv, float fBias, IScriptEnvironment* env)
+{
+  constexpr int limit = (matrix_size - 1) / 2;
+  HalfRows rows(env, width, matrix_size + 1); // the ring, the output row
+  const float* lineptrs[matrix_size];
+  int widened = -1; // the last source row widened (in order, row r in ring slot r % matrix_size)
+  for (int y = 0; y < height; ++y) {
+    const int last_needed = std::min(y + limit, height - 1);
+    while (widened < last_needed) {
+      ++widened;
+      rows.widen(widened % matrix_size, srcp + (size_t)widened * src_pitch, width);
+    }
+    for (int yy = -limit; yy <= limit; yy++)
+      lineptrs[yy + limit] = rows.row(std::min(std::max(y + yy, 0), height - 1) % matrix_size);
+    conv_row_float<matrix_size>(rows.row(matrix_size), lineptrs, width, matrix, fCountDiv, fBias);
+    rows.store(matrix_size, dstp + (size_t)y * dst_pitch, width);
   }
 }
 
@@ -363,9 +381,10 @@ GeneralConvolution::GeneralConvolution(PClip _child, double _divisor, float _nBi
     _env->ThrowError("GeneralConvolution requires RGB (planar or packed), greyscale or YUV(A) input");
   if (divisor == 0.0)
     _env->ThrowError("GeneralConvolution: divisor cannot be zero");
-  setMatrix(_matrix, vi.BitsPerComponent() < 32, _env); // float: todo
+  const bool is_float = vi.BitsPerComponent() == 32 || vi.IsFloat16(); // 16 bit float: the 32 bit float matrix and code
+  setMatrix(_matrix, !is_float, _env);
 
-  if (vi.BitsPerComponent() <= 16) {
+  if (!is_float) {
     // precompute divisor
     int iCountT;
     if (autoscale) {
@@ -451,14 +470,22 @@ GeneralConvolution::GeneralConvolution(PClip _child, double _divisor, float _nBi
 
     fCountDiv = (float)(1.0f / (fCountT == 0 ? divisor : fCountT * divisor));
 
-    if (nSize == 3 * 3)
+    if (nSize == 3 * 3) {
       FconversionFnPtr = do_conv_float<3>;
-    else if (nSize == 5 * 5)
+      F16conversionFnPtr = do_conv_float16<3>;
+    }
+    else if (nSize == 5 * 5) {
       FconversionFnPtr = do_conv_float<5>;
-    else if (nSize == 7 * 7)
+      F16conversionFnPtr = do_conv_float16<5>;
+    }
+    else if (nSize == 7 * 7) {
       FconversionFnPtr = do_conv_float<7>;
-    else if (nSize == 9 * 9)
+      F16conversionFnPtr = do_conv_float16<7>;
+    }
+    else if (nSize == 9 * 9) {
       FconversionFnPtr = do_conv_float<9>;
+      F16conversionFnPtr = do_conv_float16<9>;
+    }
   }
 }
 
@@ -602,7 +629,9 @@ PVideoFrame __stdcall GeneralConvolution::GetFrame(int n, IScriptEnvironment* en
       height >>= vi.GetPlaneHeightSubsampling(plane);
     }
 
-    if(vi.BitsPerComponent() <= 16)
+    if (vi.IsFloat16())
+      F16conversionFnPtr(dst->GetWritePtr(plane), dst->GetPitch(plane), src->GetReadPtr(plane), src->GetPitch(plane), width, height, matrixf, fCountDiv, fBias, env);
+    else if (vi.BitsPerComponent() <= 16)
       conversionFnPtr(dst->GetWritePtr(plane), dst->GetPitch(plane), src->GetReadPtr(plane), src->GetPitch(plane), width, height, matrix, iCountDiv, nBias, vi.BitsPerComponent());
     else
       FconversionFnPtr(dst->GetWritePtr(plane), dst->GetPitch(plane), src->GetReadPtr(plane), src->GetPitch(plane), width, height, matrixf, fCountDiv, fBias);

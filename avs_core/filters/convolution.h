@@ -56,6 +56,7 @@ class GeneralConvolution : public GenericVideoFilter
 {
   using do_conv_int_t = void(BYTE* dstp8, int dst_pitch, const BYTE *srcp8, int src_pitch, int width, int height, const int *matrix, int iCountDiv, int iBias, int bits_per_pixel);
   using do_conv_float_t = void(BYTE* dstp8, int dst_pitch, const BYTE *srcp8, int src_pitch, int width, int height, const float *matrix, float fCountDiv, float fBias);
+  using do_conv_float16_t = void(BYTE* dstp, int dst_pitch, const BYTE* srcp, int src_pitch, int width, int height, const float* matrix, float fCountDiv, float fBias, IScriptEnvironment* env);
 
 public:
     GeneralConvolution(PClip _child, double _divisor, float _nBias, const char * _matrix, bool _autoscale, bool _luma, bool _chroma, bool _alpha, IScriptEnvironment* _env);
@@ -92,8 +93,9 @@ private:
     int iWeightSumPositives;
     int iWeightSumNegatives;
 
-    do_conv_int_t *conversionFnPtr;
-    do_conv_float_t *FconversionFnPtr;
+    do_conv_int_t *conversionFnPtr = nullptr;
+    do_conv_float_t *FconversionFnPtr = nullptr;
+    do_conv_float16_t *F16conversionFnPtr = nullptr;
 
 };
 

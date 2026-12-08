@@ -9,7 +9,7 @@ For online documentation check https://avisynthplus.readthedocs.io/en/latest/
 Actual:
 https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/changelist377.html
 
-20261208 3.7.6.r5145 (pre 3.7.7)
+20261208 3.7.6.r5146 (pre 3.7.7)
 --------------------------------
 All changes since r5111, in short (details: "3.7.7 development" below):
 - Arrays passed to functions are no longer copied over and over: to a script function 13 whole-array copies per
@@ -89,6 +89,8 @@ All changes since r5111, in short (details: "3.7.7 development" below):
 - 16 bit float, step 25: ReduceBy2 (all 3), MultiOverlay, SkewRows handle 16 bit float themselves. 4K 4:2:0:
   ReduceBy2 5.5 -> 2.6 ms per frame.
 - Fix: MultiOverlay on YA clips stopped with an error (existed since 3.7.4).
+- 16 bit float, step 26: GeneralConvolution handles 16 bit float itself (the same result as before). 4K 4:2:0,
+  luma: 3x3 13.7 -> 10.0 ms per frame, 5x5 22.9 -> 19.2 ms.
 - Blur, Sharpen, planar formats: both passes in one filter on strips of rows (the same output). 4K, one thread:
   2-2.5x quicker (4:2:0 8 bit 186 -> 450 fps, 16 bit 87 -> 178, 32 bit float 47 -> 108).
 - Blur, Sharpen, planar: AVX2 32 bit float, AVX-512 8-32 bit (float: FMA, 1 ulp). 4K 4:2:0, one thread, AVX2 / AVX-512:
@@ -929,6 +931,9 @@ Build environment:
   vertical and a horizontal filter) runs both passes in its horizontal filter, as under the wrap. MultiOverlay,
   SkewRows: move bytes (SkewRows' tail fill: byte 128, as for every format). FixLuminance,
   FixBrokenChromaUpsampling, PeculiarBlend: YUY2 only. Test: phase13.cpp.
+- 16 bit float, step 26: the Convolution table off the float32 wrap. GeneralConvolution: its 32 bit float code
+  on a ring of matrix size rows widened to 32 bit float, one rounding per output row. (Without the wrap a 16 bit
+  float clip would have taken the integer path by its bit depth.) Test: phase13.cpp.
 - Blur, Sharpen, planar 8-32 bit: one filter (AdjustFocusHV) instead of the vertical and the horizontal filter in a
   chain. Per plane and strip of rows the vertical pass runs in place in the output frame, then the horizontal one,
   while the strip is in the cache. Strip height as the horizontal resizer's: 3/4 of the L2 cache (AEP_CACHESIZE_L2)
