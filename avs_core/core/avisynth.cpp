@@ -284,13 +284,12 @@ static const struct { const AVSFunction* table; Float16WrapMode mode; } float16_
   { Greyscale_filters, Float16WrapMode::None },      // Greyscale: YUV per plane tables, RGB the wrap's steps inside
   { Layer_filters, Float16WrapMode::None },          // Layer: window only; ResetMask, Invert: tables; MergeRGB, Show*: copy
   { Text_filters, Float16WrapMode::None },           // Text, Subtitle, Show*, Info: text rectangle only; ShowCRC32: CRC of the 16 bit float bytes; Compare: no float
+  { Transform_filters, Float16WrapMode::None },      // Flip*, Crop: move bytes; AddBorders, Letterbox: 16 bit float fill (r=: the resizers)
 };
 
 struct Float16NameMode { const char* name; Float16WrapMode mode; };
 static const Float16NameMode float16_name_modes[] = {
   // only move bytes, in tables that compute pixels otherwise
-  { "FlipVertical", Float16WrapMode::None }, { "FlipHorizontal", Float16WrapMode::None },
-  { "Crop", Float16WrapMode::None }, { "CropBottom", Float16WrapMode::None },
   { "StackVertical", Float16WrapMode::None }, { "StackHorizontal", Float16WrapMode::None },
   { "ShowFiveVersions", Float16WrapMode::None },
   { "Animate", Float16WrapMode::None }, { "ApplyRange", Float16WrapMode::None }, // call filters by name

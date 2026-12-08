@@ -9,7 +9,7 @@ For online documentation check https://avisynthplus.readthedocs.io/en/latest/
 Actual:
 https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/changelist377.html
 
-20261207 3.7.6.r5136 (pre 3.7.7)
+20261207 3.7.6.r5137 (pre 3.7.7)
 --------------------------------
 All changes since r5111, in short (details: "3.7.7 development" below):
 - Arrays passed to functions are no longer copied over and over: to a script function 13 whole-array copies per
@@ -74,6 +74,7 @@ All changes since r5111, in short (details: "3.7.7 development" below):
   same result, 4-7x quicker); Info shows the 16 bit float format; ShowCRC32 checksums the 16 bit float bytes.
 - 16 bit float, step 17: AddAlphaPlane handles 16 bit float itself (the same result as before).
 - 16 bit float, step 18: Bob handles 16 bit float itself (its resizers load and store 16 bit float).
+- 16 bit float, step 19: AddBorders, LetterBox handle 16 bit float themselves (the same result as before).
 - AvsPmod (Fast Clip, gispos, doom9 p=2053182): a clip made on one host thread while another host thread was inside
   a frame request got no frame caches: the refresh did not return for minutes and playback stayed slow. The
   per-call state is kept per OS thread now (existed since 3.6.0).
@@ -884,6 +885,9 @@ Build environment:
   Test: helper/float16/phase10.cpp.
 - 16 bit float, step 18: Bob off the float32 wrap: its two vertical resizers are the native 16 bit float ones.
   RemoveAlphaPlane was already native (pixel_type keeps the sample type). Tests: phase6.cpp, phase10.cpp.
+- 16 bit float, step 19: AddBorders, LetterBox off the float32 wrap (the Transform table is native now): the
+  border is the 16 bit float code of the 32 bit float color. With r= the blur still runs on a 32 bit float copy,
+  since a 16 bit float border cannot hold the exact color it starts from. Test: phase6.cpp.
 - C API loader moved from the installed headers to the FilterSDK/c_loader samples.
   Copy the chosen loader and avisynth_c_loader_common.h into your project.
   CMake location: share/doc/avisynth/examples/c_loader.

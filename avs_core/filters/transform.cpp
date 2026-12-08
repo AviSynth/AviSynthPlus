@@ -41,6 +41,8 @@
 #include "resample_functions.h"
 #include "../convert/convert_planar.h"
 #include "combine.h"
+#include "../core/float16.h"
+#include "../core/float16_pointwise.h"
 #include <vector>
 #include <cmath>
 
@@ -459,7 +461,7 @@ static inline pixel_t GetHbdColorFromByte(uint8_t color, bool fullscale, int bit
 }
 
 template<typename pixel_t>
-static void addborders_planar(PVideoFrame &dst, PVideoFrame &src, VideoInfo &vi, int top, int bot, int left, int right, int color, bool isYUV, bool force_color_as_yuv, int bits_per_pixel)
+static void addborders_planar(PVideoFrame &dst, PVideoFrame &src, VideoInfo &vi, int top, int bot, int left, int right, int color, bool isYUV, bool force_color_as_yuv, int bits_per_pixel, bool is_half = false)
 {
   const unsigned int colr = isYUV && !force_color_as_yuv ? RGB2YUV_Rec601(color) : color;
   const unsigned char YBlack=(unsigned char)((colr >> 16) & 0xff);
@@ -495,8 +497,17 @@ static void addborders_planar(PVideoFrame &dst, PVideoFrame &src, VideoInfo &vi,
     const bool chroma = plane == PLANAR_U || plane == PLANAR_V;
 
     // float alpha is full range. For integers alpha is still a shift here.
-    const bool fullscale = !isYUV || (sizeof(pixel_t) == 4 && plane == PLANAR_A);
-    pixel_t current_color = GetHbdColorFromByte<pixel_t>(colors[p], fullscale, bits_per_pixel, chroma);
+    const bool fullscale = !isYUV || ((sizeof(pixel_t) == 4 || is_half) && plane == PLANAR_A);
+    pixel_t current_color;
+    if constexpr (sizeof(pixel_t) == 2) {
+      // 16 bit float: float rules, stored as half
+      if (is_half)
+        current_color = float_to_half(GetHbdColorFromByte<float>(colors[p], fullscale, 32, chroma));
+      else
+        current_color = GetHbdColorFromByte<pixel_t>(colors[p], fullscale, bits_per_pixel, chroma);
+    }
+    else
+      current_color = GetHbdColorFromByte<pixel_t>(colors[p], fullscale, bits_per_pixel, chroma);
 
     BYTE *dstp = dst->GetWritePtr(plane);
     // copy original
@@ -529,7 +540,7 @@ PVideoFrame AddBorders::GetFrame(int n, IScriptEnvironment* env)
     bool isYUV = vi.IsYUV() || vi.IsYUVA();
     switch(vi.ComponentSize()) {
     case 1: addborders_planar<uint8_t>(dst, src, vi, top, bot, left, right, clr, isYUV, force_color_as_yuv /*like MODE_COLOR_YUV in BlankClip */, bits_per_pixel); break;
-    case 2: addborders_planar<uint16_t>(dst, src, vi, top, bot, left, right,  clr, isYUV, force_color_as_yuv, bits_per_pixel); break;
+    case 2: addborders_planar<uint16_t>(dst, src, vi, top, bot, left, right,  clr, isYUV, force_color_as_yuv, bits_per_pixel, vi.IsFloat16()); break;
     default: //case 4:
       addborders_planar<float>(dst, src, vi, top, bot, left, right, clr, isYUV, force_color_as_yuv, bits_per_pixel); break;
     }
@@ -1059,13 +1070,18 @@ AVSValue __cdecl AddBorders::Create(AVSValue args, void*, IScriptEnvironment* en
   // here we have read _ChromaLocation, in order to pass it directly to the many blurring resizers to prevent them
   // to read up to 8x GetFrame(0) in their init for getting the same frame properties like we had.
 
-  PClip clip = new AddBorders( left, top, right, bottom, color, color_as_yuv, args[0].AsClip(), env);
+  // 16 bit float with the border blur: on a 32 bit float copy, one rounding at the end
+  // (a 16 bit float border could not hold the exact fill color the blur starts from)
+  const bool half_blur = vi.IsFloat16() && args[11].AsInt(0) != 0;
+  PClip clip = half_blur ? Float16ToFloat32(args[0].AsClip(), env) : args[0].AsClip();
+
+  clip = new AddBorders( left, top, right, bottom, color, color_as_yuv, clip, env);
 
   // args[7], args[8], args[9], args[10], args[11], // [resample]s[param1]f[param2]f[param3]f[r]i
 
   clip = AddBorderPostProcess(clip, left, top, right, bottom, args[7], args[8], args[9], args[10], args[11], forced_chroma_placement, env);
 
-  return clip;
+  return half_blur ? Float32ToFloat16(clip, env) : clip;
 }
 
 
@@ -1146,13 +1162,18 @@ AVSValue __cdecl Create_Letterbox(AVSValue args, void*, IScriptEnvironment* env)
     }
   }
 
+  // 16 bit float with the border blur: on a 32 bit float copy, see AddBorders::Create
+  const bool half_blur = vi.IsFloat16() && args[11].AsInt(0) != 0;
+  if (half_blur)
+    clip = Float16ToFloat32(clip, env);
+
   clip = new AddBorders(left, top, right, bottom, color, color_as_yuv, new Crop(left, top, vi.width-left-right, vi.height-top-bottom, 0, clip, env), env);
 
   // args[7], args[8], args[9], args[10], args[11], // [resample]s[param1]f[param2]f[param3]f[r]i
 
   clip = AddBorderPostProcess(clip, left, top, right, bottom, args[7], args[8], args[9], args[10], args[11], forced_chroma_placement, env);
 
-  return clip;
+  return half_blur ? Float32ToFloat16(clip, env) : clip;
 
 }
 
