@@ -285,6 +285,7 @@ static const struct { const AVSFunction* table; Float16WrapMode mode; } float16_
   { Layer_filters, Float16WrapMode::None },          // Layer: window only; ResetMask, Invert: tables; MergeRGB, Show*: copy
   { Text_filters, Float16WrapMode::None },           // Text, Subtitle, Show*, Info: text rectangle only; ShowCRC32: CRC of the 16 bit float bytes; Compare: no float
   { Transform_filters, Float16WrapMode::None },      // Flip*, Crop: move bytes; AddBorders, Letterbox: 16 bit float fill (r=: the resizers)
+  { Focus_filters, Float16WrapMode::None },          // Blur, Sharpen, TemporalSoften: 32 bit float code on widened rows; SpatialSoften: YUY2 only
 };
 
 struct Float16NameMode { const char* name; Float16WrapMode mode; };

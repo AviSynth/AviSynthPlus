@@ -96,16 +96,16 @@ PVideoFrame FlipVertical::GetFrame(int n, IScriptEnvironment* env) {
     srcp = src->GetReadPtr(planeVR);
     dstp = dst->GetWritePtr(planeVR);
     env->BitBlt(dstp, dst_pitch, srcp + (src->GetHeight(planeVR)-1) * src_pitch, -src_pitch, row_size, src->GetHeight(planeVR));
-
-    if (vi.IsYUVA() || vi.IsPlanarRGBA())
-    {
-      srcp = src->GetReadPtr(PLANAR_A);
-      dstp = dst->GetWritePtr(PLANAR_A);
-      row_size = src->GetRowSize(PLANAR_A);
-      src_pitch = src->GetPitch(PLANAR_A);
-      dst_pitch = dst->GetPitch(PLANAR_A);
-      env->BitBlt(dstp, dst_pitch, srcp + (src->GetHeight(PLANAR_A)-1) * src_pitch, -src_pitch, row_size, src->GetHeight(PLANAR_A));
-    }
+  }
+  // alpha: outside the chroma block, YA has none (IsYUVA() is true for YA too)
+  if (vi.IsYUVA() || vi.IsPlanarRGBA())
+  {
+    srcp = src->GetReadPtr(PLANAR_A);
+    dstp = dst->GetWritePtr(PLANAR_A);
+    row_size = src->GetRowSize(PLANAR_A);
+    src_pitch = src->GetPitch(PLANAR_A);
+    dst_pitch = dst->GetPitch(PLANAR_A);
+    env->BitBlt(dstp, dst_pitch, srcp + (src->GetHeight(PLANAR_A)-1) * src_pitch, -src_pitch, row_size, src->GetHeight(PLANAR_A));
   }
   return dst;
 }
@@ -190,17 +190,17 @@ PVideoFrame FlipHorizontal::GetFrame(int n, IScriptEnvironment* env) {
       dstp = dst->GetWritePtr(planeVR);
 
       flip_h_func(dstp, srcp, dst_pitch, src_pitch, width, height);
-
-      if (vi.IsYUVA() || vi.IsPlanarRGBA())
-      {
-        srcp = src->GetReadPtr(PLANAR_A);
-        dstp = dst->GetWritePtr(PLANAR_A);
-        width = src->GetRowSize(PLANAR_A);
-        src_pitch = src->GetPitch(PLANAR_A);
-        dst_pitch = dst->GetPitch(PLANAR_A);
-        height = src->GetHeight(PLANAR_A);
-        flip_h_func(dstp, srcp, dst_pitch, src_pitch, width, height);
-      }
+    }
+    // alpha: outside the chroma block, YA has none (IsYUVA() is true for YA too)
+    if (vi.IsYUVA() || vi.IsPlanarRGBA())
+    {
+      srcp = src->GetReadPtr(PLANAR_A);
+      dstp = dst->GetWritePtr(PLANAR_A);
+      width = src->GetRowSize(PLANAR_A);
+      src_pitch = src->GetPitch(PLANAR_A);
+      dst_pitch = dst->GetPitch(PLANAR_A);
+      height = src->GetHeight(PLANAR_A);
+      flip_h_func(dstp, srcp, dst_pitch, src_pitch, width, height);
     }
     return dst;
   }

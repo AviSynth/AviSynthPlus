@@ -112,6 +112,25 @@ private:
   int half_amount;
 };
 
+class AdjustFocusHalf : public GenericVideoFilter
+/**
+  * 16 bit float Blur/Sharpen: AdjustFocusV, then AdjustFocusH, both in one filter (see focus.cpp)
+ **/
+{
+public:
+  AdjustFocusHalf(double _amountH, double _amountV, bool _doH, bool _doV, PClip _child);
+  PVideoFrame __stdcall GetFrame(int n, IScriptEnvironment* env) override;
+
+  int __stdcall SetCacheHints(int cachehints, int frame_range) override {
+    AVS_UNUSED(frame_range);
+    return cachehints == CACHE_GET_MTMODE ? MT_NICE_FILTER : 0;
+  }
+
+private:
+  const double amountH, amountV; // 2^amount, as amountd of AdjustFocusH / AdjustFocusV
+  const bool doH, doV;
+};
+
 AVSValue __cdecl Create_Sharpen(AVSValue args, void*, IScriptEnvironment* env);
 AVSValue __cdecl Create_Blur(AVSValue args, void*, IScriptEnvironment* env);
 
@@ -141,8 +160,9 @@ private:
     planeInfo planes[4];
     int plane_count; // number of valid planes[] entries, 0: nothing to process
     int64_t scenechange; // full-frame SAD threshold ~8K needs int64
-    int pixelsize;
+    int pixelsize; // 16 bit float: 4, the 32 bit float code on widened rows
     int bits_per_pixel;
+    bool is_half;
 
 // YUY2:
   const unsigned luma_threshold, chroma_threshold;

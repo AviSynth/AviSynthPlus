@@ -33,6 +33,9 @@ Changelog
 +----------------+----------------------------------------------------+
 | Version        | Changes                                            |
 +================+====================================================+
+| 3.7.7          | Fix: Y+Alpha clips: the alpha plane was not copied |
+|                | (garbage).                                         |
++----------------+----------------------------------------------------+
 | AviSynth 2.5.6 | RGB32 FlipHorizontal() code tweaked.               |
 +----------------+----------------------------------------------------+
 | AviSynth 2.5.3 | Fixed YUY2 FlipHorizontal giving garbage/crashing. |

@@ -265,6 +265,8 @@ the output of the different CPU paths, then analysed and fixed with AI tools. So
 
 Bugs in normal use
 ^^^^^^^^^^^^^^^^^^
+- Fix: FlipVertical, FlipHorizontal on Y+Alpha (YA) clips: the alpha plane was not copied, it held garbage.
+  Existed since 3.7.6 (new YA formats).
 - Fix: a clip made on one host thread while another host thread was inside a frame request (AvsPmod editing a
   script while a frame was still being drawn) got no frame caches at all: the frames read by its filter
   constructors were recalculated over and over, the refresh did not return for minutes, and playback stayed slow

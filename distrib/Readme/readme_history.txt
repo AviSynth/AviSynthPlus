@@ -9,7 +9,7 @@ For online documentation check https://avisynthplus.readthedocs.io/en/latest/
 Actual:
 https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/changelist377.html
 
-20261208 3.7.6.r5138 (pre 3.7.7)
+20261208 3.7.6.r5139 (pre 3.7.7)
 --------------------------------
 All changes since r5111, in short (details: "3.7.7 development" below):
 - Arrays passed to functions are no longer copied over and over: to a script function 13 whole-array copies per
@@ -77,6 +77,9 @@ All changes since r5111, in short (details: "3.7.7 development" below):
 - 16 bit float, step 19: AddBorders, LetterBox handle 16 bit float themselves (the same result as before).
 - 16 bit float, step 20: Tweak, MaskHS handle 16 bit float themselves (the same result as before). 4K, one
   thread: Tweak 38 -> 52 fps (as fast as 32 bit float).
+- 16 bit float, step 21: Blur, Sharpen, TemporalSoften handle 16 bit float themselves (the same result as before).
+  4K, one thread: Blur 36 -> 125 fps (32 bit float: 46), Sharpen 29 -> 104 fps.
+- Fix: FlipVertical, FlipHorizontal on YA clips left the alpha plane uncopied (existed since 3.7.6).
 - AvsPmod (Fast Clip, gispos, doom9 p=2053182): a clip made on one host thread while another host thread was inside
   a frame request got no frame caches: the refresh did not return for minutes and playback stayed slow. The
   per-call state is kept per OS thread now (existed since 3.6.0).
@@ -893,6 +896,11 @@ Build environment:
 - 16 bit float, step 20: Tweak, MaskHS off the float32 wrap. Tweak runs its 32 bit float code on strips of 16
   rows widened to 32 bit float (F16C / NEON row converters), the dither patterns kept in place; MaskHS reads
   16 bit float and writes a YH mask. Tests: phase8.cpp, levels_bench.cpp.
+- 16 bit float, step 21: Focus off the float32 wrap. Blur / Sharpen: both passes in one filter on 32 bit float
+  strips of 32 rows (two native filters would round between them); an output row needs only the source rows
+  next to it, so the strips give the whole-plane result. The strips stay in the cache: quicker than 32 bit float.
+  TemporalSoften: 32 bit float rows of each frame, the scene change SAD in the 32 bit float summing order.
+  SpatialSoften: YUY2 only, as before. Tests: phase12.cpp, focus_bench.cpp.
 - C API loader moved from the installed headers to the FilterSDK/c_loader samples.
   Copy the chosen loader and avisynth_c_loader_common.h into your project.
   CMake location: share/doc/avisynth/examples/c_loader.
@@ -935,6 +943,9 @@ Bugfixes:
   comparing the output of the different CPU paths, then analysed and fixed with AI tools. Some were reported by users.
 
 Bugfixes, bugs in normal use:
+- Fix: FlipVertical, FlipHorizontal, Y+Alpha (YA) clips: the alpha plane was not copied, the output held whatever
+  the new frame's memory had. The alpha copy was inside the chroma plane branch, which YA does not enter.
+  Existed since 3.7.6 (new YA formats).
 - Fix: two host threads using one environment at the same time shared their call stack state. The per-thread data
   (ScriptEnvironmentTLS) exists only for AviSynth's own threads (Prefetch workers); threads started by the host
   had none and all used the core's copy:

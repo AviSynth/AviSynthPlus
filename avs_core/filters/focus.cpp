@@ -45,7 +45,9 @@
 #include <avs/alignment.h>
 #include <avs/minmax.h>
 #include "../core/internal.h"
+#include "../convert/convert_float16.h"
 #include <stdint.h>
+#include <algorithm>
 
 
 /********************************************************************
@@ -486,6 +488,100 @@ PVideoFrame __stdcall AdjustFocusH::GetFrame(int n, IScriptEnvironment* env)
 
 
 /************************************************
+ *******   Sharpen/Blur, 16 bit float       *******
+ ***********************************************/
+
+// The 32 bit float horizontal pass, the dispatch of AdjustFocusH::GetFrame
+static void af_horizontal_planar_float_process(BYTE* q, size_t height, size_t pitch, size_t row_size, float amount, IScriptEnvironment* env)
+{
+#ifdef INTEL_INTRINSICS
+  if ((env->GetCPUFlags() & CPUF_SSE2) && row_size > 16) {
+    af_horizontal_planar_float_sse2(q, height, pitch, row_size, amount);
+    return;
+  }
+#elif defined(NEON_INTRINSICS)
+  if (env->GetCPUFlags() & CPUF_ARM_NEON) {
+    af_horizontal_planar_float_neon(q, height, pitch, row_size, amount);
+    return;
+  }
+#endif
+  af_horizontal_planar_float_c(q, height, pitch, row_size, amount);
+}
+
+// The wrap would be: 32 bit float copy, AdjustFocusV on the whole plane, AdjustFocusH on the whole plane, rounding
+// to 16 bit float. Two native filters would round between the passes, so both run here, on 32 bit float strips.
+// Exact by construction: an output row needs only the source rows above, at and below it (vertical pass), then
+// the same row (horizontal pass). A strip of h rows is widened with the source row below it and the source row
+// above it in line_buf (the first strip: its own first row, "map centre as upper"); the vertical pass runs on
+// h + 1 rows and the extra row is dropped (the last strip has no extra row: its last row is the plane's last).
+// Source and output are different frames, so the source rows stay unchanged.
+AdjustFocusHalf::AdjustFocusHalf(double _amountH, double _amountV, bool _doH, bool _doV, PClip _child)
+  : GenericVideoFilter(_child), amountH(pow(2.0, _amountH)), amountV(pow(2.0, _amountV)), doH(_doH), doV(_doV)
+{
+}
+
+PVideoFrame __stdcall AdjustFocusHalf::GetFrame(int n, IScriptEnvironment* env)
+{
+  PVideoFrame src = child->GetFrame(n, env);
+  PVideoFrame dst = env->NewVideoFrameP(vi, &src);
+
+  HalfToFloatRowFn to_float;
+  FloatToHalfRowFn to_half;
+  get_float16_row_functions(env->GetCPUFlags(), to_float, to_half);
+
+  const int planesYUVA[4] = { PLANAR_Y, PLANAR_U, PLANAR_V, PLANAR_A };
+  const int planesYA[2] = { PLANAR_Y, PLANAR_A };
+  const int planesRGB[4] = { PLANAR_G, PLANAR_B, PLANAR_R, PLANAR_A };
+  const int* planes = vi.IsYA() ? planesYA : vi.IsYUV() || vi.IsYUVA() ? planesYUVA : planesRGB;
+  const int cplanes_to_filter = (vi.IsY() || vi.IsYA()) ? 1 : 3; // greyscale: Y only
+
+  const int strip = 32;
+  // padded row converters and SIMD passes: up to 64 bytes past each row
+  const int buf_pitch = (int)AlignNumber((size_t)vi.width * sizeof(float), (size_t)64) + 64;
+  BYTE* buf = static_cast<BYTE*>(env->Allocate((size_t)buf_pitch * (strip + 2) + 64, 64, AVS_POOLED_ALLOC));
+  if (!buf)
+    env->ThrowError("Blur/Sharpen: Could not reserve memory.");
+  BYTE* line_buf = buf;
+  BYTE* rows = buf + buf_pitch;
+
+  for (int p = 0; p < vi.NumComponents(); p++) {
+    const int plane = planes[p];
+    const BYTE* srcp = src->GetReadPtr(plane);
+    BYTE* dstp = dst->GetWritePtr(plane);
+    const int src_pitch = src->GetPitch(plane);
+    const int dst_pitch = dst->GetPitch(plane);
+    const int width = src->GetRowSize(plane) / 2;
+    const int height = src->GetHeight(plane);
+    if (p >= cplanes_to_filter) { // alpha
+      env->BitBlt(dstp, dst_pitch, srcp, src_pitch, width * 2, height);
+      continue;
+    }
+    const size_t row_size = (size_t)width * sizeof(float);
+    auto widen = [&](int y, BYTE* to) {
+      to_float(reinterpret_cast<const uint16_t*>(srcp + (size_t)y * src_pitch), reinterpret_cast<float*>(to), width);
+    };
+    for (int y0 = 0; y0 < height; y0 += strip) {
+      const int h = std::min(strip, height - y0);
+      const bool extra = y0 + h < height; // the source row below the strip
+      const int rows_in = h + (extra ? 1 : 0);
+      for (int y = 0; y < rows_in; y++)
+        widen(y0 + y, rows + (size_t)y * buf_pitch);
+      if (doV) {
+        widen(y0 > 0 ? y0 - 1 : 0, line_buf);
+        af_vertical_process_float(line_buf, rows, rows_in, buf_pitch, row_size, amountV, env);
+      }
+      if (doH)
+        af_horizontal_planar_float_process(rows, h, buf_pitch, row_size, (float)amountH, env);
+      for (int y = 0; y < h; y++)
+        to_half(reinterpret_cast<const float*>(rows + (size_t)y * buf_pitch), reinterpret_cast<uint16_t*>(dstp + (size_t)(y0 + y) * dst_pitch), width);
+    }
+  }
+  env->Free(buf);
+  return dst;
+}
+
+
+/************************************************
  *******   Sharpen/Blur Factory Methods   *******
  ***********************************************/
 
@@ -496,6 +592,14 @@ AVSValue __cdecl Create_Sharpen(AVSValue args, void*, IScriptEnvironment* env)
   if (std::isnan(amountH) || std::isnan(amountV) ||
       amountH < -1.5849625 || amountH > 1.0 || amountV < -1.5849625 || amountV > 1.0) // log2(3)
     env->ThrowError("Sharpen: arguments must be in the range -1.58 to 1.0");
+
+  // 16 bit float: both passes in one filter (one rounding), see AdjustFocusHalf
+  if (args[0].AsClip()->GetVideoInfo().IsFloat16()) {
+    const bool doH = fabs(amountH) >= 0.00002201361136, doV = fabs(amountV) >= 0.00002201361136;
+    if (!doH && !doV)
+      return args[0].AsClip();
+    return new AdjustFocusHalf(amountH, amountV, doH, doV, args[0].AsClip());
+  }
 
   if (fabs(amountH) < 0.00002201361136) { // log2(1+1/65536)
     if (fabs(amountV) < 0.00002201361136) {
@@ -522,6 +626,14 @@ AVSValue __cdecl Create_Blur(AVSValue args, void*, IScriptEnvironment* env)
   if (std::isnan(amountH) || std::isnan(amountV) ||
       amountH < -1.0 || amountH > 1.5849625 || amountV < -1.0 || amountV > 1.5849625) // log2(3)
     env->ThrowError("Blur: arguments must be in the range -1.0 to 1.58");
+
+  // 16 bit float: both passes in one filter (one rounding), see AdjustFocusHalf
+  if (args[0].AsClip()->GetVideoInfo().IsFloat16()) {
+    const bool doH = fabs(amountH) >= 0.00002201361136, doV = fabs(amountV) >= 0.00002201361136;
+    if (!doH && !doV)
+      return args[0].AsClip();
+    return new AdjustFocusHalf(-amountH, -amountV, doH, doV, args[0].AsClip());
+  }
 
   if (fabs(amountH) < 0.00002201361136) { // log2(1+1/65536)
     if (fabs(amountV) < 0.00002201361136) {
@@ -581,8 +693,10 @@ TemporalSoften::TemporalSoften( PClip _child, unsigned radius, unsigned luma_thr
       env->ThrowError("TemporalSoften: Scenechange not available on RGB32/64");
   }
 
-  pixelsize = vi.ComponentSize();
-  bits_per_pixel = vi.BitsPerComponent();
+  // 16 bit float: the 32 bit float code on rows widened to 32 bit float (see TemporalSoften::GetFrame)
+  is_half = vi.IsFloat16();
+  pixelsize = is_half ? 4 : vi.ComponentSize();
+  bits_per_pixel = is_half ? 32 : vi.BitsPerComponent();
 
   // original scenechange parameter always 0-255
   int factor;
@@ -923,6 +1037,23 @@ static int64_t calculate_sad(const BYTE* cur_ptr, const BYTE* other_ptr, int cur
   }
 }
 
+// 16 bit float SAD: calculate_sad_c<float> on rows widened to 32 bit float, the same summing order
+// (float per row, x ascending, double for the frame): the same scene change decisions as on the 32 bit float copy
+static int64_t calculate_sad_half(const BYTE* cur_ptr, const BYTE* other_ptr, int cur_pitch, int other_pitch, int width, int height,
+  float* buf_a, float* buf_b, HalfToFloatRowFn to_float)
+{
+  double sum = 0;
+  for (int y = 0; y < height; ++y) {
+    to_float(reinterpret_cast<const uint16_t*>(cur_ptr + (size_t)y * cur_pitch), buf_a, width);
+    to_float(reinterpret_cast<const uint16_t*>(other_ptr + (size_t)y * other_pitch), buf_b, width);
+    float sumrow = 0;
+    for (int x = 0; x < width; ++x)
+      sumrow += std::abs(buf_a[x] - buf_b[x]);
+    sum += sumrow;
+  }
+  return (int64_t)(sum * 255);
+}
+
 PVideoFrame TemporalSoften::GetFrame(int n, IScriptEnvironment* env)
 {
   int radius = (kernel-1) / 2;
@@ -958,6 +1089,21 @@ PVideoFrame TemporalSoften::GetFrame(int n, IScriptEnvironment* env)
   PVideoFrame CenterFrame = frames[radius];
   env->MakeWritable(&CenterFrame);
 
+  // 16 bit float: per row, the centre row and the other frames' rows are widened to 32 bit float, the 32 bit float
+  // accumulate_line runs on them, the centre row is rounded back. Each output sample depends only on the samples
+  // at the same place in the frames, so this is the 32 bit float result rounded once.
+  HalfToFloatRowFn to_float = nullptr;
+  FloatToHalfRowFn to_half = nullptr;
+  BYTE* half_buf = nullptr;
+  int half_buf_pitch = 0;
+  if (is_half) {
+    get_float16_row_functions(env->GetCPUFlags(), to_float, to_half);
+    half_buf_pitch = (int)AlignNumber((size_t)vi.width * sizeof(float), (size_t)64) + 64; // padded converters
+    half_buf = static_cast<BYTE*>(env->Allocate((size_t)half_buf_pitch * (kernel + 1), 64, AVS_POOLED_ALLOC));
+    if (!half_buf)
+      env->ThrowError("TemporalSoften: Could not reserve memory.");
+  }
+
   for (int c = 0; c < plane_count; c++) {
     const BYTE* planeP[16];
     const BYTE* planeP2[16];
@@ -988,7 +1134,10 @@ PVideoFrame TemporalSoften::GetFrame(int n, IScriptEnvironment* env)
       bool skiprest = false;
       for (int i = radius-1; i>=0; i--) { // Check frames backwards
         if ((!skiprest) && (!planeDisabled[i])) {
-          int64_t sad = calculate_sad(c_plane, planeP[i], pitch, planePitch[i], CenterFrame->GetRowSize(planes[c].planeId), h, pixelsize, bits_per_pixel, env);
+          int64_t sad = is_half
+            ? calculate_sad_half(c_plane, planeP[i], pitch, planePitch[i], CenterFrame->GetRowSize(planes[c].planeId) / 2, h,
+                (float*)half_buf, (float*)(half_buf + half_buf_pitch), to_float)
+            : calculate_sad(c_plane, planeP[i], pitch, planePitch[i], CenterFrame->GetRowSize(planes[c].planeId), h, pixelsize, bits_per_pixel, env);
           if (sad < scenechange) {
             planePitch2[d2] = planePitch[i];
             planeP2[d2++] = planeP[i];
@@ -1003,7 +1152,10 @@ PVideoFrame TemporalSoften::GetFrame(int n, IScriptEnvironment* env)
       skiprest = false;
       for (int i = radius; i < 2*radius; i++) { // Check forward frames
         if ((!skiprest)  && (!planeDisabled[i])) {   // Disable this frame on next plane (so that Y can affect UV)
-          int64_t sad = calculate_sad(c_plane, planeP[i], pitch, planePitch[i], CenterFrame->GetRowSize(planes[c].planeId), h, pixelsize, bits_per_pixel, env);
+          int64_t sad = is_half
+            ? calculate_sad_half(c_plane, planeP[i], pitch, planePitch[i], CenterFrame->GetRowSize(planes[c].planeId) / 2, h,
+                (float*)half_buf, (float*)(half_buf + half_buf_pitch), to_float)
+            : calculate_sad(c_plane, planeP[i], pitch, planePitch[i], CenterFrame->GetRowSize(planes[c].planeId), h, pixelsize, bits_per_pixel, env);
           if (sad < scenechange) {
             planePitch2[d2] = planePitch[i];
             planeP2[d2++] = planeP[i];
@@ -1029,6 +1181,8 @@ PVideoFrame TemporalSoften::GetFrame(int n, IScriptEnvironment* env)
       // Memory leak reason #2 r1841: this wasn't here before return
       for (int i = 0; i < kernel; ++i)
         frames[i] = nullptr;
+      if (half_buf)
+        env->Free(half_buf);
       // return frames[radius];
       return CenterFrame; // return the modified frame
     }
@@ -1036,6 +1190,23 @@ PVideoFrame TemporalSoften::GetFrame(int n, IScriptEnvironment* env)
     int c_div = 32768/(d+1);  // We also have the tetplane included, thus d+1.
     if (current_thresh) {
       // for threshold==255 -> simple average
+      if (is_half) {
+        const int width = CenterFrame->GetRowSize(planes[c].planeId) / 2;
+        const BYTE* rowP[16];
+        for (int p = 0; p < d; p++)
+          rowP[p] = half_buf + (size_t)(p + 1) * half_buf_pitch;
+        for (int y = 0; y < h; y++) {
+          to_float(reinterpret_cast<const uint16_t*>(c_plane), reinterpret_cast<float*>(half_buf), width);
+          for (int p = 0; p < d; p++)
+            to_float(reinterpret_cast<const uint16_t*>(planeP[p]), reinterpret_cast<float*>(const_cast<BYTE*>(rowP[p])), width);
+          accumulate_line(half_buf, rowP, d, (size_t)width * sizeof(float), current_thresh, c_div, pixelsize, bits_per_pixel, env);
+          to_half(reinterpret_cast<const float*>(half_buf), reinterpret_cast<uint16_t*>(c_plane), width);
+          for (int p = 0; p < d; p++)
+            planeP[p] += planePitch[p];
+          c_plane += pitch;
+        }
+      }
+      else
       for (int y = 0; y<h; y++) { // One line at the time
         if (vi.IsYUY2()) {
           accumulate_line_yuy2(c_plane, planeP, d, rowsize, luma_threshold, chroma_threshold, c_div, env);
@@ -1050,6 +1221,8 @@ PVideoFrame TemporalSoften::GetFrame(int n, IScriptEnvironment* env)
     }
   }
 
+  if (half_buf)
+    env->Free(half_buf);
   //  PVideoFrame result = frames[radius]; // we are using CenterFrame instead
   //  return result;
   return CenterFrame;
