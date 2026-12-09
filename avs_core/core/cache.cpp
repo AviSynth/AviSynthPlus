@@ -296,12 +296,10 @@ PVideoFrame __stdcall AvsCache::GetFrame(int n, IScriptEnvironment* env_)
   // Not the free headroom: that is taken by other caches, which give way under pressure, and it
   // would make the decision depend on the memory state it changes. (Subtracting the other caches'
   // working sets was tried: the frames in flight count as working set and starve the budget.)
-  size_t budget = std::numeric_limits<size_t>::max();
-  const size_t fbytes = _pimpl->frame_bytes.load(std::memory_order_relaxed);
-  if (fbytes != 0)
-    budget = (size_t)((uint64_t)(device->memory_max * g_pressure_mark) / fbytes);
+  // Evaluated by the lookup only when a growth is decided, see LruBudget.
+  const LruBudget budget{ &device->memory_max, g_pressure_mark, _pimpl->frame_bytes.load(std::memory_order_relaxed) };
   // fill result in lookup before releasing cache handle lock
-  const LruLookupResult LruLookupRes = _pimpl->VideoCache->lookup(n, &cache_handle, true, result, &suppress, budget);
+  const LruLookupResult LruLookupRes = _pimpl->VideoCache->lookup(n, &cache_handle, true, result, &suppress, &budget);
   if (suppress)
     env->SetSupressCaching(true);
 
@@ -344,7 +342,12 @@ PVideoFrame __stdcall AvsCache::GetFrame(int n, IScriptEnvironment* env_)
             env->ApplyMessage(&result, _pimpl->vi, error_msg, _pimpl->vi.width / 5, 0xa0a0a0, 0, 0);
         }
 
-        _pimpl->frame_bytes.store(result->GetFrameBuffer()->GetDataSize(), std::memory_order_relaxed);
+        {
+          // written only when it changes: a store on every miss makes the threads of a Prefetch fight for the cache line
+          const size_t fb = result->GetFrameBuffer()->GetDataSize();
+          if (_pimpl->frame_bytes.load(std::memory_order_relaxed) != fb)
+            _pimpl->frame_bytes.store(fb, std::memory_order_relaxed);
+        }
         cache_handle.first->value = result; // not after commit!
   #ifdef X86_32
         _mm_empty();

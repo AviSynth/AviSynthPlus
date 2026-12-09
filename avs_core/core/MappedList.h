@@ -51,6 +51,9 @@ public:
 
   void move_to_back(const T& elem)
   {
+    // the most recently used one again (a cache asked for many times in a row): nothing to move
+    if (!list.empty() && list.back() == elem)
+      return;
     auto map_it = map.find(elem);
     assert(map_it != map.end());
 

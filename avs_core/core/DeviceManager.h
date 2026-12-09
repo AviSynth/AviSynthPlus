@@ -23,9 +23,11 @@ public:
     const int device_index;
 
     uint64_t memory_max;
-    std::atomic<uint64_t> memory_used;
+    // Own cache line: every frame allocation and free writes it, from every thread. memory_max (read by the
+    // caches and GetNewFrame) and the other members are kept off that line.
+    alignas(64) std::atomic<uint64_t> memory_used;
 
-    int  free_thresh;
+    alignas(64) int  free_thresh;
 
     Device(AvsDeviceType type, int id, int index, InternalEnvironment* env) :
       env(env),

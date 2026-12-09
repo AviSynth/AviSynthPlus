@@ -9,6 +9,7 @@
 #include <unordered_map>
 #include <algorithm>
 #include <limits>
+#include <cstdint>
 #include "ObjectPool.h"
 #include "SimpleLruCache.h"
 #include "InternalEnvironment.h"
@@ -55,7 +56,7 @@ enum LruLookupResult
 //     the key would have needed, its LRU stack distance: the capacity when it was evicted plus the
 //     misses since (each one a newer key). Evictions by a shrink do not count, so memory pressure
 //     cannot make a cycle look longer. If that capacity is more than the frames of this size within
-//     the whole SetMemoryMax budget (the caller's budget_slots), the cache does not grow: in an LRU cache a cycle longer than the capacity hits nothing, and the slots added only
+//     the whole SetMemoryMax budget (the caller's LruBudget), the cache does not grow: in an LRU cache a cycle longer than the capacity hits nothing, and the slots added only
 //     push the other caches out (an 800-frame GUI play loop on HD frames: the HD caches stay, the
 //     loop is cached where its frames are small enough to fit). Cycles up to SOFT_LIMIT_SLOTS
 //     always grow (temporal windows), so SetMemoryMax stays a soft limit.
@@ -94,6 +95,24 @@ enum LruLookupResult
 //   raises it again by one per request (MC_NodAndExpandCache) when a cache's requested capacity is
 //   above its allowed one.
 // ---------------------------------------------------------------------------------------------
+// The memory limit as frames of one cache's size, for the growth decision. It is read only when a growth is
+// decided (a ghost hit), not on every request: the limit sits next to the device's memory counter, which
+// every allocation writes, and reading it on every request of every cache made Prefetch threads wait for
+// that cache line (QTGMC, 320x200, Prefetch(100): 3-4% slower).
+struct LruBudget
+{
+  const uint64_t* limit_bytes; // Device::memory_max
+  double mark;                 // share of it (AvsCache::PressureMark)
+  size_t frame_bytes;          // 0: not known yet
+
+  size_t slots() const
+  {
+    if (frame_bytes == 0)
+      return std::numeric_limits<size_t>::max();
+    return (size_t)((uint64_t)((double)*limit_bytes * mark) / frame_bytes);
+  }
+};
+
 template<typename K, typename V>
 class LruCache : public std::enable_shared_from_this<LruCache<K, V> >
 {
@@ -326,9 +345,9 @@ public:
     MainCache.set_limits(min, max);
   }
 
-  // budget_slots: frames of this cache's size within the memory limit (SIZE_MAX: not known)
+  // budget: the memory limit in frames of this cache's size (nullptr: not known, no limit)
   LruLookupResult lookup(const K& key, handle *hndl, bool block_for_completion, V& foundItem, bool* suppressCaching = nullptr,
-    size_t budget_slots = std::numeric_limits<size_t>::max())
+    const LruBudget* budget = nullptr)
   {
     // suppress: a cache above us in this GetFrame chain has just grown to keep this frame itself
     const bool suppress = (suppressCaching != nullptr) && *suppressCaching;
@@ -423,6 +442,7 @@ public:
         // the capacity this key would have needed to be a hit (LRU stack distance), see the class comment
         const size_t needed = g->cap_at_evict + (miss_seq - g->evicted_at);
         // a cycle that cannot fit under the memory limit is not chased (soft limit: short ones always)
+        const size_t budget_slots = budget != nullptr ? budget->slots() : std::numeric_limits<size_t>::max();
         const bool affordable = needed <= std::max(budget_slots, MainCache.capacity() + SOFT_LIMIT_SLOTS);
         if (mode != CACHE_NO_RESIZE && affordable)
         {
