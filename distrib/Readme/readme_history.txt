@@ -12,6 +12,10 @@ https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/changelist377.html
 20261208 3.7.6.r5149 (pre 3.7.7)
 --------------------------------
 All changes since r5111, in short (details: "3.7.7 development" below):
+- avisynth.h: the Avisynth Neo interface (INeoEnv, PNeoEnv, about 220 lines) moved into the core,
+  avs_core/core/NeoEnvironment.h (like CompatEnvironment.h): it was never a stable plugin API, and only the
+  unofficial CUDA plugins use it. avisynth.h keeps the INeoEnv forward declaration and the GetNeoEnv slot of
+  AVS_Linkage, so built plugins work as before; a plugin source using PNeoEnv needs a copy of that header.
 - Arrays passed to functions are no longer copied over and over: to a script function 13 whole-array copies per
   call, now 1 (the variable read); to a built-in or plugin function 9, now 2; b = a 5, now 1. Per call at
   10 / 100 / 1000 elements: f(a) 5.9 / 18 / 119 us -> 4.9 / 4.9 / 15 us, IsArray(a) 4.5 / 14 / 76 us ->

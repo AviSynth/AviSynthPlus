@@ -45,6 +45,8 @@ The most important changes since 3.7.6; details in the sections below.
   the C API loader moved from the installed headers to the ``FilterSDK/c_loader`` samples. Arrays of more than 32767
   elements: C plugins read them with the API functions (``avs_get_array_size``...), not the struct fields.
   Interface 15: 16 bit float (half) pixel formats in the API (``CS_YUV420PH``..., ``IsFloat16``, ``IsFloatSample``).
+  The Neo interface (``INeoEnv``, ``PNeoEnv``, used only by the unofficial CUDA plugins) moved out of
+  ``avisynth.h`` into the core (``core/NeoEnvironment.h``); built plugins are not affected.
 - New: 16 bit float (half) formats: ``BlankClip(pixel_type="YUV420PH")``, ``BuildPixelType(bits=16.0)``,
   ``IsFloat16``, ``IsFloatSample``, ``ConvertBits(16.0)`` and the ``ConvertToXXX`` conversions (to and from 16 bit
   float); every built-in filter takes them (the 32 bit float result, rounded once). Plugins get them as they are.

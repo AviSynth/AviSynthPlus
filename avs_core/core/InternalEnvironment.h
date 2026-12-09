@@ -7,6 +7,7 @@
 #include <memory>
 #include "function.h"
 #include "CompatEnvironment.h"
+#include "NeoEnvironment.h"
 #include "ThreadCallState.h"
 
 class ClipDataStore;
