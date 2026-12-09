@@ -53,6 +53,13 @@ Syntax and Parameters
     These two variables define the placement of the overlay image on the base
     clip in pixels. The variable can be positive or negative.
 
+    Subsampled YUV (4:2:0, 4:2:2, 4:1:1, 4:4:0, 4:1:0) processed in its own format
+    (``use444=false``, the default for "blend", "luma" and "chroma"): an odd ``x`` or
+    ``y`` places the luma exactly, but the overlay's chroma (and the chroma part of the
+    mask) goes to the chroma sample to the left of / above it: up to one luma pixel off.
+    It is hardly visible, but a moving overlay keeps moving in 1 pixel steps.
+    ``use444=true`` places the chroma exactly, at the cost of the 4:4:4 conversions.
+
     Default: 0, 0
 
 .. describe:: mask

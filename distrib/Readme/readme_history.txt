@@ -9,7 +9,7 @@ For online documentation check https://avisynthplus.readthedocs.io/en/latest/
 Actual:
 https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/changelist377.html
 
-20261208 3.7.6.r5149 (pre 3.7.7)
+20261209 3.7.6.r5164 (pre 3.7.7)
 --------------------------------
 All changes since r5111, in short (details: "3.7.7 development" below):
 - avisynth.h: the Avisynth Neo interface (INeoEnv, PNeoEnv, about 220 lines) moved into the core,
@@ -124,6 +124,8 @@ All changes since r5111, in short (details: "3.7.7 development" below):
   TimeStretch with 17-32 audio channels crashed (SoundTouch 2.4.1, since 3.7.4); WriteFileEnd ignored "local";
   AddAutoloadDir kept a folder twice; macOS/Linux hosts built with libc++ can catch AvisynthError and NotFound
   again (missed since r5024 exports only the C API).
+- Fixes: BlankClip, AddBorders, LetterBox, YUVA 10-16 bit: the alpha of color is full range (255 -> 1023 / 65535;
+  an opaque color was not quite opaque); SkewRows above 8 bit: the padding is mid grey, not byte 128 (since 2016).
 - Windows installers: each x86/x64 installer has a _no_vcredist twin without the VC++ redistributable (install it
   yourself; links in the release notes). ImageSeq's DevIL chain: xz 5.8.5, libdeflate 1.27 (XP: 1.25).
 
