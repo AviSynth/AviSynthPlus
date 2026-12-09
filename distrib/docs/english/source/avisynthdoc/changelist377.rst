@@ -301,6 +301,11 @@ Bugs in normal use
 - Fix: near the ``SetMemoryMax`` limit, a growing cache took a slot from the least recently used cache using its own
   size instead of the other cache's size, so the other cache shrank too much or not at all. Existed since AviSynth+
   MT (2014).
+- Fix: a GUI play loop longer than the frames fitting under ``SetMemoryMax`` froze (AvsPmod, 800 frames of QTGMC
+  resized to 1080p: 0.5-0.9 s per frame from the 3rd round, 6.4 GB at the 4 GB default limit). The last created
+  cache (the GUI's display output) was never shrunk, caches grew for loops they could never hold, and every
+  allocation over the limit took a slot from every cache. Now the loop is cached where it fits (2.9 ms per frame,
+  2.5 GB; ``SetMemoryMax(1024)``: 3.3 ms, 680 MB); the limit stays soft for temporal windows. Existed since 3.4.0.
 - Fix: the ``$PluginFunctions$`` list, read by tools such as AVSMeter, split the function names of a plugin whose DLL
   file name contains spaces (e.g. ``TimeStretch 泳装 ű.dll`` gave the entries ``泳装`` and ``ű_TimeStretch``). The
   space is written as ``_`` in the listed name now, so every entry stays one token and the pairs stay aligned.

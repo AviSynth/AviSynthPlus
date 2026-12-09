@@ -18,6 +18,19 @@ This limit is fine-tuned however if physical memory is low:
 
 ``DefaultMemoryMax = minimum(physical_memory / 4, secondary_memory_max_limit)``
 
+The limit is a soft one. When a new frame would go over it, the frame caches give back
+frames, least recently used caches first, but a cache keeps the frames it has been serving
+lately. If every cache is down to those, memory goes over the limit: the frames a temporal
+filter chain needs at the same time (TemporalSoften, QTGMC, MDegrain with ``Prefetch``) may
+need more, and computing them again and again would be much slower. Before v3.7.7 the caches
+started giving back frames at 85% of the limit already.
+
+A cache grows only for a cycle of frames (a play loop, bookmarks) that can fit within the
+limit: a loop longer than that cannot be kept anyway. In a GUI playing a long loop of 1080p
+frames the cache keeps the loop where its frames are small enough, e.g. before the final
+resize, and only what follows is computed again. Raise the limit when the whole loop should
+be cached at its final size (*v3.7.7*).
+
 ``Type`` and ``index`` are additional arguments for devices such as GPUs.
 Used to be used in Avisynth Neo, where Avisynth core was able to govern CUDA aware plugins
 and their resources: memory usage could be managed individually for devices such as GPUs.

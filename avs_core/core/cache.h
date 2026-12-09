@@ -67,6 +67,12 @@ public:
   int __stdcall SetCacheHints(int cachehints,int frame_range);
 
   Device* GetDevice() const { return device; }
+  // memory pressure (ScriptEnvironment::ShrinkCache) does not take this cache below this many slots
+  int GetPressureFloor() const;
+  // data size of one frame of this cache, 0 before the first frame
+  size_t GetFrameBytes() const;
+  // share of SetMemoryMax where memory pressure starts; cache growth uses the same budget
+  static double PressureMark();
 
   static AVSValue __cdecl Create(AVSValue args, void*, IScriptEnvironment* env);
   static bool __stdcall IsCache(const PClip& c);

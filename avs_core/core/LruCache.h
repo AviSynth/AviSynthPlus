@@ -8,6 +8,7 @@
 #include <list>
 #include <unordered_map>
 #include <algorithm>
+#include <limits>
 #include "ObjectPool.h"
 #include "SimpleLruCache.h"
 #include "InternalEnvironment.h"
@@ -50,6 +51,14 @@ enum LruLookupResult
 //     (#270): their added slots are never hit. Before, a per-key threshold had to choose between
 //     these and the bookmark case (ghosted > 0: unbounded growth in #270/#379; ghosted > 1 (3.7.6):
 //     bookmarks never cached, keys reused once at a constant distance never cached either).
+//   - Only a cycle that can fit under the memory limit is chased. A ghost hit tells the capacity
+//     the key would have needed, its LRU stack distance: the capacity when it was evicted plus the
+//     misses since (each one a newer key). Evictions by a shrink do not count, so memory pressure
+//     cannot make a cycle look longer. If that capacity is more than the frames of this size within
+//     the whole SetMemoryMax budget (the caller's budget_slots), the cache does not grow: in an LRU cache a cycle longer than the capacity hits nothing, and the slots added only
+//     push the other caches out (an 800-frame GUI play loop on HD frames: the HD caches stay, the
+//     loop is cached where its frames are small enough to fit). Cycles up to SOFT_LIMIT_SLOTS
+//     always grow (temporal windows), so SetMemoryMax stays a soft limit.
 //
 // Shrink
 //   Over a window of max(SHRINK_WINDOW_MIN, 4 * capacity) misses the deepest hit position is
@@ -80,8 +89,10 @@ enum LruLookupResult
 //
 // Memory limit
 //   Independently of the above, ScriptEnvironment lowers the maximum capacity of the least recently
-//   used caches when frame allocation hits SetMemoryMax, and raises it again by one per request
-//   (MC_NodAndExpandCache) when a cache's requested capacity is above its allowed one.
+//   used caches when frame allocation hits SetMemoryMax, until the request is covered, but not below
+//   working_depth() (the slots that served hits in the current and previous shrink window), and
+//   raises it again by one per request (MC_NodAndExpandCache) when a cache's requested capacity is
+//   above its allowed one.
 // ---------------------------------------------------------------------------------------------
 template<typename K, typename V>
 class LruCache : public std::enable_shared_from_this<LruCache<K, V> >
@@ -98,14 +109,16 @@ private:
   {
     K key;
     size_t ghosted;
+    size_t evicted_at;     // miss_seq when the key was evicted last
+    size_t cap_at_evict;   // capacity then
 
     LruGhostEntry() :
-      key(0), ghosted(0)
+      key(0), ghosted(0), evicted_at(0), cap_at_evict(0)
     {
     }
 
-    LruGhostEntry(K key, size_t ghosted) :
-      key(key), ghosted(ghosted)
+    LruGhostEntry(K key, size_t ghosted, size_t evicted_at = 0, size_t cap_at_evict = 0) :
+      key(key), ghosted(ghosted), evicted_at(evicted_at), cap_at_evict(cap_at_evict)
     {
     }
   };
@@ -148,6 +161,7 @@ private:
   static constexpr size_t UNPROVEN_GROWTH = 32;
   static constexpr size_t SHRINK_WINDOW_MIN = 64;
   static constexpr size_t SHRINK_SLACK = 8;
+  static constexpr size_t SOFT_LIMIT_SLOTS = 16;
 
   CacheMode mode;
   CacheType MainCache;
@@ -162,7 +176,9 @@ private:
   size_t unproven = 0;          // slots added since the last proof of steady reuse
   size_t window_misses = 0;     // misses in the current shrink window
   size_t window_max_depth = 0;  // deepest hit position + 1 in the current shrink window
+  size_t last_window_max_depth = 0; // the same for the previous window
   size_t proven_depth = 0;      // deepest hit position + 1 ever: a shrink keeps these slots while the cache is in use
+  size_t miss_seq = 0;          // misses so far (stored or not): each one a key newer than the others
 
 #ifdef AVS_CACHE_EXPERIMENT
 public:
@@ -225,6 +241,7 @@ private:
       }
     }
     window_misses = 0;
+    last_window_max_depth = window_max_depth;
     window_max_depth = 0;
   }
 
@@ -242,11 +259,13 @@ private:
     auto *g = me->GhostLookup(entry.key, &ghost_found);
     if (!ghost_found)
     {
-      *g = LruGhostEntry(entry.key, entry.value->ghosted + 1);
+      *g = LruGhostEntry(entry.key, entry.value->ghosted + 1, me->miss_seq, me->MainCache.capacity());
     }
     else
     {
       g->ghosted++;
+      g->evicted_at = me->miss_seq;
+      g->cap_at_evict = me->MainCache.capacity();
     }
 
     entry.value->reset(0, NULL);
@@ -267,6 +286,13 @@ public:
   size_type size() const
   {
     return MainCache.size();
+  }
+
+  // slots that served hits lately (current and previous shrink window): memory pressure leaves these
+  size_t working_depth() const
+  {
+    std::unique_lock<std::mutex> global_lock(mutex);
+    return std::max(window_max_depth, last_window_max_depth);
   }
 
   size_t requested_capacity() const
@@ -300,7 +326,9 @@ public:
     MainCache.set_limits(min, max);
   }
 
-  LruLookupResult lookup(const K& key, handle *hndl, bool block_for_completion, V& foundItem, bool* suppressCaching = nullptr)
+  // budget_slots: frames of this cache's size within the memory limit (SIZE_MAX: not known)
+  LruLookupResult lookup(const K& key, handle *hndl, bool block_for_completion, V& foundItem, bool* suppressCaching = nullptr,
+    size_t budget_slots = std::numeric_limits<size_t>::max())
   {
     // suppress: a cache above us in this GetFrame chain has just grown to keep this frame itself
     const bool suppress = (suppressCaching != nullptr) && *suppressCaching;
@@ -316,6 +344,8 @@ public:
     // CACHE_OPTIMAL_SIZE: a suppressed request is not stored at all
     const bool lookup_only = suppress && mode == CACHE_OPTIMAL_SIZE;
     entry_ptr* entryp = MainCache.lookup(key, &found, lookup_only, &hit_pos);
+    if (!found)
+      miss_seq++;
 
     if (found)
     {
@@ -390,7 +420,11 @@ public:
 #endif
         if (g->ghosted >= 2)
           unproven = 0; // steady reuse proven
-        if (mode != CACHE_NO_RESIZE)
+        // the capacity this key would have needed to be a hit (LRU stack distance), see the class comment
+        const size_t needed = g->cap_at_evict + (miss_seq - g->evicted_at);
+        // a cycle that cannot fit under the memory limit is not chased (soft limit: short ones always)
+        const bool affordable = needed <= std::max(budget_slots, MainCache.capacity() + SOFT_LIMIT_SLOTS);
+        if (mode != CACHE_NO_RESIZE && affordable)
         {
           if (unproven < UNPROVEN_GROWTH)
           {
@@ -420,6 +454,8 @@ public:
       else
       {
         g->ghosted++;
+        g->evicted_at = miss_seq;
+        g->cap_at_evict = MainCache.capacity();
         return LRU_LOOKUP_NO_CACHE;
       }
     } // if

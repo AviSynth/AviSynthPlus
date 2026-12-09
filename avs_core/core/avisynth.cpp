@@ -1138,12 +1138,12 @@ private:
 #endif
 
   std::unique_ptr<DeviceManager> Devices;
-  CacheRegistryType CacheRegistry;
-  AvsCache* FrontCache;
+  CacheRegistryType CacheRegistry; // every cache, least recently used first
+  AvsCache* FrontCache; // the cache registered last (Invoke names it); also in CacheRegistry
   VideoFrame* GetNewFrame(size_t vfb_size, size_t margin, Device* device);
   VideoFrame* GetFrameFromRegistry(size_t vfb_size, Device* device);
   void RegisterSubFrameInRegistry(size_t vfb_size, VideoFrameBuffer* vfb, VideoFrame* new_frame);
-  int ShrinkCache(Device* device);
+  int ShrinkCache(Device* device, size_t request);
   void FreeUnusedFrameBuffers(Device* device);
   VideoFrame* AllocateFrame(size_t vfb_size, size_t margin, Device* device);
   std::recursive_mutex memory_mutex;
@@ -4295,8 +4295,10 @@ VideoFrame* ScriptEnvironment::GetNewFrame(size_t vfb_size, size_t margin, Devic
      *   No unused instance was found, try to allocate a new one
    * -----------------------------------------------------------
    */
-   // We reserve 15% for unaccounted stuff
-  if (device->memory_used + vfb_size < device->memory_max * 0.85f) {
+  // Before 3.7.7 a 15% reserve (allocation stopped at 85% of SetMemoryMax) while cache growth was
+  // allowed up to the limit: a cycle in between grew and was cut back on every round. One mark now,
+  // the same as the cache growth budget (AvsCache::PressureMark).
+  if (device->memory_used + vfb_size < device->memory_max * AvsCache::PressureMark()) {
     frame = AllocateFrame(vfb_size, margin, device);
   }
   if (frame != NULL)
@@ -4321,7 +4323,7 @@ VideoFrame* ScriptEnvironment::GetNewFrame(size_t vfb_size, size_t margin, Devic
   * Couldn't allocate, shrink cache and get more unused frames
   * -----------------------------------------------------------
   */
-  const int shrinkcount = ShrinkCache(device);
+  const int shrinkcount = ShrinkCache(device, vfb_size);
 
   /* -----------------------------------------------------------
   *   Try to return an unused frame again: a buffer just released
@@ -4433,34 +4435,43 @@ VideoFrame* ScriptEnvironment::GetNewFrame(size_t vfb_size, size_t margin, Devic
   return NULL;
 }
 
-// Takes one slot from each cache on 'device' that holds frames (least recently used caches first
-// in the registry order). Released frames go back to the frame registry; returns the number of
-// caches shrunk. FreeUnusedFrameBuffers frees the unused buffers afterwards.
-int ScriptEnvironment::ShrinkCache(Device *device)
+// Takes one slot from caches on 'device', least recently used caches first (registry order), until
+// the released frames cover 'request' (bytes). A cache keeps the slots that served hits lately
+// (AvsCache::GetPressureFloor): below its working set every frame would be computed again, so when
+// all caches are at their floor nothing is taken and memory goes over SetMemoryMax (a soft limit:
+// the frames in flight of a temporal filter chain may need more). Taking one slot from every cache
+// for every allocation (before 3.7.7) shed dozens of frames per request and made the caches
+// thrash. Released frames go back to the frame registry; returns the number of caches shrunk.
+// FreeUnusedFrameBuffers frees the unused buffers afterwards.
+int ScriptEnvironment::ShrinkCache(Device *device, size_t request)
 {
   /* -----------------------------------------------------------
   *   Shrink cache to keep memory limit
   * -----------------------------------------------------------
   */
   int shrinkcount = 0;
+  size_t released = 0;
 
-  for (auto &cit: CacheRegistry)
+  for (AvsCache* cache : CacheRegistry)
   {
     // Oh darn. We'd need more memory than we are allowed to use.
     // Let's reduce the amount of caching.
 
     // We try to shrink least recently used caches first.
 
-    AvsCache* cache = cit;
     if (cache->GetDevice() != device) {
       continue;
     }
     int cache_size = cache->SetCacheHints(CACHE_GET_SIZE, 0);
-    if (cache_size != 0)
+    // slots that served hits lately stay: below the working set every frame would be computed again
+    if (cache_size > cache->GetPressureFloor())
     {
       _RPT2(0, "ScriptEnvironment::EnsureMemoryLimit shrink cache. cache=%p new size=%d\n", (void*)cache, cache_size - 1);
       cache->SetCacheHints(CACHE_SET_MAX_CAPACITY, cache_size - 1);
       shrinkcount++;
+      released += cache->GetFrameBytes();
+      if (released >= request)
+        break;
     } // if
   } // for cit
 
@@ -5071,8 +5082,9 @@ void* ScriptEnvironment::ManageCache(int key, void* data) {
   case MC_RegisterCache:
   {
     AvsCache* cache = reinterpret_cast<AvsCache*>(data);
-    if (FrontCache != NULL)
-      CacheRegistry.push_back(FrontCache);
+    // The last registered cache is in the registry too: kept outside, it was never shrunk under
+    // memory pressure, and in a GUI that is the display cache (largest frames, end of the chain).
+    CacheRegistry.push_back(cache);
     FrontCache = cache;
     break;
   }
@@ -5082,8 +5094,7 @@ void* ScriptEnvironment::ManageCache(int key, void* data) {
     AvsCache* cache = reinterpret_cast<AvsCache*>(data);
     if (FrontCache == cache)
       FrontCache = NULL;
-    else
-      CacheRegistry.remove(cache);
+    CacheRegistry.remove(cache);
     break;
   }
   // Called by Cache instances when they want to expand their limit
@@ -5092,10 +5103,7 @@ void* ScriptEnvironment::ManageCache(int key, void* data) {
     AvsCache* cache = reinterpret_cast<AvsCache*>(data);
 
     // Nod
-    if (cache != FrontCache)
-    {
-      CacheRegistry.move_to_back(cache);
-    }
+    CacheRegistry.move_to_back(cache);
 
     // Given that we are within our memory limits,
     // try to expand the limit of those caches that
@@ -5108,10 +5116,10 @@ void* ScriptEnvironment::ManageCache(int key, void* data) {
       return 0;
 
     Device* device = cache->GetDevice();
-    if ((device->memory_used > device->memory_max) || (device->memory_max - device->memory_used < device->memory_max*0.1f))
+    if (device->memory_used > device->memory_max * AvsCache::PressureMark())
     {
-      // If we don't have enough free reserves, take away a cache slot from
-      // a cache instance that hasn't been used since long.
+      // Over the limit: take away a cache slot from a cache instance that
+      // hasn't been used since long (the same mark as GetNewFrame's).
 
       for (AvsCache* old_cache : CacheRegistry)
       {
@@ -5119,7 +5127,7 @@ void* ScriptEnvironment::ManageCache(int key, void* data) {
           continue;
         }
         int osize = old_cache->SetCacheHints(CACHE_GET_SIZE, 0);
-        if (osize != 0)
+        if (osize > old_cache->GetPressureFloor())
         {
           old_cache->SetCacheHints(CACHE_SET_MAX_CAPACITY, osize - 1);
           break;
@@ -5137,10 +5145,6 @@ void* ScriptEnvironment::ManageCache(int key, void* data) {
   case MC_NodCache:
   {
     AvsCache* cache = reinterpret_cast<AvsCache*>(data);
-    if (cache == FrontCache) {
-      return 0;
-    }
-
     CacheRegistry.move_to_back(cache);
     break;
   } // case

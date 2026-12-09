@@ -106,6 +106,9 @@ All changes since r5111, in short (details: "3.7.7 development" below):
   per-call state is kept per OS thread now (existed since 3.6.0).
 - Frame cache: a branch used for a few seconds keeps its source frames while another branch runs alone for minutes
   (ScriptClip switching TDecimate / ChangeFPS, doom9 p=2053179): clip2 after 60 s of clip1 18-20 -> 4.5 ms per frame.
+- Frame cache at the SetMemoryMax limit (gispos, AvsPmod 800-frame play loop on QTGMC + 1080p resize): the loop no
+  longer freezes (3rd round 470 ms per frame at 6.4 GB with a 4 GB limit), it is cached where it fits: 2.9 ms per
+  frame at 2.5 GB, with SetMemoryMax(1024) 3.3 ms at 680 MB (existed since 3.4.0).
 - Arrays: indexed assignment a[i] = v, a[i, j] = v, d["key"] = v, a[] = v (append), global g[i] = v; reads and the
   ArraySet family no longer copy the whole array. Per operation, before -> now, 10 / 100 / 1000 elements:
   read 5.4 / 14 / 95 us -> 0.2 us, set 6 / 20 / 157 us -> 0.2 us, append 5 / 13 / 80 us -> 0.2 / 0.6 / 3.5 us.
@@ -1081,6 +1084,39 @@ Bugfixes, bugs in normal use:
 - Fix: near the SetMemoryMax limit (MC_NodAndExpandCache), a growing cache took one slot from the least recently
   used cache of the device, but read the size of itself instead of that cache (cache-> instead of old_cache->), and
   set the other cache's limit to that size - 1: it shrank too much, or not at all. Existed since AviSynth+ MT (2014).
+- Fix: a GUI play loop longer than the frames fitting under SetMemoryMax froze AviSynth and the GUI (gispos, AvsPmod:
+  timeline range of 800 frames played in a loop, QTGMC(Preset="Fast", FPSDivisor=2).Spline36Resize(1920,1080),
+  with or without Prefetch). From the 3rd round on every frame took 0.5-0.9 s, memory went to 6.4 GB with the
+  default 4 GB limit, and SetMemoryMax(1024) froze the same way. Three causes:
+  - The cache registered last (FrontCache, in AvsPmod the display ConvertToRGB32 output, the biggest frames) was
+    never shrunk under memory pressure: it was kept out of the list the shrinking walks. It grew to all 800 RGB32
+    frames (6.6 GB) while every other cache, QTGMC's temporal ones included, was cut to 0 and each frame went
+    through the whole chain about 2400 times. It is in the list now, as the most recently used cache.
+  - A cache grew for a loop it could never hold. Every frame of the loop came back after being evicted, which
+    counts as proof of reuse, so the cache grew by one slot per frame, the memory limit took slots back, and so on.
+    But in an LRU cache a cycle longer than the capacity hits nothing. The ghost list now remembers the capacity and
+    the miss count when each frame was evicted: their sum with the misses since then is the capacity the frame would
+    have needed (its LRU stack distance; shrinks do not count, so pressure cannot make a cycle look longer). A cache
+    grows only if that many frames of its size fit in SetMemoryMax (all of it: the other caches give way).
+    Short cycles (up to 16 frames: temporal windows) always grow, so the limit stays soft. In the loop above the
+    1080p caches do not grow, the 720x576 QTGMC output holds the 800 frames, and only the resize is computed again.
+  - Each frame allocation over the limit took one slot from every cache, dozens of frames for one request. Now it
+    takes slots from the least recently used caches only until the request is covered, and not below the slots
+    that served hits in a cache's last two shrink windows. If nothing is left to take, memory goes over the limit:
+    the frames in flight of a temporal chain may need more than SetMemoryMax, and recomputing them is worse.
+  - Allocation started taking cache slots at 85% of SetMemoryMax (a 15% reserve), the growth checks went up to the
+    limit: a loop between the two grew and was cut back on every round. One mark now, the limit itself, so the
+    caches may fill SetMemoryMax (before they also did, past the 85%, but only by thrashing).
+  Play loop of 800 frames, 3rd / 5th round, peak memory: default limit 467 ms / -, 6.4 GB -> 11 / 2.9 ms per frame,
+  2.5 GB; SetMemoryMax(1024) 848 ms / -, 6.4 GB -> 11 / 3.3 ms, 680 MB; SetMemoryMax(8000) 16 / 12 ms, 6.8 GB ->
+  11 / 3.9 ms, 8.0 GB. 8K (50 MB frames) with Prefetch(8), SetMemoryMax(4096): AvsPmod play loop 28.9 s, 9.4 GB ->
+  20 s, 4.1 GB. Same 8K chain with a 28-frame read-ahead (MPC-HC), 6 rounds: SetMemoryMax(6000) 14.4 s -> 14.1 s,
+  5.9 GB; 5300 17.7 s -> 17.6 s; 3 rounds at SetMemoryMax(2048) 23 s at 5.2 GB (the uncounted output cache held
+  everything) -> 22-24 s at 3.3-3.6 GB (the frames in flight and the read-ahead do not fit in 2 GB, the limit is
+  exceeded as little as they need).
+  The cache regression set (bookmarks, #270, #379, encodes, QTGMC, MDegrain, Srestore, the
+  ScriptClip TDecimate/ChangeFPS switching of doom9 p=2053179 on a 10 minute clip) is unchanged: none of it reaches
+  the limit. Existed since 3.4.0 (FrontCache, SetMemoryMax support 2014); the growth part since 3.7.7 development.
 - Fix: the $PluginFunctions$ list, read by tools such as AVSMeter, split the function names of a plugin whose DLL
   file name contains spaces (e.g. TimeStretch 泳装 ű.dll gave the entries 泳装 and ű_TimeStretch). The space is
   written as _ in the listed name now, so every entry stays one token and the pairs stay aligned. The name

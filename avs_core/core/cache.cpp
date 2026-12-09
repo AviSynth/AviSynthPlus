@@ -117,6 +117,14 @@ public:
   }
 };
 
+#ifdef AVS_CACHE_EXPERIMENT
+// AVS_CACHE_MARK=<percent> (A/B, helper/cache_harness); 85 was the allocation mark before 3.7.7
+static const double g_pressure_mark = getenv("AVS_CACHE_MARK") ? atoi(getenv("AVS_CACHE_MARK")) / 100.0 : 1.0;
+#else
+static constexpr double g_pressure_mark = 1.0;
+#endif
+double AvsCache::PressureMark() { return g_pressure_mark; }
+
 struct CachePimpl
 {
   PClip child;
@@ -135,6 +143,9 @@ struct CachePimpl
   int64_t ac_expected_next;
   int ac_too_small_count;
   long ac_currentscore;
+
+  // data size of the frames this cache holds (0 until the first one), for the memory limit check
+  std::atomic<size_t> frame_bytes{ 0 };
 
 #ifdef AVS_CACHE_EXPERIMENT
   std::atomic<uint64_t> stat_requests{ 0 };     // GetFrame calls
@@ -167,6 +178,16 @@ struct CachePimpl
   }
 };
 
+
+size_t AvsCache::GetFrameBytes() const
+{
+  return _pimpl->frame_bytes.load(std::memory_order_relaxed);
+}
+
+int AvsCache::GetPressureFloor() const
+{
+  return (int)_pimpl->VideoCache->working_depth();
+}
 
 AvsCache::AvsCache(const PClip& _child, Device* device, std::mutex& CacheGuardMutex, InternalEnvironment* env) :
   Env(env),
@@ -271,8 +292,16 @@ PVideoFrame __stdcall AvsCache::GetFrame(int n, IScriptEnvironment* env_)
 
   // growth suppression for the caches below: the lookup turns it on when this cache grows for the frame
   bool suppress = env->GetSupressCaching();
+  // frames of this size within the whole SetMemoryMax budget: growth for a longer cycle buys no hits.
+  // Not the free headroom: that is taken by other caches, which give way under pressure, and it
+  // would make the decision depend on the memory state it changes. (Subtracting the other caches'
+  // working sets was tried: the frames in flight count as working set and starve the budget.)
+  size_t budget = std::numeric_limits<size_t>::max();
+  const size_t fbytes = _pimpl->frame_bytes.load(std::memory_order_relaxed);
+  if (fbytes != 0)
+    budget = (size_t)((uint64_t)(device->memory_max * g_pressure_mark) / fbytes);
   // fill result in lookup before releasing cache handle lock
-  const LruLookupResult LruLookupRes = _pimpl->VideoCache->lookup(n, &cache_handle, true, result, &suppress);
+  const LruLookupResult LruLookupRes = _pimpl->VideoCache->lookup(n, &cache_handle, true, result, &suppress, budget);
   if (suppress)
     env->SetSupressCaching(true);
 
@@ -315,6 +344,7 @@ PVideoFrame __stdcall AvsCache::GetFrame(int n, IScriptEnvironment* env_)
             env->ApplyMessage(&result, _pimpl->vi, error_msg, _pimpl->vi.width / 5, 0xa0a0a0, 0, 0);
         }
 
+        _pimpl->frame_bytes.store(result->GetFrameBuffer()->GetDataSize(), std::memory_order_relaxed);
         cache_handle.first->value = result; // not after commit!
   #ifdef X86_32
         _mm_empty();
@@ -373,6 +403,8 @@ PVideoFrame __stdcall AvsCache::GetFrame(int n, IScriptEnvironment* env_)
     _pimpl->stat_miss_nocache++;
 #endif
     result = _pimpl->child->GetFrame(n, env);
+    if (_pimpl->frame_bytes.load(std::memory_order_relaxed) == 0)
+      _pimpl->frame_bytes.store(result->GetFrameBuffer()->GetDataSize(), std::memory_order_relaxed);
 #ifdef _DEBUG
       t_end = std::chrono::high_resolution_clock::now();
       std::chrono::duration<double> elapsed_seconds = t_end - t_start;

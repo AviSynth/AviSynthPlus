@@ -23,6 +23,7 @@ Contents:
    avisynthdoc/contributing/visual_studio_cmake_presets
    avisynthdoc/contributing/cross_macos
    avisynthdoc/contributing/avisynth_conversion_paths
+   avisynthdoc/contributing/frame_cache_design
    avisynthdoc/contributing/contributing_with_git
    avisynthdoc/index
 
