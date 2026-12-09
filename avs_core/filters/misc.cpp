@@ -238,8 +238,22 @@ PVideoFrame SkewRows::GetFrame(int n, IScriptEnvironment* env) {
     dptr[d++] = sptr[s++];
   }
 
-  while (d < drowsize)
-    dptr[d++] = 128;
+  // the rest of the last row: mid grey of the sample type (d is on a sample boundary: rows are whole pixels)
+  const int pixelsize = vi.ComponentSize();
+  if (pixelsize == 1) {
+    while (d < drowsize)
+      dptr[d++] = 128;
+  }
+  else if (pixelsize == 2) {
+    const uint16_t grey = vi.IsFloat16() ? (uint16_t)0x3800 // 0.5 in 16 bit float
+      : (uint16_t)(1 << (vi.BitsPerComponent() - 1));
+    for (; d < drowsize; d += 2)
+      *reinterpret_cast<uint16_t*>(dptr + d) = grey;
+  }
+  else {
+    for (; d < drowsize; d += 4)
+      *reinterpret_cast<float*>(dptr + d) = 0.5f;
+  }
 
   return dst;
 

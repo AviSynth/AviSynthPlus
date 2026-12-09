@@ -267,6 +267,8 @@ the output of the different CPU paths, then analysed and fixed with AI tools. So
 
 Bugs in normal use
 ^^^^^^^^^^^^^^^^^^
+- Fix: :doc:`SkewRows <corefilters/skewrows>`, above 8 bit: the padding of the last line was byte 128 (10-14 bit:
+  out of range, 32 / 16 bit float: black); now mid grey for every format. Existed since 2016 (Y16 / Y32 input).
 - Fix: :doc:`BlankClip <corefilters/blankclip>`, :doc:`AddBorders <corefilters/addborders>`,
   :doc:`LetterBox <corefilters/letterbox>`, YUVA 10-16 bit: the alpha of ``color`` was shifted, not full range
   (an opaque $FF gave 65280 at 16 bit); now 255 gives the maximum, as for RGB(A), 32 bit float and ConvertBits.

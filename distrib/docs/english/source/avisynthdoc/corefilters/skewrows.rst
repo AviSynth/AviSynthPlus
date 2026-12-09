@@ -16,7 +16,9 @@ Syntax and Parameters
 .. describe:: clip
 
     Source clip. All :doc:`interleaved <../FilterSDK/InterleavedImageFormat>`
-    pixel formats are supported (including Y8).
+    pixel formats (RGB24, RGB32, RGB48, RGB64, YUY2) and the greyscale formats
+    (Y8, Y10-Y16, Y32, 16 bit float Y) are supported. Other planar formats are
+    not.
 
 .. describe:: skew
 
@@ -28,7 +30,8 @@ Syntax and Parameters
     one single very long row, then slice them up based on the new width (= input
     width + ``skew``). When the skew amount is negative, the last skew pixels of
     each line are added to the beginning of the next line and you get some extra
-    lines at the end. The last line is padded with grey pixels when required.
+    lines at the end. The last line is padded with mid grey when required (128
+    at 8 bit, 512 at 10 bit, 32768 at 16 bit, 0.5 for float).
 
     The geometry of the output is calculated as follows:
 
@@ -68,10 +71,14 @@ pixel_type:
 Changelog
 ----------
 
-+----------------+-----------------+
-| Version        | Changes         |
-+================+=================+
-| AviSynth 2.6.0 | Initial release |
-+----------------+-----------------+
++-----------------+-----------------------------------------------------------+
+| Version         | Changes                                                   |
++=================+===========================================================+
+| AviSynth+ 3.7.7 | Fix: the padding of the last line was byte 128, mid grey  |
+|                 | only at 8 bit (10-14 bit: out of range, float: black);    |
+|                 | now mid grey at every bit depth.                          |
++-----------------+-----------------------------------------------------------+
+| AviSynth 2.6.0  | Initial release                                           |
++-----------------+-----------------------------------------------------------+
 
 $Date: 2022/03/17 12:22:43 $

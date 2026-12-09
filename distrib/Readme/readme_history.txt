@@ -1012,6 +1012,9 @@ Bugfixes:
   comparing the output of the different CPU paths, then analysed and fixed with AI tools. Some were reported by users.
 
 Bugfixes, bugs in normal use:
+- Fix: SkewRows, above 8 bit: the padding of the last line (when the skewed rows do not fill it) was written as
+  byte 128: 0x8080 = 32896 at 10-14 bit (out of range), -4.7e-38 for 32 bit float, -7.6e-6 for 16 bit float
+  (black). Now mid grey of the format: 1 << (bits - 1), 0.5 for float. Existed since 2016 (Y16 / Y32 input).
 - Fix: BlankClip, AddBorders, LetterBox, YUVA 10-16 bit integer: the alpha byte of color was shifted like Y, U, V
   (255 -> 1020 at 10 bit, 65280 at 16 bit), so an opaque color was not opaque (0.4% of the other clip showed
   through in Layer / Overlay), and the same clip made at 8 bit and converted by ConvertBits gave 65535. Alpha is
