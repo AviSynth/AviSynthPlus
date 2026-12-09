@@ -310,6 +310,9 @@ Bugs in normal use
   on any machine, so ``Prefetch()`` without a thread count used 5 threads. MSVC builds counted the cores of one
   processor group only (at most 64 logical CPUs). Now every Windows build counts the cores of all groups. Existed
   since 2016 (GCC builds of the core).
+- Fix: on Linux the physical CPU core count was too low on multi-socket machines and some ARM big.LITTLE chips
+  (cores with the same core number in another socket or cluster were counted once). Now the cores are counted from
+  the kernel's per-core CPU lists. Existed since 3.6.0.
 - Fix: the ``$PluginFunctions$`` list, read by tools such as AVSMeter, split the function names of a plugin whose DLL
   file name contains spaces (e.g. ``TimeStretch 泳装 ű.dll`` gave the entries ``泳装`` and ``ű_TimeStretch``). The
   space is written as ``_`` in the listed name now, so every entry stays one token and the pairs stay aligned.

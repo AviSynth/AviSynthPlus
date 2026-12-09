@@ -1123,6 +1123,11 @@ Bugfixes, bugs in normal use:
   only (at most 64 logical CPUs). Now GetLogicalProcessorInformationEx(RelationProcessorCore) for all groups, with
   any compiler, looked up at run time (the old function is the fallback on XP). 8-core CPU: GCC build 4 -> 8.
   Existed since 2016 (GCC builds of the core).
+- Fix: physical CPU count on Linux: distinct topology/core_id values were counted, but core_id restarts per
+  package (2 sockets x 4 cores gave 4) and, on some ARM SoCs, per cluster (big.LITTLE 4+4 gave 4), maybe per die.
+  Now the distinct topology/thread_siblings_list values (the CPUs sharing a core, as the kernel lists them) of the
+  online CPUs are counted; only cpuN folders are read. Checked on WSL2 (i7-11700: 8) and on test sysfs trees.
+  Existed since 3.6.0.
 - Fix: the $PluginFunctions$ list, read by tools such as AVSMeter, split the function names of a plugin whose DLL
   file name contains spaces (e.g. TimeStretch 泳装 ű.dll gave the entries 泳装 and ű_TimeStretch). The space is
   written as _ in the listed name now, so every entry stays one token and the pairs stay aligned. The name

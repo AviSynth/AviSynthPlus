@@ -403,19 +403,20 @@ static size_t GetNumPhysicalCPUs()
   }
   return 0;
 #elif defined(AVS_LINUX)
-  std::set<int> core_ids;
-  for (auto& p : fs::directory_iterator("/sys/devices/system/cpu")) {
-    if (!p.path().filename().string().rfind("cpu", 0)) {
-      std::ifstream ifs(p.path() / "topology/core_id");
-      int core_id;
-      if (ifs) {
-        ifs >> core_id;
-        if (ifs)
-          core_ids.insert(core_id);
-      }
-    }
+  // A core is a distinct thread_siblings_list: the CPUs sharing the core, as the kernel lists them. No ID
+  // numbering is assumed (core_id restarts per package, on some ARM SoCs per cluster, maybe per die).
+  std::set<std::string> cores;
+  std::error_code ec;
+  for (auto& p : fs::directory_iterator("/sys/devices/system/cpu", ec)) {
+    const std::string name = p.path().filename().string();
+    if (name.rfind("cpu", 0) != 0 || name.size() == 3 || name.find_first_not_of("0123456789", 3) != std::string::npos)
+      continue; // cpuN only, not cpufreq, cpuidle
+    std::ifstream ifs(p.path() / "topology/thread_siblings_list");
+    std::string siblings;
+    if (ifs >> siblings) // none: offline CPU
+      cores.insert(siblings);
   }
-  return core_ids.size();
+  return cores.size();
 #elif defined(AVS_MACOS)
   int cpu_cnt = 0;
   size_t cpu_cnt_size = sizeof(cpu_cnt);
