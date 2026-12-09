@@ -1117,6 +1117,12 @@ Bugfixes, bugs in normal use:
   The cache regression set (bookmarks, #270, #379, encodes, QTGMC, MDegrain, Srestore, the
   ScriptClip TDecimate/ChangeFPS switching of doom9 p=2053179 on a 10 minute clip) is unchanged: none of it reaches
   the limit. Existed since 3.4.0 (FrontCache, SetMemoryMax support 2014); the growth part since 3.7.7 development.
+- Fix: physical CPU count (AEP_PHYSICAL_CPUS, the default thread count of Prefetch() is that + 1) on Windows builds
+  made with MinGW GCC or llvm-mingw (the ARM64 release among them): it was a fixed 4 on any machine, the real count
+  was read under MSVC only. MSVC builds used GetLogicalProcessorInformation, which sees the caller's processor group
+  only (at most 64 logical CPUs). Now GetLogicalProcessorInformationEx(RelationProcessorCore) for all groups, with
+  any compiler, looked up at run time (the old function is the fallback on XP). 8-core CPU: GCC build 4 -> 8.
+  Existed since 2016 (GCC builds of the core).
 - Fix: the $PluginFunctions$ list, read by tools such as AVSMeter, split the function names of a plugin whose DLL
   file name contains spaces (e.g. TimeStretch 泳装 ű.dll gave the entries 泳装 and ű_TimeStretch). The space is
   written as _ in the listed name now, so every entry stays one token and the pairs stay aligned. The name

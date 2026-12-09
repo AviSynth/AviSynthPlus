@@ -306,6 +306,10 @@ Bugs in normal use
   cache (the GUI's display output) was never shrunk, caches grew for loops they could never hold, and every
   allocation over the limit took a slot from every cache. Now the loop is cached where it fits (2.9 ms per frame,
   2.5 GB; ``SetMemoryMax(1024)``: 3.3 ms, 680 MB); the limit stays soft for temporal windows. Existed since 3.4.0.
+- Fix: Windows builds made with MinGW GCC or llvm-mingw (the ARM64 release among them) reported 4 physical CPU cores
+  on any machine, so ``Prefetch()`` without a thread count used 5 threads. MSVC builds counted the cores of one
+  processor group only (at most 64 logical CPUs). Now every Windows build counts the cores of all groups. Existed
+  since 2016 (GCC builds of the core).
 - Fix: the ``$PluginFunctions$`` list, read by tools such as AVSMeter, split the function names of a plugin whose DLL
   file name contains spaces (e.g. ``TimeStretch 泳装 ű.dll`` gave the entries ``泳装`` and ``ű_TimeStretch``). The
   space is written as ``_`` in the listed name now, so every entry stays one token and the pairs stay aligned.

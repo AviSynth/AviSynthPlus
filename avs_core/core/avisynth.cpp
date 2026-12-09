@@ -50,6 +50,7 @@
 #include "MappedList.h"
 #include <chrono>
 #include <vector>
+#include <cstring>
 #include <iostream>
 #include <fstream>
 #include <sstream>
@@ -353,157 +354,54 @@ struct {
 const _PixelClip PixelClip;
 
 
-#ifdef MSVC
-// Helper function to count set bits in the processor mask.
-template<typename T>
-static uint32_t CountSetBits(T bitMask)
-{
-  uint32_t LSHIFT = sizeof(T) * 8 - 1;
-  uint32_t bitSetCount = 0;
-  T bitTest = (T)1 << LSHIFT;
-  uint32_t i;
-
-  for (i = 0; i <= LSHIFT; ++i)
-  {
-    bitSetCount += ((bitMask & bitTest) ? 1 : 0);
-    bitTest /= 2;
-  }
-
-  return bitSetCount;
-}
-#endif
-
 static size_t GetNumPhysicalCPUs()
 {
 #if defined(AVS_WINDOWS)
-#ifdef MSVC
+  // Physical cores of all processor groups, with any compiler (before 3.7.7: MSVC only, the MinGW and llvm-mingw
+  // builds returned 4). GetLogicalProcessorInformationEx (Windows 7+) sees every group; the old
+  // GetLogicalProcessorInformation only the caller's group (at most 64 logical CPUs), kept as the fallback for XP.
+  // Both are looked up at run time; only the leading fields of each record are read (Relationship, then Size for
+  // the variable-size Ex records), so no SDK version guard matters.
+  HMODULE k32 = GetModuleHandleW(L"kernel32");
+  if (k32 == NULL)
+    return 0;
+  typedef BOOL(WINAPI* LPFN_GLPIEX)(LOGICAL_PROCESSOR_RELATIONSHIP, void*, PDWORD);
   typedef BOOL(WINAPI* LPFN_GLPI)(PSYSTEM_LOGICAL_PROCESSOR_INFORMATION, PDWORD);
-  LPFN_GLPI glpi;
-  BOOL done = FALSE;
-  PSYSTEM_LOGICAL_PROCESSOR_INFORMATION buffer = NULL;
-  PSYSTEM_LOGICAL_PROCESSOR_INFORMATION ptr = NULL;
-  DWORD returnLength = 0;
-  [[maybe_unused]] DWORD logicalProcessorCount = 0;
-  [[maybe_unused]] DWORD numaNodeCount = 0;
-  [[maybe_unused]] DWORD processorCoreCount = 0;
-  [[maybe_unused]] DWORD processorL1CacheCount = 0;
-  [[maybe_unused]] DWORD processorL2CacheCount = 0;
-  [[maybe_unused]] DWORD processorL3CacheCount = 0;
-  [[maybe_unused]] DWORD processorPackageCount = 0;
-  DWORD byteOffset = 0;
-  PCACHE_DESCRIPTOR Cache;
-
-  glpi = (LPFN_GLPI)GetProcAddress(
-    GetModuleHandle(TEXT("kernel32")),
-    "GetLogicalProcessorInformation");
-  if (NULL == glpi)
-  {
-    //    _tprintf(TEXT("\nGetLogicalProcessorInformation is not supported.\n"));
-    return (0);
-  }
-
-  while (!done)
-  {
-    BOOL rc = glpi(buffer, &returnLength);
-
-    if (FALSE == rc)
-    {
-      if (GetLastError() == ERROR_INSUFFICIENT_BUFFER)
-      {
-        if (buffer)
-          free(buffer);
-
-        buffer = (PSYSTEM_LOGICAL_PROCESSOR_INFORMATION)malloc(
-          returnLength);
-
-        if (NULL == buffer)
-        {
-          //          _tprintf(TEXT("\nError: Allocation failure\n"));
-          return (0);
+  DWORD len = 0;
+  if (auto glpiex = (LPFN_GLPIEX)(void*)GetProcAddress(k32, "GetLogicalProcessorInformationEx")) {
+    if (!glpiex(RelationProcessorCore, nullptr, &len) && GetLastError() == ERROR_INSUFFICIENT_BUFFER && len != 0) {
+      std::vector<unsigned char> buf(len);
+      if (glpiex(RelationProcessorCore, buf.data(), &len)) {
+        size_t cores = 0;
+        for (DWORD off = 0; off + 2 * sizeof(DWORD) <= len; ) {
+          DWORD rel, size;
+          memcpy(&rel, buf.data() + off, sizeof(DWORD));
+          memcpy(&size, buf.data() + off + sizeof(DWORD), sizeof(DWORD));
+          if (size == 0)
+            break;
+          if (rel == (DWORD)RelationProcessorCore)
+            cores++;
+          off += size;
         }
+        if (cores != 0)
+          return cores;
       }
-      else
-      {
-        //        _tprintf(TEXT("\nError %d\n"), GetLastError());
-        return (0);
-      }
-    }
-    else
-    {
-      done = TRUE;
     }
   }
-
-  ptr = buffer;
-
-  while (byteOffset + sizeof(SYSTEM_LOGICAL_PROCESSOR_INFORMATION) <= returnLength)
-  {
-    switch (ptr->Relationship)
-    {
-    case RelationNumaNode:
-      // Non-NUMA systems report a single record of this type.
-      numaNodeCount++;
-      break;
-
-    case RelationProcessorCore:
-      processorCoreCount++;
-
-      // A hyperthreaded core supplies more than one logical processor.
-      logicalProcessorCount += CountSetBits<ULONG_PTR>(ptr->ProcessorMask);
-      break;
-
-    case RelationCache:
-      // Cache data is in ptr->Cache, one CACHE_DESCRIPTOR structure for each cache.
-      Cache = &ptr->Cache;
-      if (Cache->Level == 1)
-      {
-        processorL1CacheCount++;
+  if (auto glpi = (LPFN_GLPI)(void*)GetProcAddress(k32, "GetLogicalProcessorInformation")) {
+    len = 0;
+    if (!glpi(nullptr, &len) && GetLastError() == ERROR_INSUFFICIENT_BUFFER && len != 0) {
+      std::vector<SYSTEM_LOGICAL_PROCESSOR_INFORMATION> buf(len / sizeof(SYSTEM_LOGICAL_PROCESSOR_INFORMATION) + 1);
+      if (glpi(buf.data(), &len)) {
+        size_t cores = 0;
+        for (size_t i = 0; i < len / sizeof(SYSTEM_LOGICAL_PROCESSOR_INFORMATION); i++)
+          if (buf[i].Relationship == RelationProcessorCore)
+            cores++;
+        return cores;
       }
-      else if (Cache->Level == 2)
-      {
-        processorL2CacheCount++;
-      }
-      else if (Cache->Level == 3)
-      {
-        processorL3CacheCount++;
-      }
-      break;
-
-    case RelationProcessorPackage:
-      // Logical processors share a physical package.
-      processorPackageCount++;
-      break;
-
-    default:
-      //      _tprintf(TEXT("\nError: Unsupported LOGICAL_PROCESSOR_RELATIONSHIP value.\n"));
-      return (0);
     }
-    byteOffset += sizeof(SYSTEM_LOGICAL_PROCESSOR_INFORMATION);
-    ptr++;
   }
-
-  /*
-  _tprintf(TEXT("\nGetLogicalProcessorInformation results:\n"));
-  _tprintf(TEXT("Number of NUMA nodes: %d\n"),
-    numaNodeCount);
-  _tprintf(TEXT("Number of physical processor packages: %d\n"),
-    processorPackageCount);
-  _tprintf(TEXT("Number of processor cores: %d\n"),
-    processorCoreCount);
-  _tprintf(TEXT("Number of logical processors: %d\n"),
-    logicalProcessorCount);
-  _tprintf(TEXT("Number of processor L1/L2/L3 caches: %d/%d/%d\n"),
-    processorL1CacheCount,
-    processorL2CacheCount,
-    processorL3CacheCount);
-  */
-
-  free(buffer);
-
-  return processorCoreCount;
-#else
-  return 4; // TODO: GCC on Windows?
-#endif
+  return 0;
 #elif defined(AVS_LINUX)
   std::set<int> core_ids;
   for (auto& p : fs::directory_iterator("/sys/devices/system/cpu")) {
