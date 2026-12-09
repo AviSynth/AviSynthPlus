@@ -4591,146 +4591,44 @@ PVideoFrame ScriptEnvironment::NewVideoFrame(const VideoInfo& vi, const PDevice&
 }
 
 // Variant #3. without frame property source
-PVideoFrame ScriptEnvironment::NewVideoFrameOnDevice(const VideoInfo& vi, int align, Device* device) {
-  // todo: high bit-depth: we have too many types now. Do we need really check?
-  // Check requested pixel_type:
-  switch (vi.pixel_type) {
-    case VideoInfo::CS_BGR24:
-    case VideoInfo::CS_BGR32:
-    case VideoInfo::CS_YUY2:
-    case VideoInfo::CS_Y8:
-    case VideoInfo::CS_YV12:
-    case VideoInfo::CS_YV16:
-    case VideoInfo::CS_YV24:
-    case VideoInfo::CS_YV411:
-    case VideoInfo::CS_I420:
-    // AVS16 do not reject when a filter requests it
-        // planar YUV 10-32 bit
-    case VideoInfo::CS_YUV420P10:
-    case VideoInfo::CS_YUV422P10:
-    case VideoInfo::CS_YUV444P10:
-    case VideoInfo::CS_Y10:
-    case VideoInfo::CS_YUV420P12:
-    case VideoInfo::CS_YUV422P12:
-    case VideoInfo::CS_YUV444P12:
-    case VideoInfo::CS_Y12:
-    case VideoInfo::CS_YUV420P14:
-    case VideoInfo::CS_YUV422P14:
-    case VideoInfo::CS_YUV444P14:
-    case VideoInfo::CS_Y14:
-    case VideoInfo::CS_YUV420P16:
-    case VideoInfo::CS_YUV422P16:
-    case VideoInfo::CS_YUV444P16:
-    case VideoInfo::CS_Y16:
-    case VideoInfo::CS_YUV420PS:
-    case VideoInfo::CS_YUV422PS:
-    case VideoInfo::CS_YUV444PS:
-    case VideoInfo::CS_YS:
-        // 16 bit/sample packed RGB
-    case VideoInfo::CS_BGR48:
-    case VideoInfo::CS_BGR64:
-        // planar RGB
-    case VideoInfo::CS_RGBP:
-    case VideoInfo::CS_RGBP10:
-    case VideoInfo::CS_RGBP12:
-    case VideoInfo::CS_RGBP14:
-    case VideoInfo::CS_RGBP16:
-    case VideoInfo::CS_RGBPS:
-        // planar RGBA
-    case VideoInfo::CS_RGBAP:
-    case VideoInfo::CS_RGBAP10:
-    case VideoInfo::CS_RGBAP12:
-    case VideoInfo::CS_RGBAP14:
-    case VideoInfo::CS_RGBAP16:
-    case VideoInfo::CS_RGBAPS:
-        // planar YUVA 8-32 bit
-    case VideoInfo::CS_YUVA420:
-    case VideoInfo::CS_YUVA422:
-    case VideoInfo::CS_YUVA444:
-    case VideoInfo::CS_YUVA420P10:
-    case VideoInfo::CS_YUVA422P10:
-    case VideoInfo::CS_YUVA444P10:
-    case VideoInfo::CS_YUVA420P12:
-    case VideoInfo::CS_YUVA422P12:
-    case VideoInfo::CS_YUVA444P12:
-    case VideoInfo::CS_YUVA420P14:
-    case VideoInfo::CS_YUVA422P14:
-    case VideoInfo::CS_YUVA444P14:
-    case VideoInfo::CS_YUVA420P16:
-    case VideoInfo::CS_YUVA422P16:
-    case VideoInfo::CS_YUVA444P16:
-    case VideoInfo::CS_YUVA420PS:
-    case VideoInfo::CS_YUVA422PS:
-    case VideoInfo::CS_YUVA444PS:
-        // planar 4:4:0
-    case VideoInfo::CS_YUV440:
-    case VideoInfo::CS_YUV440P10:
-    case VideoInfo::CS_YUV440P12:
-    case VideoInfo::CS_YUV440P14:
-    case VideoInfo::CS_YUV440P16:
-    case VideoInfo::CS_YUV440PS:
-        // planar 4:4:0:A
-    case VideoInfo::CS_YUVA440:
-    case VideoInfo::CS_YUVA440P10:
-    case VideoInfo::CS_YUVA440P12:
-    case VideoInfo::CS_YUVA440P14:
-    case VideoInfo::CS_YUVA440P16:
-    case VideoInfo::CS_YUVA440PS:
-        // planar 4:1:1
-    case VideoInfo::CS_YUV411P10:
-    case VideoInfo::CS_YUV411P12:
-    case VideoInfo::CS_YUV411P14:
-    case VideoInfo::CS_YUV411P16:
-    case VideoInfo::CS_YUV411PS:
-        // planar 4:1:1:A
-    case VideoInfo::CS_YUVA411:
-    case VideoInfo::CS_YUVA411P10:
-    case VideoInfo::CS_YUVA411P12:
-    case VideoInfo::CS_YUVA411P14:
-    case VideoInfo::CS_YUVA411P16:
-    case VideoInfo::CS_YUVA411PS:
-        // planar 4:1:0
-    case VideoInfo::CS_YUV410:
-    case VideoInfo::CS_YUV410P10:
-    case VideoInfo::CS_YUV410P12:
-    case VideoInfo::CS_YUV410P14:
-    case VideoInfo::CS_YUV410P16:
-    case VideoInfo::CS_YUV410PS:
-        // planar 4:1:0:A
-    case VideoInfo::CS_YUVA410:
-    case VideoInfo::CS_YUVA410P10:
-    case VideoInfo::CS_YUVA410P12:
-    case VideoInfo::CS_YUVA410P14:
-    case VideoInfo::CS_YUVA410P16:
-    case VideoInfo::CS_YUVA410PS:
-        // Y+α 4:0:0:A
-    case VideoInfo::CS_YA8:
-    case VideoInfo::CS_YA10:
-    case VideoInfo::CS_YA12:
-    case VideoInfo::CS_YA14:
-    case VideoInfo::CS_YA16:
-    case VideoInfo::CS_YAS:
-        // 16 bit float (half) samples, V15
-    case VideoInfo::CS_YUV444PH:
-    case VideoInfo::CS_YUV422PH:
-    case VideoInfo::CS_YUV420PH:
-    case VideoInfo::CS_YUV440PH:
-    case VideoInfo::CS_YUV411PH:
-    case VideoInfo::CS_YUV410PH:
-    case VideoInfo::CS_YH:
-    case VideoInfo::CS_RGBPH:
-    case VideoInfo::CS_RGBAPH:
-    case VideoInfo::CS_YUVA444PH:
-    case VideoInfo::CS_YUVA422PH:
-    case VideoInfo::CS_YUVA420PH:
-    case VideoInfo::CS_YUVA440PH:
-    case VideoInfo::CS_YUVA411PH:
-    case VideoInfo::CS_YUVA410PH:
-    case VideoInfo::CS_YAH:
-        break;
-    default:
-      ThrowError("Filter Error: Filter attempted to create VideoFrame with invalid pixel_type.");
+// The pixel_type values a frame can be created for: every format the core implements, by the bit map in
+// avisynth.h (pixel_type mapping), so a new sample type or subsampling needs no list of constants here.
+static bool IsCreatablePixelType(int pixel_type)
+{
+  const unsigned pt = (unsigned)pixel_type;
+  const unsigned bits = pt & VideoInfo::CS_Sample_Bits_Mask;
+  const unsigned layout = pt & ~(unsigned)VideoInfo::CS_Sample_Bits_Mask;
+  if (bits == (4u << VideoInfo::CS_Shift_Sample_Bits)) // the only unused sample code
+    return false;
+  switch (layout) {
+  // packed: RGB24/32 at 8 bit, RGB48/64 at 16 bit, YUY2 at 8 bit only
+  case (unsigned)VideoInfo::CS_BGR24:
+  case (unsigned)VideoInfo::CS_BGR32:
+    return bits == VideoInfo::CS_Sample_Bits_8 || bits == VideoInfo::CS_Sample_Bits_16;
+  case (unsigned)VideoInfo::CS_YUY2:
+  case (unsigned)VideoInfo::CS_I420: // the only U plane first format
+    return bits == VideoInfo::CS_Sample_Bits_8;
+  // planar Y, Y+alpha, RGB, RGBA: any sample type
+  case (unsigned)VideoInfo::CS_GENERIC_Y:
+  case (unsigned)VideoInfo::CS_GENERIC_YA:
+  case (unsigned)VideoInfo::CS_GENERIC_RGBP:
+  case (unsigned)VideoInfo::CS_GENERIC_RGBAP:
+  // planar YUV and YUVA, V plane first, any sample type, the implemented subsamplings
+  case (unsigned)VideoInfo::CS_GENERIC_YUV444: case (unsigned)VideoInfo::CS_GENERIC_YUVA444:
+  case (unsigned)VideoInfo::CS_GENERIC_YUV422: case (unsigned)VideoInfo::CS_GENERIC_YUVA422:
+  case (unsigned)VideoInfo::CS_GENERIC_YUV420: case (unsigned)VideoInfo::CS_GENERIC_YUVA420:
+  case (unsigned)VideoInfo::CS_GENERIC_YUV440: case (unsigned)VideoInfo::CS_GENERIC_YUVA440:
+  case (unsigned)VideoInfo::CS_GENERIC_YUV411: case (unsigned)VideoInfo::CS_GENERIC_YUVA411:
+  case (unsigned)VideoInfo::CS_GENERIC_YUV410: case (unsigned)VideoInfo::CS_GENERIC_YUVA410:
+    return true;
+  default:
+    return false;
   }
+}
+
+PVideoFrame ScriptEnvironment::NewVideoFrameOnDevice(const VideoInfo& vi, int align, Device* device) {
+  if (!IsCreatablePixelType(vi.pixel_type))
+    ThrowError("Filter Error: Filter attempted to create VideoFrame with invalid pixel_type.");
 
   PVideoFrame retval;
 
