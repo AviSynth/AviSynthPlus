@@ -227,6 +227,7 @@ enum {
     float_cosC2, float_cosC4, float_cosC6, float_cosC8,
     float_atan2f_rmul, float_atan2f_radd, float_atan2f_tmul, float_atan2f_tadd, float_atan2f_halfpi, float_atan2f_pi,
     float_tan_2_over_pi, float_tan_c0, float_tan_c1, float_tan_c2, float_tan_c3, float_tan_c4, float_tan_c5,
+    elfloat_2p24, elfloat_2p23, elfloat_inf, elfloat_100, elint23, // fmod
     spatialX3, spatialX4 // AVX2 lanes 2 and 3 (logexpconst_avx only)
 };
 
@@ -235,7 +236,7 @@ enum {
 #define XCONST(x) { x, x, x, x }
 
 
-static constexpr ExprUnion logexpconst alignas(16)[66][4] = {
+static constexpr ExprUnion logexpconst alignas(16)[71][4] = {
     XCONST(0x7FFFFFFF), // absmask
     XCONST(0x7F), // c7F
     XCONST(0x00800000), // min_norm_pos
@@ -307,6 +308,11 @@ static constexpr ExprUnion logexpconst alignas(16)[66][4] = {
     XCONST(0x3cc8225c), // float_tan_c3 2.443044633e-02f
     XCONST(0x3b4c6f37), // float_tan_c4 3.119421890e-03f
     XCONST(0x3c19c679), // float_tan_c5 9.385698475e-03f
+    XCONST(16777216.0f), // elfloat_2p24 (fmod: the float step is exact below this quotient)
+    XCONST(8388608.0f), // elfloat_2p23
+    XCONST(0x7F800000), // elfloat_inf
+    XCONST(100.0f), // elfloat_100
+    XCONST(23), // elint23
 };
 
 
@@ -318,7 +324,7 @@ static constexpr ExprUnion logexpconst alignas(16)[66][4] = {
 #undef XCONST
 #define XCONST(x) { x, x, x, x, x, x, x, x }
 
-static constexpr ExprUnion logexpconst_avx alignas(32)[68][8] = {
+static constexpr ExprUnion logexpconst_avx alignas(32)[73][8] = {
   XCONST(0x7FFFFFFF), // absmask
   XCONST(0x7F), // c7F
   XCONST(0x00800000), // min_norm_pos
@@ -387,6 +393,11 @@ static constexpr ExprUnion logexpconst_avx alignas(32)[68][8] = {
   XCONST(0x3cc8225c), // float_tan_c3 2.443044633e-02f
   XCONST(0x3b4c6f37), // float_tan_c4 3.119421890e-03f
   XCONST(0x3c19c679), // float_tan_c5 9.385698475e-03f
+  XCONST(16777216.0f), // elfloat_2p24 (fmod: the float step is exact below this quotient)
+  XCONST(8388608.0f), // elfloat_2p23
+  XCONST(0x7F800000), // elfloat_inf
+  XCONST(100.0f), // elfloat_100
+  XCONST(23), // elint23
   { 16.0f, 17.0f, 18.0f, 19.0f, 20.0f, 21.0f, 22.0f, 23.0f }, // spatialX3
   { 24.0f, 25.0f, 26.0f, 27.0f, 28.0f, 29.0f, 30.0f, 31.0f }, // spatialX4
 };
@@ -394,11 +405,14 @@ static constexpr ExprUnion logexpconst_avx alignas(32)[68][8] = {
 
 #define CPTR_AVX(x) (ymmword_ptr[constptr + (x) * 32])
 
+static_assert(sizeof(logexpconst) / sizeof(logexpconst[0]) == spatialX3, "logexpconst: one row per constant up to spatialX3");
+static_assert(sizeof(logexpconst_avx) / sizeof(logexpconst_avx[0]) == spatialX4 + 1, "logexpconst_avx: one row per constant");
+
 // AVX-512 (zmm): the AVX2 table with 16 elements per row (64 bytes); the spatial X rows are x+0..15, x+16..31,
 // x+32..47, x+48..63 for the zmm lanes.
-alignas(64) static ExprUnion logexpconst_avx512[68][16];
+alignas(64) static ExprUnion logexpconst_avx512[73][16];
 static const bool logexpconst_avx512_ready = [] {
-  for (int r = 0; r < 68; r++)
+  for (int r = 0; r < 73; r++)
     for (int j = 0; j < 16; j++)
       logexpconst_avx512[r][j] = logexpconst_avx[r][j % 8];
   const int spatial_rows[4] = { spatialX, spatialX2, spatialX3, spatialX4 };
@@ -886,64 +900,6 @@ VEX2(xorps, y, t1, sign); \
 
 // sin/cos, AVX2 version of SINCOS_PS
 // y dst x src
-
-// x % d, same result as C fmodf when |x/d| < 2^24:
-// q = trunc(|x|/|d|) can be one too big (division rounding), never too small.
-// r = |x| - q*|d| is exactly representable; computed exactly (SSE2: in double, AVX2: by FMA)
-// r < 0 (q was one too big): r += |d|. Result gets the sign of x (also -0); d == 0: NaN.
-// SSE2 intrinsic equivalent of FMOD_PS:
-//   __m128 fmod_ps(__m128 x, __m128 d) {
-//     const __m128 absmask = _mm_castsi128_ps(_mm_set1_epi32(0x7fffffff));
-//     __m128 ax = _mm_and_ps(x, absmask);
-//     __m128 ad = _mm_and_ps(d, absmask);
-//     __m128 q = _mm_cvtepi32_ps(_mm_cvttps_epi32(_mm_div_ps(ax, ad)));
-//     __m128d lo = _mm_sub_pd(_mm_cvtps_pd(ax), _mm_mul_pd(_mm_cvtps_pd(q), _mm_cvtps_pd(ad)));
-//     __m128d hi = _mm_sub_pd(_mm_cvtps_pd(_mm_movehl_ps(ax, ax)),
-//                             _mm_mul_pd(_mm_cvtps_pd(_mm_movehl_ps(q, q)), _mm_cvtps_pd(_mm_movehl_ps(ad, ad))));
-//     __m128 r = _mm_movelh_ps(_mm_cvtpd_ps(lo), _mm_cvtpd_ps(hi));
-//     r = _mm_add_ps(r, _mm_and_ps(_mm_cmplt_ps(r, _mm_setzero_ps()), ad));
-//     r = _mm_or_ps(r, _mm_andnot_ps(absmask, x));
-//     return _mm_or_ps(r, _mm_cmpeq_ps(ad, _mm_setzero_ps()));
-//   }
-#define FMOD_PS(x, d) { \
-XmmReg aX, aD, aQ, aR, aT0, aT1, aT2; \
-movaps(aX, x); \
-andps(aX, CPTR(elabsmask)); /* |x| */ \
-movaps(aD, d); \
-andps(aD, CPTR(elabsmask)); /* |d| */ \
-movaps(aQ, aX); \
-divps(aQ, aD); \
-cvttps2dq(aQ, aQ); \
-cvtdq2ps(aQ, aQ); /* q = trunc(|x|/|d|) */ \
-/* r = |x| - q*|d| in double: 24x24 bit product is exact, the difference is representable */ \
-cvtps2pd(aT0, aQ); \
-cvtps2pd(aT1, aD); \
-mulpd(aT0, aT1); \
-cvtps2pd(aT1, aX); \
-subpd(aT1, aT0); \
-cvtpd2ps(aR, aT1); /* elements 0,1 */ \
-movhlps(aQ, aQ); \
-movaps(aT2, aD); \
-movhlps(aT2, aT2); \
-movhlps(aX, aX); \
-cvtps2pd(aT0, aQ); \
-cvtps2pd(aT1, aT2); \
-mulpd(aT0, aT1); \
-cvtps2pd(aT1, aX); \
-subpd(aT1, aT0); \
-cvtpd2ps(aT1, aT1); \
-movlhps(aR, aT1); /* elements 2,3 */ \
-xorps(aT0, aT0); \
-movaps(aT1, aR); \
-cmpltps(aT1, aT0); \
-andps(aT1, aD); \
-addps(aR, aT1); /* r < 0: r += |d| */ \
-cmpeqps(aD, aT0); /* d == 0 */ \
-andps(x, CPTR(elsignmask)); \
-orps(x, aR); /* sign of x */ \
-orps(x, aD); /* d == 0: NaN */ \
-}
-
 
 // processingLoop modes (template parameter):
 // LoopMain: a group of full registers inside the row.
@@ -1523,6 +1479,157 @@ struct ExprEval : public jitasm::function<void, ExprEval, uint8_t *, const intpt
   ExprEval(std::vector<ExprOp> &ops, int numInputs, int cpuFlags, int planewidth, int planeheight, bool singleMode) : ops(ops), numInputs(numInputs), cpuFlags(cpuFlags),
     planeheight(planeheight), planewidth(planewidth), singleMode(singleMode), labelCount(0) {}
 
+  // dst = mask ? b : a (SSE2: no blendvps); mask is clobbered
+  AVS_FORCEINLINE void select_sse2(XmmReg& dst, XmmReg& mask, const XmmReg& b)
+  {
+    XmmReg t;
+    movaps(t, mask);
+    andps(t, b);
+    andnps(mask, dst);
+    orps(mask, t);
+    movaps(dst, mask);
+  }
+
+  // r = r - q*D in double (24x24 bit product exact, the difference too), exact when r/D < 2^24;
+  // q is trunc(r/D), maybe one too big: r < 0: r += D. q is clobbered.
+  AVS_FORCEINLINE void fmod_rest_sse2(XmmReg& r, XmmReg& q, const XmmReg& D)
+  {
+    XmmReg t0, t1, t2, rh;
+    cvtps2pd(t0, q);
+    cvtps2pd(t1, D);
+    mulpd(t0, t1);
+    cvtps2pd(t1, r);
+    subpd(t1, t0); /* elements 0,1 */
+    movhlps(q, q);
+    movaps(t2, D);
+    movhlps(t2, t2);
+    movaps(rh, r);
+    movhlps(rh, rh);
+    cvtps2pd(t0, q);
+    cvtps2pd(t2, t2);
+    mulpd(t0, t2);
+    cvtps2pd(rh, rh);
+    subpd(rh, t0); /* elements 2,3 */
+    cvtpd2ps(r, t1);
+    cvtpd2ps(rh, rh);
+    movlhps(r, rh);
+    xorps(t0, t0);
+    movaps(t1, r);
+    cmpltps(t1, t0);
+    andps(t1, D);
+    addps(r, t1); /* r < 0: r += D */
+  }
+
+  // x % d, the same as C fmodf (sign of x; NaN for d == 0, x inf or NaN; x for d inf).
+  // q = trunc(|x|/|d|) and r = |x| - q*|d| are exact while |x/d| < 2^24 (q at most one too big, corrected).
+  // Lanes with a larger quotient (rare) are reduced in a loop by D = |d|*2^k, a multiple of |d| with
+  // |r|/D < 2^24: every round is exact and takes 23 bits off the exponent difference, at most 12 rounds.
+  // See fmod_ps_avx.
+  void fmod_ps(XmmReg& x, const XmmReg& d, Reg& constptr)
+  {
+    XmmReg aX, aD, aQ, aR, aT, aT2, zero;
+    Reg32 any;
+    const std::string lbl_end = "fmodEnd" + getLabelCount();
+    const std::string lbl_loop = "fmodLoop" + getLabelCount();
+    xorps(zero, zero);
+    movaps(aX, x);
+    andps(aX, CPTR(elabsmask)); /* |x| */
+    movaps(aD, d);
+    andps(aD, CPTR(elabsmask)); /* |d| */
+    movaps(aQ, aX);
+    divps(aQ, aD);
+    // large quotient, x finite, d > 0 (NaN fails the ordered compares)
+    movaps(aT, CPTR(elfloat_2p24));
+    cmpleps(aT, aQ);
+    movaps(aT2, aX);
+    cmpltps(aT2, CPTR(elfloat_inf));
+    andps(aT, aT2);
+    movaps(aT2, zero);
+    cmpltps(aT2, aD);
+    andps(aT, aT2);
+    cvttps2dq(aQ, aQ);
+    cvtdq2ps(aQ, aQ); /* q = trunc(|x|/|d|); 2^31 and more: wrong, those lanes are in the loop */
+    movaps(aR, aX);
+    fmod_rest_sse2(aR, aQ, aD);
+    movmskps(any, aT);
+    test(any, any);
+    jz(lbl_end);
+    {
+      XmmReg adp, e23, kf, Dk, p;
+      // only finite d > 0 and finite x take part, the others: r = 0 by d = 1 (the result is set below)
+      movaps(aT, aX);
+      cmpltps(aT, CPTR(elfloat_inf));
+      movaps(aT2, zero);
+      cmpltps(aT2, aD);
+      andps(aT, aT2);
+      movaps(aT2, aD);
+      cmpltps(aT2, CPTR(elfloat_inf));
+      andps(aT, aT2);
+      movaps(aR, aX);
+      andps(aR, aT);
+      movaps(adp, CPTR(elfloat_one));
+      select_sse2(adp, aT, aD);
+      // biased exponent of |d| + 23; a denormal |d| * 2^23 is normal and has it in its exponent field
+      movaps(e23, adp);
+      psrld(e23, 23);
+      paddd(e23, CPTR(elint23));
+      movaps(aT2, adp);
+      mulps(aT2, CPTR(elfloat_2p23));
+      psrld(aT2, 23);
+      movaps(aT, adp);
+      cmpltps(aT, CPTR(elmin_norm_pos));
+      select_sse2(e23, aT, aT2);
+      L(lbl_loop);
+      // k = exponent(r) - exponent(d) - 23, at least 0: D = |d| * 2^k (three powers of two, k can be up to 277)
+      movaps(kf, aR);
+      psrld(kf, 23);
+      psubd(kf, e23);
+      cvtdq2ps(kf, kf);
+      movaps(aT, zero);
+      cmpltps(aT, kf); /* another round needed after this one */
+      maxps(kf, zero);
+      movaps(Dk, adp);
+      for (int i = 0; i < 2; i++) {
+        movaps(aT2, kf);
+        minps(aT2, CPTR(elfloat_100));
+        subps(kf, aT2);
+        cvttps2dq(p, aT2);
+        paddd(p, CPTR(elc7F));
+        pslld(p, 23);
+        mulps(Dk, p);
+      }
+      cvttps2dq(p, kf);
+      paddd(p, CPTR(elc7F));
+      pslld(p, 23);
+      mulps(Dk, p);
+      movaps(aQ, aR);
+      divps(aQ, Dk);
+      cvttps2dq(aQ, aQ);
+      cvtdq2ps(aQ, aQ); /* < 2^24 here */
+      fmod_rest_sse2(aR, aQ, Dk);
+      movmskps(any, aT);
+      test(any, any);
+      jnz(lbl_loop);
+    }
+    L(lbl_end);
+    movaps(aQ, x);
+    andps(aQ, CPTR(elsignmask));
+    orps(aQ, aR); /* sign of x */
+    movaps(aT, aD);
+    cmpeqps(aT, CPTR(elfloat_inf));
+    select_sse2(aQ, aT, x); /* d inf: x */
+    movaps(aT, aX);
+    cmpnltps(aT, CPTR(elfloat_inf)); /* x inf or NaN */
+    movaps(aT2, aD);
+    cmpeqps(aT2, zero); /* d == 0 */
+    orps(aT, aT2);
+    movaps(aT2, aD);
+    cmpunordps(aT2, aT2); /* d NaN */
+    orps(aT, aT2);
+    orps(aQ, aT); /* NaN */
+    movaps(x, aQ);
+  }
+
   // zeroes the elements from 'valid' (1..3) on
   AVS_FORCEINLINE void doMask(XmmReg &r, Reg &constptr, int valid)
   {
@@ -1803,7 +1910,7 @@ struct ExprEval : public jitasm::function<void, ExprEval, uint8_t *, const intpt
       else if (iter.op == opFmod) {
         auto t1 = pop();
         auto &t2 = stack.back();
-        for (int i = 0; i < LN; i++) { FMOD_PS(t2[i], t1[i]) }
+        for (int i = 0; i < LN; i++) fmod_ps(t2[i], t1[i], constptr);
       }
       else if (iter.op == opSqrt) {
         auto &t1 = stack.back();
@@ -2500,29 +2607,109 @@ struct ExprEvalAvx2 : public jitasm::function<void, ExprEvalAvx2, uint8_t *, con
     vxorps(y, t1, sign);
   }
 
+  // sign bits of all elements to r, ZF set when none is set
+  template<class R> void movmsk_test_any(Reg32& r, const R& v) {
+    if constexpr (IsZmm<R>()) { vpmovd2m(KReg(jitasm::K7), v); kmovw(r, KReg(jitasm::K7)); }
+    else vmovmskps(r, v);
+    test(r, r);
+  }
+
+  // r = r - q*D, exact when r/D < 2^24 (single rounding); q is trunc(r/D), maybe one too big: r < 0: r += D
+  template<class R>
+  AVS_FORCEINLINE void fmod_rest_avx(R& r, const R& q, const R& D, R& tmp, const R& zero)
+  {
+    vfnmadd231ps(r, q, D);
+    if constexpr (IsZmm<R>()) {
+      vcmpps(KReg(jitasm::K7), r, zero, _CMP_LT_OQ);
+      vaddps(r, KReg(jitasm::K7), false, r, D);
+    }
+    else {
+      vcmp(tmp, r, zero, _CMP_LT_OQ);
+      vandps(tmp, tmp, D);
+      vaddps(r, r, tmp);
+    }
+  }
+
+  // x % d, the same as C fmodf (sign of x; NaN for d == 0, x inf or NaN; x for d inf).
+  // q = trunc(|x|/|d|) and r = |x| - q*|d| are exact while |x/d| < 2^24 (q at most one too big, corrected).
+  // Lanes with a larger quotient (rare) are reduced in a loop by D = |d|*2^k, a multiple of |d| with
+  // |r|/D < 2^24: every round is exact and takes 23 bits off the exponent difference, at most 12 rounds.
   template<class R>
   AVS_FORCEINLINE void fmod_ps_avx(R& x, const R& d, const R& zero, Reg& constptr)
   {
-    R aX, aD, aQ, aZ;
+    R aX, aD, aQ, aR, aT, aT2;
+    Reg32 any;
+    const std::string lbl_end = "fmodEnd" + getLabelCount();
+    const std::string lbl_loop = "fmodLoop" + getLabelCount();
     vandps(aX, x, cptr<R>(constptr, elabsmask)); /* |x| */
     vandps(aD, d, cptr<R>(constptr, elabsmask)); /* |d| */
     vdivps(aQ, aX, aD);
+    // large quotient, x finite, d > 0 (NaN fails the ordered compares)
+    vcmp(aT, aQ, cptr<R>(constptr, elfloat_2p24), _CMP_GE_OQ);
+    vcmp(aT2, aX, cptr<R>(constptr, elfloat_inf), _CMP_LT_OQ);
+    vandps(aT, aT, aT2);
+    vcmp(aT2, aD, zero, _CMP_GT_OQ);
+    vandps(aT, aT, aT2);
     vround(aQ, aQ, FROUND_TO_ZERO | FROUND_NO_EXC); /* q = trunc(|x|/|d|) */
-    vfnmadd231ps(aX, aQ, aD); /* r = |x| - q*|d|, single rounding: exact */
-    vxorps(aZ, aZ, aZ);
-    if constexpr (IsZmm<R>()) {
-      vcmpps(KReg(jitasm::K7), aX, aZ, _CMP_LT_OQ);
-      vaddps(aX, KReg(jitasm::K7), false, aX, aD); /* r < 0: r += |d| */
+    vmovaps(aR, aX);
+    fmod_rest_avx(aR, aQ, aD, aT2, zero);
+    movmsk_test_any(any, aT);
+    jz(lbl_end);
+    {
+      R adp, e23, kf, Dk, p;
+      // only finite d > 0 and finite x take part, the others: r = 0 by d = 1 (the result is set below)
+      vcmp(aT, aX, cptr<R>(constptr, elfloat_inf), _CMP_LT_OQ);
+      vcmp(aT2, aD, zero, _CMP_GT_OQ);
+      vandps(aT, aT, aT2);
+      vcmp(aT2, aD, cptr<R>(constptr, elfloat_inf), _CMP_LT_OQ);
+      vandps(aT, aT, aT2);
+      vandps(aR, aX, aT);
+      vmovaps(adp, cptr<R>(constptr, elfloat_one));
+      vblendv(adp, adp, aD, aT);
+      // biased exponent of |d| + 23; a denormal |d| * 2^23 is normal and has it in its exponent field
+      vpsrld(e23, adp, 23);
+      vpaddd(e23, e23, cptr<R>(constptr, elint23));
+      vmulps(aT2, adp, cptr<R>(constptr, elfloat_2p23));
+      vpsrld(aT2, aT2, 23);
+      vcmp(aT, adp, cptr<R>(constptr, elmin_norm_pos), _CMP_LT_OQ);
+      vblendv(e23, e23, aT2, aT);
+      L(lbl_loop);
+      // k = exponent(r) - exponent(d) - 23, at least 0: D = |d| * 2^k (three powers of two, k can be up to 277)
+      vpsrld(kf, aR, 23);
+      vpsubd(kf, kf, e23);
+      vcvtdq2ps(kf, kf);
+      vcmp(aT, kf, zero, _CMP_GT_OQ); /* another round needed after this one */
+      vmaxps(kf, kf, zero);
+      vmovaps(Dk, adp);
+      for (int i = 0; i < 2; i++) {
+        vminps(aT2, kf, cptr<R>(constptr, elfloat_100));
+        vsubps(kf, kf, aT2);
+        vcvttps2dq(p, aT2);
+        vpaddd(p, p, cptr<R>(constptr, elc7F));
+        vpslld(p, p, 23);
+        vmulps(Dk, Dk, p);
+      }
+      vcvttps2dq(p, kf);
+      vpaddd(p, p, cptr<R>(constptr, elc7F));
+      vpslld(p, p, 23);
+      vmulps(Dk, Dk, p);
+      vdivps(aQ, aR, Dk);
+      vround(aQ, aQ, FROUND_TO_ZERO | FROUND_NO_EXC);
+      fmod_rest_avx(aR, aQ, Dk, aT2, zero);
+      movmsk_test_any(any, aT);
+      jnz(lbl_loop);
     }
-    else {
-      vcmp(aQ, aX, aZ, _CMP_LT_OQ);
-      vandps(aQ, aQ, aD);
-      vaddps(aX, aX, aQ); /* r < 0: r += |d| */
-    }
-    vcmp(aD, aD, aZ, _CMP_EQ_OQ); /* d == 0 */
-    vandps(x, x, cptr<R>(constptr, elsignmask));
-    vorps(x, x, aX); /* sign of x */
-    vorps(x, x, aD); /* d == 0: NaN */
+    L(lbl_end);
+    vandps(aQ, x, cptr<R>(constptr, elsignmask));
+    vorps(aQ, aQ, aR); /* sign of x */
+    vcmp(aT, aD, cptr<R>(constptr, elfloat_inf), _CMP_EQ_OQ);
+    vblendv(aQ, aQ, x, aT); /* d inf: x */
+    vcmp(aT, aX, cptr<R>(constptr, elfloat_inf), _CMP_NLT_UQ); /* x inf or NaN */
+    vcmp(aT2, aD, zero, _CMP_EQ_OQ); /* d == 0 */
+    vorps(aT, aT, aT2);
+    vcmp(aT2, aD, aD, _CMP_UNORD_Q); /* d NaN */
+    vorps(aT, aT, aT2);
+    vorps(x, aQ, aT); /* NaN */
   }
 
   // Load 8 pixels from [base + offset] and convert them to 8 floats

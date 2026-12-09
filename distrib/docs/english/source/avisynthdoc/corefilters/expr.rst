@@ -280,8 +280,9 @@ Expr language/RPN elements
   second one, etc.
 * Math: ``* / + -``
 * ``%`` (modulo), same as C ``fmod``: ``x - trunc(x/d)*d``, the result has the sign
-  of ``x``. ``d`` = 0 results in NaN. Since 3.7.6 the JIT (SSE2/AVX2) result is exact while
-  \|x/d\| < 2^24; above that the result is inaccurate.
+  of ``x``. ``d`` = 0, an infinite ``x`` or NaN results in NaN; an infinite ``d`` gives ``x``.
+  Exact in every code path since 3.7.7 (3.7.6: the JIT result was exact only while
+  \|x/d\| < 2^24, above that it could be wrong, even in its sign).
 * Math constant: ``pi``
 * Functions: ``min, max, sqrt, abs, exp, log, pow ^`` (synonyms: ``pow`` and ``^``)
 * ``sqrt`` of a negative number or NaN is 0, on every CPU and also in a constant expression. The same goes for a
@@ -959,6 +960,10 @@ Changelog
 |                 |  math functions give the x86 AVX2 results. Raspberry Pi  |
 |                 |  5, 1920x1080: simple expressions 4-9x, relative pixel   |
 |                 |  kernels 12-35x faster than C.                           |
+|                 || Fix: JIT % (modulo) with a quotient x/d of 2^24 or      |
+|                 |  more: wrong result, even in its sign (x86, aarch64).    |
+|                 |  Now exact, the same as C fmodf; an infinite divisor     |
+|                 |  gives x (was NaN). Bug existed since r2574.             |
 +-----------------+----------------------------------------------------------+
 | 3.7.6           || Fix: round, floor, ceil or trunc before a relative      |
 |                 |  pixel load: crash on AVX2 CPUs; before asin, acos,      |

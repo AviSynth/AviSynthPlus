@@ -107,7 +107,7 @@ constexpr int pool[POOL_SIZE] = {
   X(atan2_rmul, 0x3ccb7ddau) X(atan2_radd, 0x3e3f4c37u) X(atan2_tmul, 0xbdc0b66du) X(atan2_tadd, 0xbeaa0d0au) \
   X(atan2_halfpi, 0x3fc90fdbu) X(atan2_pi, 0x40490fdbu) \
   X(tan_2_over_pi, 0x3f22f983u) X(tan_c0, 0x3eaaaa6fu) X(tan_c1, 0x3e0896ddu) X(tan_c2, 0x3d5ac5b2u) \
-  X(tan_c3, 0x3cc8225cu) X(tan_c4, 0x3b4c6f37u) X(tan_c5, 0x3c19c679u)
+  X(tan_c3, 0x3cc8225cu) X(tan_c4, 0x3b4c6f37u) X(tan_c5, 0x3c19c679u)   X(f2p24, F(16777216.0f)) X(f2p23, F(8388608.0f)) X(inf, 0x7F800000u) X(f100, F(100.0f)) X(int23, 23u)
 
 #define MC_ENUM(name, value) mc_##name,
 enum MathConstant { MC_LIST(MC_ENUM) mc_count };
@@ -134,7 +134,7 @@ const uint32_t* mathTable() {
 int mathScratch(uint32_t op) {
   switch (op) {
   case opSin: case opCos: case opTan: return 2; // M(0..4)
-  case opFmod: return 1;                        // M(0..3)
+  case opFmod: return 7;                        // M(0..9)
   case opExp: return 2;                         // M(0..4)
   case opLog: return 3;                         // M(0..5)
   case opPow: return 4;                         // M(0..6): log and exp from M(1); + lanes - 1
@@ -1338,23 +1338,105 @@ private:
     e.and_(y, y, mask);     // (0, 0): NaN to 0
   }
 
-  // x = fmod(x, d), the sign of x; NaN for d = 0
+  // r = r - q*D, exact when r/D < 2^24 (fused, single rounding); q is trunc(r/D), maybe one too big: r < 0: r += D
+  void fmodRest(V r, V q, V D, V t) {
+    e.fmls(r, q, D);
+    e.fcmlt0(t, r);
+    e.and_(t, t, D);
+    e.fadd(r, r, t);
+  }
+
+  // wb1 = nonzero when any element of the mask m is set (t: scratch)
+  void anySet(V m, V t) {
+    e.xtn(t, m, a64::S32);
+    e.xtn(t, t, a64::H16);
+    e.fmov(wb1, t);
+  }
+
+  // x = fmod(x, d), the same as C fmodf (sign of x; NaN for d = 0, x inf or NaN; x for d inf); d is clobbered.
+  // As the x86 fmod_ps_avx: exact while |x/d| < 2^24; lanes with a larger quotient (rare) are reduced in a loop by
+  // D = |d|*2^k, a multiple of |d| with |r|/D < 2^24: every round is exact, at most 12 rounds.
   void fmodPs(V x, V d) {
-    const V ax = M(0), ad = M(1), q = M(2), t = M(3);
+    const V ax = M(0), ad = d, q = M(1), r = M(2), t = M(3), t2 = M(4), adp = M(5), e23 = M(6), kf = M(7), Dk = M(8);
+    a64::Emitter::Label loop = e.newLabel(), end = e.newLabel();
     mc(t, mc_absmask);
     e.and_(ax, x, t);
     e.and_(ad, d, t);
     e.fdiv(q, ax, ad);
+    // large quotient, x finite, d > 0 (NaN fails the compares)
+    mc(t2, mc_f2p24);
+    e.fcmge(t, q, t2);
+    mc(t2, mc_inf);
+    e.fcmgt(t2, t2, ax);
+    e.and_(t, t, t2);
+    e.fcmgt0(t2, ad);
+    e.and_(t, t, t2);
     e.frintz(q, q);
-    e.fmls(ax, q, ad);      // single rounding: exact
-    e.fcmlt0(q, ax);
-    e.and_(q, q, ad);
-    e.fadd(ax, ax, q);      // negative remainder
-    e.fcmeq0(ad, ad);       // d == 0
+    e.orr(r, ax, ax);
+    fmodRest(r, q, ad, t2);
+    anySet(t, t2);
+    e.cbz(wb1, end);
+    // only finite d > 0 and finite x take part, the others: r = 0 by d = 1 (the result is set below)
+    mc(t2, mc_inf);
+    e.fcmgt(t, t2, ax);
+    e.fcmgt(q, t2, ad);
+    e.and_(t, t, q);
+    e.fcmgt0(q, ad);
+    e.and_(t, t, q);
+    e.and_(r, ax, t);
+    mc(adp, mc_one);
+    e.bit(adp, ad, t);
+    // biased exponent of |d| + 23; a denormal |d| * 2^23 is normal and has it in its exponent field
+    e.ushr4s(e23, adp, 23);
+    mc(t2, mc_int23);
+    e.add4s(e23, e23, t2);
+    mc(t2, mc_f2p23);
+    e.fmul(t2, adp, t2);
+    e.ushr4s(t2, t2, 23);
+    mc(q, mc_min_norm_pos);
+    e.fcmgt(q, q, adp);
+    e.bit(e23, t2, q);
+    e.bind(loop);
+    // k = exponent(r) - exponent(d) - 23, at least 0: D = |d| * 2^k (three powers of two, k can be up to 277)
+    e.ushr4s(kf, r, 23);
+    e.sub4s(kf, kf, e23);
+    e.scvtf(kf, kf);
+    e.fcmgt0(t, kf); // another round needed after this one
+    e.zero(q);
+    e.fmax(kf, kf, q);
+    e.orr(Dk, adp, adp);
+    for (int i = 0; i < 3; i++) {
+      if (i < 2) {
+        mc(t2, mc_f100);
+        e.fmin(t2, kf, t2);
+        e.fsub(kf, kf, t2);
+      }
+      else
+        e.orr(t2, kf, kf);
+      e.fcvtzs(t2, t2);
+      mc(q, mc_c7F);
+      e.add4s(t2, t2, q);
+      e.shl4s(t2, t2, 23);
+      e.fmul(Dk, Dk, t2);
+    }
+    e.fdiv(q, r, Dk);
+    e.frintz(q, q);
+    fmodRest(r, q, Dk, t2);
+    anySet(t, t2);
+    e.cbnz(wb1, loop);
+    e.bind(end);
     mc(t, mc_signmask);
-    e.and_(x, x, t);
-    e.orr(x, x, ax);
-    e.orr(x, x, ad);
+    e.and_(q, x, t);
+    e.orr(q, q, r); // sign of x
+    mc(t2, mc_inf);
+    e.fcmeq(t, ad, t2);
+    e.bit(q, x, t); // d inf: x
+    e.fcmgt(t, t2, ax); // x finite
+    e.fcmeq(t2, ad, ad); // d not NaN
+    e.and_(t, t, t2);
+    e.fcmeq0(t2, ad); // d == 0
+    e.orr(q, q, t2);
+    e.orn(x, q, t); // NaN
   }
 
   // output pointer, xcounter and input pointers: one entry each in rwptrs

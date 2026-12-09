@@ -1447,6 +1447,14 @@ Bugfixes, accuracy: rounding, limited range levels:
 Bugfixes, same output on every CPU, OS and compiler:
   The C, the x86 SIMD and the aarch64 NEON paths, or two runs of the same script, gave different output. Found by
   comparing them, and by the sanitizer builds (planes left unset kept the content of a reused frame buffer).
+- Fix: Expr: % (modulo) in the JIT (x86 SSE2 / AVX2 / AVX-512, aarch64 NEON) was wrong when |x/d| >= 2^24, also
+  with the wrong sign and |r| > |d| (e.g. 52435044 % 1.54406011 gave -0.579, fmodf 0.965), and differed from the
+  C path. The float quotient is not exact from 2^24 on, and from 2^31 on cvttps2dq overflowed. Now the usual
+  case stays one exact step; lanes with a larger quotient (rare: a movemask branch) are reduced in a loop by
+  |d| * 2^k, a multiple of |d| with a quotient below 2^24: every round exact, at most 12 rounds for any pair of
+  floats, denormal divisors too. Special values as fmodf: d inf gives x (was NaN), x inf or NaN, d 0 or NaN
+  give NaN. Checked against fmodf on 25 million pairs (C model) and the JIT against C on 4 million (every x86
+  level, NEON under qemu). Existed since % was added (r2574).
 - Fix: Tone() (Sine, Square, Triangle, Sawtooth): the samples depended on how the audio was requested. The phase
   was accumulated sample by sample from the start of each request, so one long GetAudio and smaller requests, or
   a seek, gave different last float bits. The phase is now computed from the absolute sample position,

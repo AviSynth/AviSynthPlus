@@ -485,6 +485,9 @@ Same output on every CPU, OS and compiler
 The C, the x86 SIMD and the aarch64 NEON paths, or two runs of the same script, gave different output. Found by
 comparing them, and by the sanitizer builds (planes left unset kept the content of a reused frame buffer).
 
+- Fix: :doc:`Expr <corefilters/expr>` ``%`` (modulo) in the JIT (x86 and aarch64) was wrong when the quotient
+  ``x/d`` was 2^24 or more, even in its sign, and differed from the C path. Now exact everywhere, the same as
+  ``fmodf``; an infinite divisor gives ``x`` (was NaN). Existed since r2574.
 - Fix: ``Tone()`` (Sine, Square, Triangle, Sawtooth): the samples depended on how the audio was requested. The phase
   was accumulated sample by sample from the start of each request, so one long ``GetAudio`` and smaller requests, or
   a seek, gave different last float bits. The phase is now computed from the absolute sample position,
