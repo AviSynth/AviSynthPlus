@@ -31,6 +31,8 @@
 // Pointers are in pixels, the same ones the C loop uses. Default: no kernels, the C loop does the whole row.
 // ---------------------------------------------------------------------------
 #ifndef LAYER_ROW_KERNELS
+// anonymous namespace: internal linkage, layer.hpp is included by files built for different instruction sets
+namespace {
 struct LayerRowKernelsC {
   template<typename pixel_t, bool is_chroma, bool has_alpha>
   static int yuv_mul(pixel_t*, const pixel_t*, const pixel_t*, int, int, int, int, MagicDiv) { return 0; }
@@ -52,6 +54,7 @@ struct LayerRowKernelsC {
   template<typename pixel_t, bool lumaonly, bool has_alpha, bool update_luma>
   static int yuv_mulovr(pixel_t*, pixel_t*, pixel_t*, const pixel_t*, const pixel_t*, int, int, int, int, MagicDiv) { return 0; }
 };
+} // namespace
 #  define LAYER_ROW_KERNELS  LayerRowKernelsC
 #endif
 

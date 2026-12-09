@@ -148,7 +148,7 @@ void resizer_h_neon_generic_uint8_16(BYTE* dst8, const BYTE* src8, int dst_pitch
   src_pitch /= sizeof(pixel_t);
 
   const int w_safe_mod8 = (program->safelimit_filter_size_aligned.overread_possible ? program->safelimit_filter_size_aligned.source_overread_beyond_targetx : width) / 8 * 8;
-  const int* pixel_offset = program->pixel_offset.data();
+  const int* pixel_offset = program->pixel_offset;
   const short* coeff_base = program->pixel_coefficient;
 
   for (int y = 0; y < height; y++) {
@@ -193,7 +193,7 @@ void resizer_h_neon_generic_float(BYTE* dst8, const BYTE* src8, int dst_pitch, i
   const int filter_size = program->filter_size;
   const int kernel_size = program->filter_size_real;
   const int ksmod4 = kernel_size / 4 * 4;
-  const int* pixel_offset = program->pixel_offset.data();
+  const int* pixel_offset = program->pixel_offset;
   const float* coeff_base = program->pixel_coefficient_float;
 
   const float* src = reinterpret_cast<const float*>(src8);

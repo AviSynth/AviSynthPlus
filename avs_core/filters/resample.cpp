@@ -236,7 +236,14 @@ void resize_prepare_coeffs(ResamplingProgram* p, IScriptEnvironment* env, int fi
   // Their coeffs will be 0, so they don't count if such coeffs
   // are multiplied with invalid, though existing pixels.
   if (p->target_size < target_size_aligned) {
-    p->pixel_offset.resize(target_size_aligned);
+    int* new_offset = (int*)env->Allocate(sizeof(int) * target_size_aligned, 64, AVS_NORMAL_ALLOC);
+    if (!new_offset) {
+      env->Free(new_coeff);
+      env->ThrowError("Could not reserve memory in a resampler.");
+    }
+    memcpy(new_offset, p->pixel_offset, sizeof(int) * p->target_size);
+    env->Free(p->pixel_offset);
+    p->pixel_offset = new_offset;
     int last_offset = p->pixel_offset[p->target_size - 1];
     for (int i = p->target_size; i < target_size_aligned; ++i) {
       p->pixel_offset[i] = last_offset; // repeat last valid offset, helps permutex-based H resizers to stay within valid distances

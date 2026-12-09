@@ -39,6 +39,7 @@
 #include "avs/alignment.h"
 #include <vector>
 #include <stdint.h>
+#include <cstring>
 
 // Original value: 65536
 // 2 bits sacrificed because of 16 bit signed MMX multiplication
@@ -68,7 +69,10 @@ struct ResamplingProgram {
   int target_size_alignment; // coeff table exists (and containt zero coeffs) even beyond target_size. Helps alternative H resizers.
 
   // Array of Integer indicate starting point of sampling
-  std::vector<int> pixel_offset;
+  // Plain buffer, not std::vector: the SIMD resizers built with AVX2/AVX-512 flags read it, and
+  // vector's inline members compiled there could become the single copy kept for the whole DLL.
+  // 64 byte aligned; target_size entries, later target_size_aligned (see resize_prepare_coeffs).
+  int* pixel_offset;
 
   int bits_per_pixel;
 
@@ -118,7 +122,7 @@ struct ResamplingProgram {
 
   ResamplingProgram(int filter_size, int source_size, int target_size, double crop_start, double crop_size, int bits_per_pixel, IScriptEnvironment* env)
     : Env(env), source_size(source_size), target_size(target_size), crop_start(crop_start), crop_size(crop_size), filter_size(filter_size), filter_size_real(filter_size),
-    bits_per_pixel(bits_per_pixel), pixel_coefficient(0), pixel_coefficient_float(0), cache_size_L2(0), max_scanlines(0)
+    pixel_offset(nullptr), bits_per_pixel(bits_per_pixel), pixel_coefficient(0), pixel_coefficient_float(0), cache_size_L2(0), max_scanlines(0)
   {
 
     filter_size_alignment = 1;
@@ -134,13 +138,17 @@ struct ResamplingProgram {
     else
       pixel_coefficient_float = (float*)Env->Allocate(sizeof(float) * target_size * filter_size, 64, AVS_NORMAL_ALLOC);
 
-    pixel_offset.resize(target_size);
+    pixel_offset = (int*)Env->Allocate(sizeof(int) * target_size, 64, AVS_NORMAL_ALLOC);
+    if (pixel_offset)
+      memset(pixel_offset, 0, sizeof(int) * target_size);
     kernel_sizes.resize(target_size);
 
     if ((pixel_coefficient == nullptr && bits_per_pixel < 32) ||
-        (pixel_coefficient_float == nullptr && bits_per_pixel == 32)) {
+        (pixel_coefficient_float == nullptr && bits_per_pixel == 32) ||
+        pixel_offset == nullptr) {
       Env->Free(pixel_coefficient);
       Env->Free(pixel_coefficient_float);
+      Env->Free(pixel_offset);
       Env->ThrowError("ResamplingProgram: Could not reserve memory.");
     }
 
@@ -151,6 +159,7 @@ struct ResamplingProgram {
   };
 
   ~ResamplingProgram() {
+    Env->Free(pixel_offset);
     Env->Free(pixel_coefficient);
     Env->Free(pixel_coefficient_float);
 #if defined(INTEL_INTRINSICS_AVX512)

@@ -14,6 +14,7 @@
 #include "masked_rowprep_sse41.h"   // own declarations + simd_magic_div_32 inline
 
 #include <vector>
+#include <avs/minmax.h> // min / max: internal linkage, not std:: (this file is built for SSE4.1)
 #include <cstdint>
 #include <cstring>
 #include <algorithm>
@@ -692,11 +693,11 @@ static void mask_sep_row_sse41_impl(const sample_t* maskp, int mask_pitch, int w
   acc_t colsum[CHUNK * H + PADL + PADR];
 
   for (int x0 = 0; x0 < width; x0 += CHUNK) {
-    const int n = std::min(CHUNK, width - x0);
+    const int n = min(CHUNK, width - x0);
     const int colbase = x0 * H - PADL;
     const int ncols = ((n + 3) & ~3) * H + PADL + PADR;
-    const int lo = std::max(colbase, 0);
-    const int hi = std::min(colbase + ncols - 1, luma_width - 1);
+    const int lo = max(colbase, 0);
+    const int hi = min(colbase + ncols - 1, luma_width - 1);
     // 1. vertical pass over the columns inside the mask row
     int c = lo;
     if (hi - lo + 1 >= 4) {

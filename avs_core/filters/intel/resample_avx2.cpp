@@ -41,6 +41,7 @@
 
 #include <vector>
 #include <avisynth.h>
+#include <avs/minmax.h> // min / max: internal linkage, not std:: (this file is built for AVX2)
 #include <avs/config.h>
 #include <avs/types.h>
 #include <cstdint>
@@ -1545,7 +1546,7 @@ void resize_h_planar_float_avx2_transpose_vstripe_ks4(BYTE* dst8, const BYTE* sr
   if (max_scanlines < STRIPE_ALIGN) max_scanlines = STRIPE_ALIGN;
 
   for (auto y_from = 0; y_from < height; y_from += max_scanlines) {
-    size_t y_to = std::min(y_from + max_scanlines, height);
+    size_t y_to = min(y_from + max_scanlines, height);
 
     // Reset current_coeff for the start of the stripe
     const float* AVS_RESTRICT current_coeff = program->pixel_coefficient_float; // +iYstart * filter_size;
@@ -1721,7 +1722,7 @@ void resize_h_planar_float_avx2_permutex_vstripe_ks4(BYTE* dst8, const BYTE* src
   const int max_scanlines =  program->max_scanlines;
 
   for (int y_from = 0; y_from < height; y_from += max_scanlines) {
-    int y_to = std::min(y_from + max_scanlines, height);
+    int y_to = min(y_from + max_scanlines, height);
     // Reset current_coeff for the start of the stripe
     const float* AVS_RESTRICT current_coeff = program->pixel_coefficient_float; // +iYstart * filter_size;
 
@@ -1846,7 +1847,7 @@ void resize_h_planar_float_avx2_permutex_vstripe_ks8(BYTE* dst8, const BYTE* src
   const int max_scanlines = program->max_scanlines;
 
   for (int y_from = 0; y_from < height; y_from += max_scanlines) {
-    int y_to = std::min(y_from + max_scanlines, height);
+    int y_to = min(y_from + max_scanlines, height);
     const float* AVS_RESTRICT current_coeff = program->pixel_coefficient_float;
 
     int x = 0;
@@ -1890,8 +1891,8 @@ void resize_h_planar_float_avx2_permutex_vstripe_ks8(BYTE* dst8, const BYTE* src
 
       // For partial_load: how many valid floats from iStart (capped at 8 per YMM).
       const int remaining = program->source_size - iStart;
-      const int floats_to_load_a = std::min(remaining, 8);
-      const int floats_to_load_b = std::max(remaining - 8, 0); // 0 → setzero in _mm256_load_partial_safe
+      const int floats_to_load_a = min(remaining, 8);
+      const int floats_to_load_b = max(remaining - 8, 0); // 0 → setzero in _mm256_load_partial_safe
 
       for (int y = y_from; y < y_to; ++y) {
         __m256 data_src, data_src2;
@@ -2170,7 +2171,7 @@ void resize_h_planar_float_avx2_permutex_vstripe_ks4_pix16(BYTE* dst8, const BYT
   PermuteVectors_AVX2* tap_pointers[4] = { &taps[0], &taps[1], &taps[2], &taps[3] };
 
   for (int y_from = 0; y_from < height; y_from += max_scanlines) {
-    int y_to = std::min((int)(y_from + max_scanlines), height);
+    int y_to = min((int)(y_from + max_scanlines), height);
     // Reset current_coeff for the start of the stripe
     const float* AVS_RESTRICT current_coeff = program->pixel_coefficient_float; // +iYstart * filter_size;
 
@@ -2180,7 +2181,7 @@ void resize_h_planar_float_avx2_permutex_vstripe_ks4_pix16(BYTE* dst8, const BYT
     auto do_h_float_core = [&](auto partial_load) {
 
       // Call precalculation once per x position
-      precalculate_cross_perm_avx2(program->pixel_offset.data(), x, tap_pointers);
+      precalculate_cross_perm_avx2(program->pixel_offset, x, tap_pointers);
 
       // Assumes 'filter_size_alignment' <= 4, 'target_size_alignment' >= 16
       // Prepare 4 coefs per pixel for 16 pixels in transposed V-form at once before the height loop.

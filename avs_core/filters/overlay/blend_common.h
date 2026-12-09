@@ -73,7 +73,8 @@ struct MagicDiv {
   uint8_t  shift;
 };
 
-constexpr MagicDiv get_magic_div(int bits_per_pixel) {
+// static: internal linkage, this header is included by files built for different instruction sets
+static constexpr MagicDiv get_magic_div(int bits_per_pixel) {
   switch (bits_per_pixel) {
   case  8: return { 0x8081,     7 };  // mulhi_epu16 path, different from word path
   case 10: return { 0x80200803, 9 };

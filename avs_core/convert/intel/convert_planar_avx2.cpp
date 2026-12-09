@@ -42,6 +42,7 @@
 #include <immintrin.h>
 
 #include "convert_planar_avx2.h"
+#include <avs/minmax.h> // clamp, not PixelClip: internal linkage in a file built for AVX2
 #include "../convert_planar.h"
 #include "../convert_helper.h"
 
@@ -246,9 +247,9 @@ void convert_yv24_to_rgb_avx2(BYTE* dstp, const BYTE* srcY, const BYTE* srcU, co
         int b = (((int)matrix.y_b * Y + (int)matrix.u_b * U + (int)matrix.v_b * V + round_mask_plus_rgb_offset_i) >> 13);
         int g = (((int)matrix.y_g * Y + (int)matrix.u_g * U + (int)matrix.v_g * V + round_mask_plus_rgb_offset_i) >> 13);
         int r = (((int)matrix.y_r * Y + (int)matrix.u_r * U + (int)matrix.v_r * V + round_mask_plus_rgb_offset_i) >> 13);
-        dstp[x * rgb_pixel_step + 0] = PixelClip(b);
-        dstp[x * rgb_pixel_step + 1] = PixelClip(g);
-        dstp[x * rgb_pixel_step + 2] = PixelClip(r);
+        dstp[x * rgb_pixel_step + 0] = (BYTE)clamp(b, 0, 255);
+        dstp[x * rgb_pixel_step + 1] = (BYTE)clamp(g, 0, 255);
+        dstp[x * rgb_pixel_step + 2] = (BYTE)clamp(r, 0, 255);
         if constexpr (rgb_pixel_step == 4) { // n/a
           dstp[x * 4 + 3] = 255;
         }

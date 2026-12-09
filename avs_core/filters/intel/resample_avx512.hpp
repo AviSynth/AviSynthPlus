@@ -341,7 +341,7 @@ void resize_h_planar_uint8_avx512_permutex_vstripe_mpz_ks4_pretransposed_coeffs_
   // Vertical stripe loop for L2 cache optimization
   for (int y_from = 0; y_from < height; y_from += max_scanlines)
   {
-    int y_to = std::min(y_from + max_scanlines, height);
+    int y_to = min(y_from + max_scanlines, height);
 
     // Reset current_coeff for the start of the stripe (points to start of row's coeffs)
     // const short* AVS_RESTRICT current_coeff = program->pixel_coefficient;
@@ -439,7 +439,7 @@ void resize_h_planar_uint8_avx512_permutex_vstripe_mpz_ks4_pretransposed_coeffs_
       // Calculate remaining pixels for bounds checking in partial_load mode. 1..128 remaining pixels possible.
       const int remaining = program->source_size - iStart;
       __mmask64 k1 = _bzhi_u64(~0ULL, remaining); // _bzhi_u64 creates a mask with the lower N bits set. If N >= 64, it returns all ones (~0ULL).
-      __mmask64 k2 = _bzhi_u64(~0ULL, std::max(0, remaining - 64));
+      __mmask64 k2 = _bzhi_u64(~0ULL, max(0, remaining - 64));
 
       // mask is used to zero out every odd byte, so that the result of the permute is a
       // vector of zero-extended 8-bit values in 16-bit lanes, preparing 8-bit data for 16-bit FMA operations in AVX512.
@@ -688,7 +688,7 @@ void resize_h_planar_uint8_avx512_permutex_vstripe_mpz_ks8_pretransposed_coeffs_
 
   for (int y_from = 0; y_from < height; y_from += max_scanlines)
   {
-    int y_to = std::min(y_from + max_scanlines, height);
+    int y_to = min(y_from + max_scanlines, height);
 
     const __m512i* AVS_RESTRICT current_coeff_SIMD = (__m512i*)program->pixel_coefficient_AVX512_H;
 
@@ -782,7 +782,7 @@ void resize_h_planar_uint8_avx512_permutex_vstripe_mpz_ks8_pretransposed_coeffs_
 
       const int remaining = program->source_size - iStart;
       __mmask64 k1 = _bzhi_u64(~0ULL, remaining);
-      const __mmask64 k2 = _bzhi_u64(~0ULL, std::max(0, remaining - 64));
+      const __mmask64 k2 = _bzhi_u64(~0ULL, max(0, remaining - 64));
       const __mmask64 k_zh8 = 0x5555555555555555ULL;
 
       for (int y = y_from; y < y_to; y++)
@@ -984,7 +984,7 @@ void resize_h_planar_uint8_avx512_permutex_vstripe_mpz_ks16_pretransposed_coeffs
 
   for (int y_from = 0; y_from < height; y_from += max_scanlines)
   {
-    int y_to = std::min(y_from + max_scanlines, height);
+    int y_to = min(y_from + max_scanlines, height);
 
     const __m512i* AVS_RESTRICT current_coeff_SIMD = (__m512i*)program->pixel_coefficient_AVX512_H;
 
@@ -1072,7 +1072,7 @@ void resize_h_planar_uint8_avx512_permutex_vstripe_mpz_ks16_pretransposed_coeffs
 
       const int remaining = program->source_size - iStart;
       __mmask64 k1 = _bzhi_u64(~0ULL, remaining);
-      const __mmask64 k2 = _bzhi_u64(~0ULL, std::max(0, remaining - 64));
+      const __mmask64 k2 = _bzhi_u64(~0ULL, max(0, remaining - 64));
       const __mmask64 k_zh8 = 0x5555555555555555ULL;
 
       for (int y = y_from; y < y_to; y++)
@@ -1315,7 +1315,7 @@ void resize_h_planar_uint8_avx512_permutex_vstripe_mpz_2s32_ks64_pretransposed_c
 
   for (int y_from = 0; y_from < height; y_from += max_scanlines)
   {
-    int y_to = std::min(y_from + max_scanlines, height);
+    int y_to = min(y_from + max_scanlines, height);
 
     const __m512i* AVS_RESTRICT current_coeff_SIMD = (__m512i*)program->pixel_coefficient_AVX512_H;
 
@@ -1376,9 +1376,9 @@ void resize_h_planar_uint8_avx512_permutex_vstripe_mpz_2s32_ks64_pretransposed_c
       const int remaining   = program->source_size - iStart;
       const int remaining_2 = program->source_size - iStart_2;
       const __mmask64 k1   = _bzhi_u64(~0ULL, remaining);
-      const __mmask64 k2   = _bzhi_u64(~0ULL, std::max(0, remaining - 64));
+      const __mmask64 k2   = _bzhi_u64(~0ULL, max(0, remaining - 64));
       const __mmask64 k1_2 = _bzhi_u64(~0ULL, remaining_2);
-      const __mmask64 k2_2 = _bzhi_u64(~0ULL, std::max(0, remaining_2 - 64));
+      const __mmask64 k2_2 = _bzhi_u64(~0ULL, max(0, remaining_2 - 64));
       const __mmask64 k_zh8 = 0x5555555555555555ULL;
 
       for (int y = y_from; y < y_to; y++)
@@ -1521,7 +1521,7 @@ void resize_h_planar_uint8_avx512_permutex_vstripe_2s32_ks8_pretransposed_coeffs
 
   for (int y_from = 0; y_from < height; y_from += max_scanlines)
   {
-    int y_to = std::min(y_from + max_scanlines, height);
+    int y_to = min(y_from + max_scanlines, height);
 
     const __m512i* AVS_RESTRICT current_coeff_SIMD = (__m512i*)program->pixel_coefficient_AVX512_H;
 
@@ -1581,9 +1581,9 @@ void resize_h_planar_uint8_avx512_permutex_vstripe_2s32_ks8_pretransposed_coeffs
       const int remaining   = program->source_size - iStart;
       const int remaining_2 = program->source_size - iStart_2;
       const __mmask64 k1   = _bzhi_u64(~0ULL, remaining);
-      const __mmask64 k2   = _bzhi_u64(~0ULL, std::max(0, remaining   - 64));
+      const __mmask64 k2   = _bzhi_u64(~0ULL, max(0, remaining   - 64));
       const __mmask64 k1_2 = _bzhi_u64(~0ULL, remaining_2);
-      const __mmask64 k2_2 = _bzhi_u64(~0ULL, std::max(0, remaining_2 - 64));
+      const __mmask64 k2_2 = _bzhi_u64(~0ULL, max(0, remaining_2 - 64));
 
       // perm_0+N for each kernel tap — loop-invariant, precomputed for both VBMI and BASE paths
       const __m512i pw_1 = _mm512_add_epi8(perm_0, _mm512_set1_epi8(1));
@@ -1851,7 +1851,7 @@ void resize_h_planar_uint16_avx512_permutex_vstripe_mp_2s32_ks4_pretransposed_co
 
   for (int y_from = 0; y_from < height; y_from += max_scanlines)
   {
-    int y_to = std::min(y_from + max_scanlines, height);
+    int y_to = min(y_from + max_scanlines, height);
 
     const __m512i* AVS_RESTRICT current_coeff_SIMD = (__m512i*)program->pixel_coefficient_AVX512_H;
 
@@ -1908,10 +1908,10 @@ void resize_h_planar_uint16_avx512_permutex_vstripe_mp_2s32_ks4_pretransposed_co
 
       const int remaining_0_31  = program->source_size - iStart_0_31;
       const __mmask32 k1_0_31   = _bzhi_u32(~0U, remaining_0_31);
-      const __mmask32 k2_0_31   = _bzhi_u32(~0U, std::max(0, remaining_0_31 - 32));
+      const __mmask32 k2_0_31   = _bzhi_u32(~0U, max(0, remaining_0_31 - 32));
       const int remaining_32_63 = program->source_size - iStart_32_63;
       const __mmask32 k1_32_63  = _bzhi_u32(~0U, remaining_32_63);
-      const __mmask32 k2_32_63  = _bzhi_u32(~0U, std::max(0, remaining_32_63 - 32));
+      const __mmask32 k2_32_63  = _bzhi_u32(~0U, max(0, remaining_32_63 - 32));
 
       for (int y = y_from; y < y_to; y++)
       {
@@ -2068,7 +2068,7 @@ void resize_h_planar_uint16_avx512_permutex_vstripe_mp_2s32_ks8_pretransposed_co
 
   for (int y_from = 0; y_from < height; y_from += max_scanlines)
   {
-    int y_to = std::min(y_from + max_scanlines, height);
+    int y_to = min(y_from + max_scanlines, height);
 
     const __m512i* AVS_RESTRICT current_coeff_SIMD = (__m512i*)program->pixel_coefficient_AVX512_H;
 
@@ -2133,10 +2133,10 @@ void resize_h_planar_uint16_avx512_permutex_vstripe_mp_2s32_ks8_pretransposed_co
 
       const int remaining_0_31  = program->source_size - iStart_0_31;
       const __mmask32 k1_0_31   = _bzhi_u32(~0U, remaining_0_31);
-      const __mmask32 k2_0_31   = _bzhi_u32(~0U, std::max(0, remaining_0_31 - 32));
+      const __mmask32 k2_0_31   = _bzhi_u32(~0U, max(0, remaining_0_31 - 32));
       const int remaining_32_63 = program->source_size - iStart_32_63;
       const __mmask32 k1_32_63  = _bzhi_u32(~0U, remaining_32_63);
-      const __mmask32 k2_32_63  = _bzhi_u32(~0U, std::max(0, remaining_32_63 - 32));
+      const __mmask32 k2_32_63  = _bzhi_u32(~0U, max(0, remaining_32_63 - 32));
 
       for (int y = y_from; y < y_to; y++)
       {
@@ -2360,7 +2360,7 @@ void resize_h_planar_uint16_avx512_permutex_vstripe_mp_4s16_ks8_pretransposed_co
 
   for (int y_from = 0; y_from < height; y_from += max_scanlines)
   {
-    int y_to = std::min(y_from + max_scanlines, height);
+    int y_to = min(y_from + max_scanlines, height);
 
     const __m512i* AVS_RESTRICT current_coeff_SIMD = (__m512i*)program->pixel_coefficient_AVX512_H;
 
@@ -2428,16 +2428,16 @@ void resize_h_planar_uint16_avx512_permutex_vstripe_mp_4s16_ks8_pretransposed_co
 
       const int remaining_0_15  = program->source_size - iStart_0_15;
       const __mmask32 k1_0_15   = _bzhi_u32(~0U, remaining_0_15);
-      const __mmask32 k2_0_15   = _bzhi_u32(~0U, std::max(0, remaining_0_15  - 32));
+      const __mmask32 k2_0_15   = _bzhi_u32(~0U, max(0, remaining_0_15  - 32));
       const int remaining_16_31 = program->source_size - iStart_16_31;
       const __mmask32 k1_16_31  = _bzhi_u32(~0U, remaining_16_31);
-      const __mmask32 k2_16_31  = _bzhi_u32(~0U, std::max(0, remaining_16_31 - 32));
+      const __mmask32 k2_16_31  = _bzhi_u32(~0U, max(0, remaining_16_31 - 32));
       const int remaining_32_47 = program->source_size - iStart_32_47;
       const __mmask32 k1_32_47  = _bzhi_u32(~0U, remaining_32_47);
-      const __mmask32 k2_32_47  = _bzhi_u32(~0U, std::max(0, remaining_32_47 - 32));
+      const __mmask32 k2_32_47  = _bzhi_u32(~0U, max(0, remaining_32_47 - 32));
       const int remaining_48_63 = program->source_size - iStart_48_63;
       const __mmask32 k1_48_63  = _bzhi_u32(~0U, remaining_48_63);
-      const __mmask32 k2_48_63  = _bzhi_u32(~0U, std::max(0, remaining_48_63 - 32));
+      const __mmask32 k2_48_63  = _bzhi_u32(~0U, max(0, remaining_48_63 - 32));
 
       for (int y = y_from; y < y_to; y++)
       {
@@ -2670,7 +2670,7 @@ void resize_h_planar_uint16_avx512_permutex_vstripe_mp_ks16_pretransposed_coeffs
 
   for (int y_from = 0; y_from < height; y_from += max_scanlines)
   {
-    int y_to = std::min(y_from + max_scanlines, height);
+    int y_to = min(y_from + max_scanlines, height);
 
     const __m512i* AVS_RESTRICT current_coeff_SIMD = (__m512i*)program->pixel_coefficient_AVX512_H;
 
@@ -2721,7 +2721,7 @@ void resize_h_planar_uint16_avx512_permutex_vstripe_mp_ks16_pretransposed_coeffs
 
       const int remaining = program->source_size - iStart;
       const __mmask32 k1 = _bzhi_u32(~0U, remaining);
-      const __mmask32 k2 = _bzhi_u32(~0U, std::max(0, remaining - 32));
+      const __mmask32 k2 = _bzhi_u32(~0U, max(0, remaining - 32));
 
       for (int y = y_from; y < y_to; y++)
       {
@@ -2940,7 +2940,7 @@ void resize_h_planar_uint16_avx512_permutex_vstripe_mp_4s16_ks48_pretransposed_c
 
   for (int y_from = 0; y_from < height; y_from += max_scanlines)
   {
-    int y_to = std::min(y_from + max_scanlines, height);
+    int y_to = min(y_from + max_scanlines, height);
 
     const __m512i* AVS_RESTRICT current_coeff_SIMD = (__m512i*)program->pixel_coefficient_AVX512_H;
 
@@ -2991,16 +2991,16 @@ void resize_h_planar_uint16_avx512_permutex_vstripe_mp_4s16_ks48_pretransposed_c
 
       const int remaining_0_15  = program->source_size - iStart_0_15;
       const __mmask32 k1_0_15   = _bzhi_u32(~0U, remaining_0_15);
-      const __mmask32 k2_0_15   = _bzhi_u32(~0U, std::max(0, remaining_0_15  - 32));
+      const __mmask32 k2_0_15   = _bzhi_u32(~0U, max(0, remaining_0_15  - 32));
       const int remaining_16_31 = program->source_size - iStart_16_31;
       const __mmask32 k1_16_31  = _bzhi_u32(~0U, remaining_16_31);
-      const __mmask32 k2_16_31  = _bzhi_u32(~0U, std::max(0, remaining_16_31 - 32));
+      const __mmask32 k2_16_31  = _bzhi_u32(~0U, max(0, remaining_16_31 - 32));
       const int remaining_32_47 = program->source_size - iStart_32_47;
       const __mmask32 k1_32_47  = _bzhi_u32(~0U, remaining_32_47);
-      const __mmask32 k2_32_47  = _bzhi_u32(~0U, std::max(0, remaining_32_47 - 32));
+      const __mmask32 k2_32_47  = _bzhi_u32(~0U, max(0, remaining_32_47 - 32));
       const int remaining_48_63 = program->source_size - iStart_48_63;
       const __mmask32 k1_48_63  = _bzhi_u32(~0U, remaining_48_63);
-      const __mmask32 k2_48_63  = _bzhi_u32(~0U, std::max(0, remaining_48_63 - 32));
+      const __mmask32 k2_48_63  = _bzhi_u32(~0U, max(0, remaining_48_63 - 32));
 
       for (int y = y_from; y < y_to; y++)
       {

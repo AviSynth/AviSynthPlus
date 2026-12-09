@@ -941,7 +941,7 @@ void resize_h_planar_float_avx512_transpose_vstripe_ks4(BYTE* dst8, const BYTE* 
 
   // --- outer loop: vertical stripes ---
   for (auto y_from = 0; y_from < height; y_from += max_scanlines) {
-    size_t y_to = std::min(y_from + max_scanlines, height);
+    size_t y_to = min(y_from + max_scanlines, height);
 
     // Reset current_coeff for the start of the stripe
     const float* AVS_RESTRICT current_coeff = program->pixel_coefficient_float;
@@ -1074,7 +1074,7 @@ void resize_h_planar_float_avx512_transpose_vstripe_ks8(BYTE* dst8, const BYTE* 
 
   // --- outer loop: vertical stripes ---
   for (auto y_from = 0; y_from < height; y_from += max_scanlines) {
-    size_t y_to = std::min(y_from + max_scanlines, height);
+    size_t y_to = min(y_from + max_scanlines, height);
 
     // Reset current_coeff for the start of the stripe
     const float* AVS_RESTRICT current_coeff = program->pixel_coefficient_float;
@@ -1272,7 +1272,7 @@ void resize_h_planar_float_avx512_permutex_vstripe_ks4(BYTE* dst8, const BYTE* s
   // Vertical stripe loop for L2 cache optimization
   for (int y_from = 0; y_from < height; y_from += max_scanlines)
   {
-    int y_to = std::min(y_from + max_scanlines, height);
+    int y_to = min(y_from + max_scanlines, height);
 
     // Reset current_coeff for the start of the stripe (points to start of row's coeffs)
     const float* AVS_RESTRICT current_coeff = (const float* AVS_RESTRICT)program->pixel_coefficient_float;
@@ -1321,12 +1321,12 @@ void resize_h_planar_float_avx512_permutex_vstripe_ks4(BYTE* dst8, const BYTE* s
         if constexpr (partial_load) {
           // Safe masked loads for the image edge
           // Load first 16 floats
-          int rem1 = std::max(0, std::min(16, remaining));
+          int rem1 = max(0, min(16, remaining));
           __mmask16 k1 = (1U << rem1) - 1;
           data_src = _mm512_maskz_loadu_ps(k1, src_ptr);
 
           // Load next 16 floats (offset by 16)
-          int rem2 = std::max(0, std::min(16, remaining - 16));
+          int rem2 = max(0, min(16, remaining - 16));
           __mmask16 k2 = (1U << rem2) - 1;
           data_src2 = _mm512_maskz_loadu_ps(k2, src_ptr + 16);
         }
@@ -1408,7 +1408,7 @@ void resize_h_planar_float_avx512_permutex_vstripe_ks8(BYTE* dst8, const BYTE* s
   // Vertical stripe loop for L2 cache optimization
   for (int y_from = 0; y_from < height; y_from += max_scanlines)
   {
-    int y_to = std::min(y_from + max_scanlines, height);
+    int y_to = min(y_from + max_scanlines, height);
 
     // Reset current_coeff for the start of the stripe (points to start of row's coeffs)
     const float* AVS_RESTRICT current_coeff = (const float* AVS_RESTRICT)program->pixel_coefficient_float;
@@ -1469,12 +1469,12 @@ void resize_h_planar_float_avx512_permutex_vstripe_ks8(BYTE* dst8, const BYTE* s
         if constexpr (partial_load) {
           // Safe masked loads for the image edge
           // Load first 16 floats
-          int rem1 = std::max(0, std::min(16, remaining));
+          int rem1 = max(0, min(16, remaining));
           __mmask16 k1 = (1U << rem1) - 1;
           data_src = _mm512_maskz_loadu_ps(k1, src_ptr);
 
           // Load next 16 floats (offset by 16)
-          int rem2 = std::max(0, std::min(16, remaining - 16));
+          int rem2 = max(0, min(16, remaining - 16));
           __mmask16 k2 = (1U << rem2) - 1;
           data_src2 = _mm512_maskz_loadu_ps(k2, src_ptr + 16);
         }
@@ -1569,7 +1569,7 @@ void resize_h_planar_float_avx512_permutex_vstripe_2s8_ks8(BYTE* dst8, const BYT
   // Vertical stripe loop for L2 cache optimization
   for (int y_from = 0; y_from < height; y_from += max_scanlines)
   {
-    int y_to = std::min(y_from + max_scanlines, height);
+    int y_to = min(y_from + max_scanlines, height);
 
     // Reset current_coeff for the start of the stripe (points to start of row's coeffs)
     const float* AVS_RESTRICT current_coeff = (const float* AVS_RESTRICT)program->pixel_coefficient_float;
@@ -1618,13 +1618,13 @@ void resize_h_planar_float_avx512_permutex_vstripe_2s8_ks8(BYTE* dst8, const BYT
       const int remaining_low8 = program->source_size - iStart_low8;
       const int remaining_high8 = program->source_size - iStart_high8;
 
-      int rem1_low8 = std::max(0, std::min(16, remaining_low8));
+      int rem1_low8 = max(0, min(16, remaining_low8));
       __mmask16 k1_low8 = (1U << rem1_low8) - 1;
-      int rem2 = std::max(0, std::min(16, remaining_low8 - 16));
+      int rem2 = max(0, min(16, remaining_low8 - 16));
       __mmask16 k2_low8 = (1U << rem2) - 1;
-      int rem1_high8 = std::max(0, std::min(16, remaining_high8));
+      int rem1_high8 = max(0, min(16, remaining_high8));
       __mmask16 k1_high8 = (1U << rem1_high8) - 1;
-      int rem2_high8 = std::max(0, std::min(16, remaining_high8 - 16));
+      int rem2_high8 = max(0, min(16, remaining_high8 - 16));
       __mmask16 k2_high8 = (1U << rem2_high8) - 1;
 
       // Taps are contiguous (0, 1, 2, 3 .. 7), so we increment perm indexes by 1.
@@ -1761,7 +1761,7 @@ void resize_h_planar_float_avx512_permutex_vstripe_ks16(BYTE* dst8, const BYTE* 
   // Vertical stripe loop for L2 cache optimization
   for (int y_from = 0; y_from < height; y_from += max_scanlines)
   {
-    int y_to = std::min(y_from + max_scanlines, height);
+    int y_to = min(y_from + max_scanlines, height);
 
     // Reset current_coeff_t to pretransposed coefficient buffer (tap-major layout)
     const float* AVS_RESTRICT current_coeff_t = (const float* AVS_RESTRICT)program->pixel_coefficient_AVX512_float_H;
@@ -1804,9 +1804,9 @@ void resize_h_planar_float_avx512_permutex_vstripe_ks16(BYTE* dst8, const BYTE* 
       // Calculate remaining pixels for bounds checking in partial_load mode
       const int remaining = program->source_size - iStart;
 
-      int rem1 = std::max(0, std::min(16, remaining));
+      int rem1 = max(0, min(16, remaining));
       __mmask16 k1 = (1U << rem1) - 1;
-      int rem2 = std::max(0, std::min(16, remaining - 16));
+      int rem2 = max(0, min(16, remaining - 16));
       __mmask16 k2 = (1U << rem2) - 1;
 
       for (int y = y_from; y < y_to; y++)
@@ -1964,7 +1964,7 @@ void resize_h_planar_float_avx512_permutex_vstripe_2s8_ks16(BYTE* dst8, const BY
   // Vertical stripe loop for L2 cache optimization
   for (int y_from = 0; y_from < height; y_from += max_scanlines)
   {
-    int y_to = std::min(y_from + max_scanlines, height);
+    int y_to = min(y_from + max_scanlines, height);
 
     // Reset current_coeff_t to pretransposed coefficient buffer (tap-major layout)
     const float* AVS_RESTRICT current_coeff_t = (const float* AVS_RESTRICT)program->pixel_coefficient_AVX512_float_H;
@@ -2017,9 +2017,9 @@ void resize_h_planar_float_avx512_permutex_vstripe_2s8_ks16(BYTE* dst8, const BY
       const int remaining_low8 = program->source_size - iStart_low8;
       const int remaining_high8 = program->source_size - iStart_high8;
 
-      int rem1_low8 = std::max(0, std::min(16, remaining_low8));
+      int rem1_low8 = max(0, min(16, remaining_low8));
       __mmask16 k1_low8 = (1U << rem1_low8) - 1;
-      int rem1_high8 = std::max(0, std::min(16, remaining_high8));
+      int rem1_high8 = max(0, min(16, remaining_high8));
       __mmask16 k1_high8 = (1U << rem1_high8) - 1;
 
       for (int y = y_from; y < y_to; y++)
@@ -2041,7 +2041,7 @@ void resize_h_planar_float_avx512_permutex_vstripe_2s8_ks16(BYTE* dst8, const BY
           data_src_low8 = _mm512_maskz_loadu_ps(k1_low8, src_ptr_low8);
 
           // Load next 16 floats (offset by 16)
-          int rem2 = std::max(0, std::min(16, remaining_low8 - 16));
+          int rem2 = max(0, min(16, remaining_low8 - 16));
           __mmask16 k2_low8 = (1U << rem2) - 1;
           data_src2_low8 = _mm512_maskz_loadu_ps(k2_low8, src_ptr_low8 + 16);
 
@@ -2051,7 +2051,7 @@ void resize_h_planar_float_avx512_permutex_vstripe_2s8_ks16(BYTE* dst8, const BY
           data_src_high8 = _mm512_maskz_loadu_ps(k1_high8, src_ptr_high8);
 
           // Load next 16 floats (offset by 16)
-          int rem2_high8 = std::max(0, std::min(16, remaining_high8 - 16));
+          int rem2_high8 = max(0, min(16, remaining_high8 - 16));
           __mmask16 k2_high8 = (1U << rem2_high8) - 1;
           data_src2_high8 = _mm512_maskz_loadu_ps(k2_high8, src_ptr_high8 + 16);
         }
@@ -2185,7 +2185,7 @@ void resize_h_planar_float_avx512_permutex_vstripe_4s4_ks16(BYTE* dst8, const BY
 
   for (int y_from = 0; y_from < height; y_from += max_scanlines)
   {
-    int y_to = std::min(y_from + max_scanlines, height);
+    int y_to = min(y_from + max_scanlines, height);
     const float* AVS_RESTRICT current_coeff_t = (const float* AVS_RESTRICT)program->pixel_coefficient_AVX512_float_H;
     int x = 0;
 
@@ -2239,10 +2239,10 @@ void resize_h_planar_float_avx512_permutex_vstripe_4s4_ks16(BYTE* dst8, const BY
       const int rem_g2 = program->source_size - iStart_g2;
       const int rem_g3 = program->source_size - iStart_g3;
 
-      const __mmask16 k1_g0 = (1U << std::max(0, std::min(16, rem_g0))) - 1;
-      const __mmask16 k1_g1 = (1U << std::max(0, std::min(16, rem_g1))) - 1;
-      const __mmask16 k1_g2 = (1U << std::max(0, std::min(16, rem_g2))) - 1;
-      const __mmask16 k1_g3 = (1U << std::max(0, std::min(16, rem_g3))) - 1;
+      const __mmask16 k1_g0 = (1U << max(0, min(16, rem_g0))) - 1;
+      const __mmask16 k1_g1 = (1U << max(0, min(16, rem_g1))) - 1;
+      const __mmask16 k1_g2 = (1U << max(0, min(16, rem_g2))) - 1;
+      const __mmask16 k1_g3 = (1U << max(0, min(16, rem_g3))) - 1;
 
       for (int y = y_from; y < y_to; y++)
       {
@@ -2250,13 +2250,13 @@ void resize_h_planar_float_avx512_permutex_vstripe_4s4_ks16(BYTE* dst8, const BY
 
         if constexpr (partial_load) {
           sg0  = _mm512_maskz_loadu_ps(k1_g0, src_g0);
-          sg0b = _mm512_maskz_loadu_ps((1U << std::max(0, std::min(16, rem_g0 - 16))) - 1, src_g0 + 16);
+          sg0b = _mm512_maskz_loadu_ps((1U << max(0, min(16, rem_g0 - 16))) - 1, src_g0 + 16);
           sg1  = _mm512_maskz_loadu_ps(k1_g1, src_g1);
-          sg1b = _mm512_maskz_loadu_ps((1U << std::max(0, std::min(16, rem_g1 - 16))) - 1, src_g1 + 16);
+          sg1b = _mm512_maskz_loadu_ps((1U << max(0, min(16, rem_g1 - 16))) - 1, src_g1 + 16);
           sg2  = _mm512_maskz_loadu_ps(k1_g2, src_g2);
-          sg2b = _mm512_maskz_loadu_ps((1U << std::max(0, std::min(16, rem_g2 - 16))) - 1, src_g2 + 16);
+          sg2b = _mm512_maskz_loadu_ps((1U << max(0, min(16, rem_g2 - 16))) - 1, src_g2 + 16);
           sg3  = _mm512_maskz_loadu_ps(k1_g3, src_g3);
-          sg3b = _mm512_maskz_loadu_ps((1U << std::max(0, std::min(16, rem_g3 - 16))) - 1, src_g3 + 16);
+          sg3b = _mm512_maskz_loadu_ps((1U << max(0, min(16, rem_g3 - 16))) - 1, src_g3 + 16);
         } else {
           sg0  = _mm512_loadu_ps(src_g0);       sg0b = _mm512_loadu_ps(src_g0 + 16);
           sg1  = _mm512_loadu_ps(src_g1);       sg1b = _mm512_loadu_ps(src_g1 + 16);
@@ -3587,9 +3587,9 @@ void resize_prepare_coeffs_AVX512_H(ResamplingProgram* p, IScriptEnvironment* en
   for (int x = 0; x < p->target_size; x += iSamplesAtATime)
   {
     // clamp j so the last partial group doesn't overread pixel_coefficient
-    const int avail = std::min(iSamplesAtATime, p->target_size - x);
+    const int avail = min(iSamplesAtATime, p->target_size - x);
     auto gc = [&](int j, int ki) -> short {
-      return *(current_coeff + filter_size_padded * std::min(j, avail - 1) + ki);
+      return *(current_coeff + filter_size_padded * min(j, avail - 1) + ki);
     };
     // process by 2 rows because madd/dp can only make FMA from 2 unpacked uint16 pairs
     // Specific unrolled kernels (ks4/ks8/ks16) read a fixed number of taps per group of x.
@@ -3711,10 +3711,10 @@ void resize_prepare_coeffs_AVX512_float_H(ResamplingProgram* p, IScriptEnvironme
   float* dst = buf;
 
   for (int x = 0; x < p->target_size; x += PIXELS_AT_A_TIME) {
-    const int avail = std::min(PIXELS_AT_A_TIME, p->target_size - x);
+    const int avail = min(PIXELS_AT_A_TIME, p->target_size - x);
     for (int k = 0; k < TAPS; k++) {
       for (int j = 0; j < PIXELS_AT_A_TIME; j++) {
-        const int pj = std::min(j, avail - 1);
+        const int pj = min(j, avail - 1);
         dst[k * PIXELS_AT_A_TIME + j] = (k < filter_size_padded) ? src[filter_size_padded * pj + k] : 0.0f;
       }
     }
