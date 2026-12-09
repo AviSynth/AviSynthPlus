@@ -121,6 +121,8 @@ Mask::Mask(PClip _child1, PClip _child2, IScriptEnvironment* env)
 
   if (vi1.BitsPerComponent() != vi2.BitsPerComponent())
     env->ThrowError("Mask error: Components are not of the same bit depths");
+  if (vi1.IsFloat16() != vi2.IsFloat16()) // both 16 bits: integer and 16 bit float do not mix
+    env->ThrowError("Mask error: 16 bit float and 16 bit integer clips do not mix");
 
   vi = vi1;
 

@@ -6594,7 +6594,8 @@ Exprfilter::Exprfilter(const std::vector<PClip>& _child_array, const std::vector
         d.plane[i] = poProcess;
       }
       else {
-        if (d.vi.BitsPerComponent() == vi_array[0]->BitsPerComponent()) {
+        // the same sample format: 16 bit float and 16 bit integer are both 16 bits
+        if (d.vi.BitsPerComponent() == vi_array[0]->BitsPerComponent() && d.vi.IsFloat16() == vi_array[0]->IsFloat16()) {
           d.plane[i] = poCopy; // copy only when target clip format bit depth == 1st clip's bit depth
           d.planeCopySourceClip[i] = 0; // default source clip from empty expression: first one
           d.clipsUsed[0] = true; // mark clip to have its GetFrame
@@ -6607,7 +6608,10 @@ Exprfilter::Exprfilter(const std::vector<PClip>& _child_array, const std::vector
           const bool is_chroma = is_yuv && !is_alpha && i != 0;
           const bool is_full = !is_yuv || is_alpha;
           bits_conv_constants c;
-          get_bits_conv_constants(c, is_chroma, is_full, is_full, vi_array[0]->BitsPerComponent(), d.vi.BitsPerComponent());
+          // 16 bit float acts like the 32 bit float range
+          const int src_bits = vi_array[0]->IsFloat16() ? 32 : vi_array[0]->BitsPerComponent();
+          const int dst_bits = d.vi.IsFloat16() ? 32 : d.vi.BitsPerComponent();
+          get_bits_conv_constants(c, is_chroma, is_full, is_full, src_bits, dst_bits);
           expr[i] = sprintf_c("x %.17g - %.17g * %.17g / %.17g +", (double)c.src_offset, (double)c.dst_span, (double)c.src_span, (double)c.dst_offset);
           d.plane[i] = poProcess;
           plane_is_converted[i] = true;
