@@ -1789,7 +1789,6 @@ static const std::multimap<int, std::string> pixel_format_table_ex =
 
 const char *GetPixelTypeName(const int pixel_type)
 {
-  const std::string name = "";
   auto it = pixel_format_table.find(pixel_type);
   if (it == pixel_format_table.end())
     return "";
