@@ -185,6 +185,8 @@ Syntax and Parameters
       range (16–235) `Rec.601`_.
     * Use ``color_yuv`` to specify full range YUV values or a color with a
       different matrix.
+    * Above 8 bits the 8 bit values are scaled: Y, U and V by a shift (limited range, 235 -> 940 at
+      10 bit), RGB and alpha to the full range (255 -> 1023 at 10 bit, 65535 at 16 bit).
 
     Default: $000000
 
@@ -274,6 +276,9 @@ Changelog
 +=================+==============================================================+
 | AviSynth+ 3.7.7 | Added 16 bit float (half) pixel_type support (``YUV420PH``,  |
 |                 | ``RGBPH``, ``YH``, ``YAH``...).                              |
+|                 | Fix: YUVA 10-16 bit: the alpha of ``color`` is full          |
+|                 | range (255 -> 1023 / 65535), as for RGB; it was shifted      |
+|                 | (1020 / 65280).                                              |
 +-----------------+--------------------------------------------------------------+
 | AviSynth+ 3.7.6 | Added Y+Alpha (``YA8``/``YA10``/.../``YAS``) pixel_type      |
 |                 | support.                                                     |

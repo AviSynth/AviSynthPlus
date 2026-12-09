@@ -229,6 +229,9 @@ Changelog
 | Version         | Changes                                                          |
 +=================+==================================================================+
 | 3.7.7           | 16 bit float (half) support.                                     |
+|                 | Fix: YUVA 10-16 bit: the alpha of ``color`` is full              |
+|                 | range (255 -> 1023 / 65535), as for RGB; it was shifted          |
+|                 | (1020 / 65280).                                                  |
 +-----------------+------------------------------------------------------------------+
 | 3.7.4           | Add filtering. resample, param1, param2, param3, r parameters    |
 |                 | Make filtering with chroma placement aware resizers.             |

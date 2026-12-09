@@ -265,6 +265,10 @@ the output of the different CPU paths, then analysed and fixed with AI tools. So
 
 Bugs in normal use
 ^^^^^^^^^^^^^^^^^^
+- Fix: :doc:`BlankClip <corefilters/blankclip>`, :doc:`AddBorders <corefilters/addborders>`,
+  :doc:`LetterBox <corefilters/letterbox>`, YUVA 10-16 bit: the alpha of ``color`` was shifted, not full range
+  (an opaque $FF gave 65280 at 16 bit); now 255 gives the maximum, as for RGB(A), 32 bit float and ConvertBits.
+  Existed since the 10-16 bit formats (2016).
 - Fix: VirtualDub filter proxy, 32 bit float input: the error message said "colorspaces are supported".
   Existed since 3.4.0.
 - Fix: FlipVertical, FlipHorizontal on Y+Alpha (YA) clips: the alpha plane was not copied, it held garbage.

@@ -1008,6 +1008,12 @@ Bugfixes:
   comparing the output of the different CPU paths, then analysed and fixed with AI tools. Some were reported by users.
 
 Bugfixes, bugs in normal use:
+- Fix: BlankClip, AddBorders, LetterBox, YUVA 10-16 bit integer: the alpha byte of color was shifted like Y, U, V
+  (255 -> 1020 at 10 bit, 65280 at 16 bit), so an opaque color was not opaque (0.4% of the other clip showed
+  through in Layer / Overlay), and the same clip made at 8 bit and converted by ConvertBits gave 65535. Alpha is
+  full range everywhere else (RGB(A) fills, 32 / 16 bit float, ConvertBits, ResetMask, AddAlphaPlane): now
+  a * max / 255, as the planar RGB(A) fill (255 -> 1023 / 65535). Y, U, V stay shifted (limited range).
+  Existed since the 10-16 bit formats (2016).
 - Fix: VirtualDub filter proxy (LoadVirtualdubPlugin filters): 32 bit float input stopped with "32 bit float
   colorspaces are supported"; now "float colorspaces are not supported". Existed since 3.4.0.
 - Fix: FlipVertical, FlipHorizontal, Y+Alpha (YA) clips: the alpha plane was not copied, the output held whatever

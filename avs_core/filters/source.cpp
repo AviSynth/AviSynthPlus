@@ -203,7 +203,8 @@ static PVideoFrame CreateBlankFrame(const VideoInfo& vi, int color, int mode, co
           case PLANAR_V: val_i = color_yuv & 0xff; break;
           }
           if (!vi.IsFloatSample())
-            val_i = val_i << (bits_per_pixel - 8);
+            val_i = plane == PLANAR_A ? rgbcolor8to16(val_i, max_pixel_value) // alpha: full range
+            : val_i << (bits_per_pixel - 8);
         }
         else {
          // planar RGB

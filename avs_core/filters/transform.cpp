@@ -496,8 +496,8 @@ static void addborders_planar(PVideoFrame &dst, PVideoFrame &src, VideoInfo &vi,
 
     const bool chroma = plane == PLANAR_U || plane == PLANAR_V;
 
-    // float alpha is full range. For integers alpha is still a shift here.
-    const bool fullscale = !isYUV || ((sizeof(pixel_t) == 4 || is_half) && plane == PLANAR_A);
+    // alpha is full range at every bit depth (255 -> max), as for RGB; YUV is limited range (shift)
+    const bool fullscale = !isYUV || plane == PLANAR_A;
     pixel_t current_color;
     if constexpr (sizeof(pixel_t) == 2) {
       // 16 bit float: float rules, stored as half
