@@ -36,7 +36,9 @@
 #ifdef INTEL_INTRINSICS
 #include "intel/convert_bits_sse.h"
 #include "intel/convert_bits_avx2.h"
+#if INTEL_INTRINSICS_AVX512
 #include "intel/convert_bits_avx512.h"
+#endif
 #elif defined(NEON_INTRINSICS)
 #include "aarch64/convert_bits_neon.h"
 #endif
