@@ -473,6 +473,14 @@ Output changes by a rounding step; the values now match ConvertBits and the othe
 - AmplifydB: the dB to factor conversion is calculated in double: ``AmplifydB(-peak_db)`` of an
   :doc:`AudioStats <corefilters/audiostats>` value gives the exact factor (was up to one float step off). See
   :doc:`Amplify <corefilters/amplify>`.
+- Fix: :doc:`Amplify, AmplifydB <corefilters/amplify>`, :doc:`Normalize <corefilters/normalize>`,
+  :doc:`MixAudio <corefilters/mixaudio>`: the factor is kept in double and each sample is multiplied in double,
+  rounded once (16/32 bit integer audio was a 17 bit fixed point factor, float audio a float factor). 32 bit audio
+  was off by up to several thousand LSB (a gain error, e.g. 0.99999564 instead of 1); a factor of 16384 (+84 dB) or more
+  overflowed, below about 1/262144 (-108 dB) the output was silence. 16 bit and float output changes by up to one
+  step. New AVX2 and NEON code (Amplify, AmplifydB, Normalize). x86 with AVX2: integer audio 2 to 4.6 times
+  faster than before, float up to 2.6 times; without AVX2 up to about 2 times slower. ARM64 (Raspberry Pi 5): 16 bit
+  about 1.8 times slower, 32 bit and float the same. Same output on every CPU. Existed since classic AviSynth.
 - Fix: Histogram ``"audiolevels"``: the RMS level was calculated from a mean square rounded down to an integer, too
   low near silence (e.g. -96 dB instead of -92.5 dB). dB values use the same formula as ``AmplifydB``; full scale shows
   ``0.00dB`` instead of ``-0.00dB``.

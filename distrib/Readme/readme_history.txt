@@ -1443,9 +1443,33 @@ Bugfixes, accuracy: rounding, limited range levels:
 - Fix: Expr cmin, scale_inputs="floatUV", 8-16 bit clips: it was half a step too high and rounded up, 17 instead of
   16 at 8 bit, 65 instead of 64 at 10 bit. Existed since 3.5.0 (2020).
 - Fix: Histogram "classic", 32 bit float, limited range, bits above 8: position was x*(2^bits-1) instead of x*255<<(bits-8).
-- AmplifydB: 10^(dB/20) in double from the double script value, rounded to float once (was powf on float): the
-  factor can change by one float step. AmplifydB(-peak_db) with an AudioStats value now gives exactly 1.0 peak
+- AmplifydB: 10^(dB/20) in double from the double script value (was powf on float): the factor can change by one
+  float step. AmplifydB(-peak_db) with an AudioStats value now gives exactly 1.0 peak
   (was 0.99999994 or 1.00000012, the latter clipped when converted to integer).
+- Fix: Amplify, AmplifydB, Normalize, MixAudio: the factor is kept in double, each sample is multiplied in
+  double and rounded once (half up, as before), integer results saturated. Was: 16/32 bit integer audio used a
+  17 bit fixed point factor int(factor*131072+0.5), sample*factor>>17 (plus a 32 bit MSVC inline asm copy),
+  float audio a float factor (two roundings).
+  - 32 bit integer: the factor was exact to 1/131072 only, a gain error: Amplify(0.7) of a full scale sine was off
+    by up to 6488 LSB (gain 0.99999564), AmplifydB(-80) by 0.07 dB. 24 bit sources come as 32 bit integer from
+    the FFmpeg based source filters (FLAC, PCM, TrueHD), so this path is common.
+  - a factor of 16384 (+84 dB) or more overflowed the fixed point int: inverted, clipped garbage.
+  - a factor below 1/262144 (about -108 dB) became 0: silence.
+  - 16 bit integer and float: output changes by up to one step (1 LSB or one float step).
+  Now each sample is sample * factor computed in double, rounded half up; a product within about 1e-11
+  (16 bit) or 5e-7 (32 bit) below a .5 tie rounds up too, as the decimal value does: 5 * 0.7 gives 4.
+  The multiply and the offset add are kept apart by the clamp, so no compiler fuses them into an FMA (GCC
+  contracts by default, aarch64 C code too; MSVC /fp:contract): the same output on every CPU and compiler.
+  New AVX2 and NEON code for Amplify, AmplifydB and Normalize (filters/intel/amplify_avx2.cpp,
+  filters/aarch64/amplify_neon.cpp), same output as C.
+  Speed, AVSMeter -audio, 20 Amplify on 8 channels, 10 minutes, seconds, old -> new:
+    MSVC x64:      16 bit 5.4 -> 1.2, 32 bit 5.8 -> 2.0, float 2.1 -> 0.8 (C path: 5.9, 5.6, 1.0)
+    GCC 15 Linux:  16 bit 4.0 -> 1.2, 32 bit 3.8 -> 1.9, float 0.9 -> 0.8 (C path: 3.8, 5.1, 1.6)
+    RPi 5 (A76), GCC 14: 16 bit 3.1 -> 5.6, 32 bit 4.9 -> 4.9, float 2.2 -> 2.0 (C path: 6.7, 7.6, 2.2)
+  Without AVX2 the double math costs up to 2x (GCC 32 bit and float), well below 1 ms per second of audio.
+  NEON has two double lanes only, against the old fixed point's integer pipes: 16 bit stays slower there.
+  MixAudio has no SIMD code.
+  Existed since classic AviSynth.
 - Fix: Histogram("audiolevels"): RMS level: the mean square of the 16 bit samples was an integer division, rounded down
   before the log: too low near silence, e.g. a mean square of 0.6 showed -96 dB (the "no signal" value) instead of
   -92.5 dB. Now in double. dB values are 10*log10(x^2/32768^2), the same formula as AmplifydB; the

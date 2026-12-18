@@ -37,6 +37,7 @@
 #include <avisynth.h>
 #include <cmath>
 #include <mutex>
+#include <vector>
 
 // ------- Channels, only 0..17, SPEAKER_ALL not handled here
 enum AVSChannel {
@@ -339,14 +340,31 @@ private:
 
 
 
+// Factors for the sample scaling kernels: one per channel, repeated to a block of whole channel groups
+// whose length is a multiple of 16 (the AVX2 / NEON step). 64 byte aligned, from env->Allocate.
+class ScaleFactors
+{
+public:
+  ScaleFactors() = default;
+  ~ScaleFactors();
+  ScaleFactors(const ScaleFactors&) = delete;
+  ScaleFactors& operator=(const ScaleFactors&) = delete;
+  void set(const double* per_channel, size_t channels, IScriptEnvironment* env);
+  const double* data() const { return factors; }
+  size_t period() const { return n; }
+private:
+  IScriptEnvironment* env = nullptr;
+  double* factors = nullptr;
+  size_t n = 0;
+};
+
 class Amplify : public GenericVideoFilter
 /**
   * Amplify a clip's audio track
  **/
 {
 public:
-  Amplify(PClip _child, float* _volumes, int* _i_v);
-  ~Amplify();
+  Amplify(PClip _child, const std::vector<double>& _volumes, IScriptEnvironment* env);
   void __stdcall GetAudio(void* buf, int64_t start, int64_t count, IScriptEnvironment* env);
 
   static AVSValue __cdecl Create(AVSValue args, void*, IScriptEnvironment* env);
@@ -354,11 +372,7 @@ public:
 
 
 private:
-  const float* volumes;
-  const int* i_v;
-
- static __inline float dBtoScaleFactorf(float dB)
- { return powf(10.0f, dB/20.0f);};
+  ScaleFactors volumes;
 };
 
 
@@ -371,7 +385,7 @@ class Normalize : public GenericVideoFilter
  **/
 {
 public:
-  Normalize(PClip _child, float _max_factor, bool _showvalues);
+  Normalize(PClip _child, double _max_factor, bool _showvalues, IScriptEnvironment* env);
   void __stdcall GetAudio(void* buf, int64_t start, int64_t count, IScriptEnvironment* env);
   int __stdcall SetCacheHints(int cachehints, int frame_range);
   PVideoFrame __stdcall GetFrame(int n, IScriptEnvironment* env);
@@ -381,7 +395,9 @@ public:
 
 private:
   std::mutex audio_mutex; // MT_NICE_FILTER: GetAudio one at a time, GetFrame unlocked
-  float max_factor;
+  double max_factor;
+  ScaleFactors factors; // max_factor for every sample, set at the first GetAudio
+  IScriptEnvironment* env_owner;
   float max_volume;
   int   frameno;
   bool showvalues;
@@ -404,8 +420,7 @@ private:
   std::mutex audio_mutex; // MT_NICE_FILTER: GetAudio one at a time, GetFrame unlocked
   PClip clip;
   signed char *tempbuffer;
-  const int track1_factor, track2_factor;
-  const float t1factor, t2factor;
+  const double t1factor, t2factor;
   int tempbuffer_size;
 };
 

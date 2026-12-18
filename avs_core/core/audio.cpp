@@ -53,49 +53,16 @@
 #include <cstring>
 #include <string>
 #include <vector>
+#include <limits>
+#include <type_traits>
+#include <numeric>
+#ifdef INTEL_INTRINSICS
+#include "../filters/intel/amplify_avx2.h"
+#elif defined(NEON_INTRINSICS)
+#include "../filters/aarch64/amplify_neon.h"
+#endif
 
 #define BIGBUFFSIZE (2048*1024) // Use a 2Mb buffer for EnsureVBRMP3Sync seeking & Normalize scanning
-
-#ifndef INT16_MAX
-#define INT16_MAX 32767
-#endif
-#ifndef INT16_MIN
-#define INT16_MIN  (-32768)
-#endif
-#ifndef INT32_MAX
-#define INT32_MAX 2147483647
-#endif
-#ifndef INT32_MIN
-#define INT32_MIN  (-2147483647 - 1)
-#endif
-#ifndef INT64_MAX
-#define INT64_MAX 9223372036854775807LL
-#endif
-#ifndef INT64_MIN
-#define INT64_MIN  (-9223372036854775807LL - 1)
-#endif
-
-static int64_t signed_saturated_add64(int64_t x, int64_t y) {
-  // determine the lower or upper bound of the result
-  int64_t ret = (x < 0) ? INT64_MIN : INT64_MAX;
-  // this is always well defined:
-  // if x < 0 this adds a positive value to INT64_MIN
-  // if x > 0 this subtracts a positive value from INT64_MAX
-  int64_t comp = ret - x;
-  // the condition is equivalent to this longer one.
-#ifdef MSVC_PURE
-  // Due to a compiler bug (bad code gen) in VS2022 MSVC 17.12.3 and before,
-  // the short version of the condition cannot be used safely.
-  // Issue is reported: https://developercommunity.visualstudio.com/t/Bad-code-gen-with-inlined-functions-with/10813706
-  // Workaround is presented here, until the fix.
-  // They seem to have it fixed in 17.13.1. Anyway, we keep this code path separated.
-  if ((x < 0 && y > comp) || (x >= 0 && y <= comp))
-#else
-  if ((x < 0) == (y > comp)) // short, quicker one
-#endif
-    ret = x + y;
-  return ret;
-}
 
 // ----------- Channels
 // ffmpeg extras are not handled, only the first 18 bits
@@ -1007,139 +974,115 @@ AVSValue __cdecl DelayAudio::Create(AVSValue args, void*, IScriptEnvironment* en
  *******************************/
 
 
-Amplify::Amplify(PClip _child, float* _volumes, int* _i_v)
-    : GenericVideoFilter(ConvertAudio::Create(_child, SAMPLE_INT16 | SAMPLE_FLOAT | SAMPLE_INT32, SAMPLE_FLOAT)),
-volumes(_volumes), i_v(_i_v) { }
-
-
-Amplify::~Amplify()
+// Integer sample from a scaled value p = sample * factor: round half up (as the old 17 bit fixed point did),
+// saturate. Clamped to [lo - 0.5, hi] first, then shifted by 0.5 - lo: never negative, so truncation is floor,
+// one conversion, no std::floor (a library call without SSE4.1) and no correction step.
+// The clamp sits between the multiply and the add: they cannot be fused into an FMA (GCC contracts by default,
+// on aarch64 also here; MSVC /fp:contract in the AVX2 file), so the C, AVX2 and NEON results are the same.
+// The add rounds a product within about 1e-11 (16 bit) or 5e-7 (32 bit) below a .5 tie up:
+// 5 * 0.7 is 3.4999999999999996 in double and gives 4, as 5 * 7/10 = 3.5 does.
+// filters/intel/amplify_avx2.cpp and filters/aarch64/amplify_neon.cpp do the same, lane by lane.
+template<typename T>
+static AVS_FORCEINLINE T round_saturate(double p)
 {
-    if (volumes) { delete[] (float*)volumes; volumes=0; }
-    if (i_v)     { delete[] (int*)i_v;     i_v=0;     }
+  constexpr double lo = (double)std::numeric_limits<T>::min();
+  constexpr double hi = (double)std::numeric_limits<T>::max();
+  p = std::min(std::max(p, lo - 0.5), hi);
+  const double y = p + (0.5 - lo); // 0 .. hi - lo + 0.5
+  if constexpr (sizeof(T) < sizeof(int))
+    return (T)((int)y + (int)lo);
+  else
+    return (T)((int64_t)y + (int64_t)lo);
+}
+
+template<typename T>
+static AVS_FORCEINLINE T scale_sample(T s, double f)
+{
+  if constexpr (std::is_same_v<T, SFLOAT>)
+    return (SFLOAT)(s * f); // does not saturate: only the conversion does
+  else
+    return round_saturate<T>(s * f);
+}
+
+// Samples start..n-1; sample i is multiplied by factors[i % period].
+// Flat loops over whole factor blocks: much faster than a loop over a few channels (MSVC).
+template<typename T>
+static void scale_samples(T* samples, size_t start, size_t n, const double* factors, size_t period)
+{
+  size_t i = start;
+  size_t k = start % period;
+  if (k != 0) // up to the next block start
+    for (; k < period && i < n; k++, i++)
+      samples[i] = scale_sample(samples[i], factors[k]);
+  for (; i + period <= n; i += period)
+    for (k = 0; k < period; k++)
+      samples[i + k] = scale_sample(samples[i + k], factors[k]);
+  for (k = 0; i < n; k++, i++)
+    samples[i] = scale_sample(samples[i], factors[k]);
+}
+
+static void scale_audio(void* buf, int sample_type, size_t n, const ScaleFactors& sf, IScriptEnvironment* env)
+{
+  const double* f = sf.data();
+  const size_t period = sf.period();
+  size_t done = 0;
+#ifdef INTEL_INTRINSICS
+  if (env->GetCPUFlags() & CPUF_AVX2) {
+    switch (sample_type) {
+    case SAMPLE_INT16: done = scale_samples_int16_avx2((int16_t*)buf, n, f, period); break;
+    case SAMPLE_INT32: done = scale_samples_int32_avx2((int32_t*)buf, n, f, period); break;
+    case SAMPLE_FLOAT: done = scale_samples_float_avx2((SFLOAT*)buf, n, f, period); break;
+    }
+  }
+#elif defined(NEON_INTRINSICS)
+  if (env->GetCPUFlags() & CPUF_ARM_NEON) {
+    switch (sample_type) {
+    case SAMPLE_INT16: done = scale_samples_int16_neon((int16_t*)buf, n, f, period); break;
+    case SAMPLE_INT32: done = scale_samples_int32_neon((int32_t*)buf, n, f, period); break;
+    case SAMPLE_FLOAT: done = scale_samples_float_neon((SFLOAT*)buf, n, f, period); break;
+    }
+  }
+#else
+  AVS_UNUSED(env);
+#endif
+  switch (sample_type) {
+  case SAMPLE_INT16: scale_samples((int16_t*)buf, done, n, f, period); break;
+  case SAMPLE_INT32: scale_samples((int32_t*)buf, done, n, f, period); break;
+  case SAMPLE_FLOAT: scale_samples((SFLOAT*)buf, done, n, f, period); break;
+  }
+}
+
+void ScaleFactors::set(const double* per_channel, size_t channels, IScriptEnvironment* _env)
+{
+  if (factors)
+    env->Free(factors);
+  factors = nullptr;
+  env = _env;
+  const size_t block = std::lcm(channels, (size_t)16); // whole channel groups, whole AVX2 / NEON steps
+  n = block * std::max<size_t>(1, 256 / block);
+  factors = static_cast<double*>(env->Allocate(n * sizeof(double), 64, AVS_NORMAL_ALLOC));
+  if (!factors)
+    env->ThrowError("Amplify: cannot allocate the factor buffer");
+  for (size_t i = 0; i < n; i++)
+    factors[i] = per_channel[i % channels];
+}
+
+ScaleFactors::~ScaleFactors()
+{
+  if (factors)
+    env->Free(factors);
+}
+
+Amplify::Amplify(PClip _child, const std::vector<double>& _volumes, IScriptEnvironment* env)
+    : GenericVideoFilter(ConvertAudio::Create(_child, SAMPLE_INT16 | SAMPLE_FLOAT | SAMPLE_INT32, SAMPLE_FLOAT))
+{
+  volumes.set(_volumes.data(), _volumes.size(), env);
 }
 
 
 void __stdcall Amplify::GetAudio(void* buf, int64_t start, int64_t count, IScriptEnvironment* env) {
   child->GetAudio(buf, start, count, env);
-  int channels = vi.AudioChannels();
-  int countXchannels = (int)count*channels;
-
-  if (vi.SampleType() == SAMPLE_INT16) {
-#if defined(X86_32) && defined(MSVC)
-    const short* endsample = (short*)buf + countXchannels;
-    const int* iv = i_v;
-
-    __asm {
-          mov	 ecx, [iv]
-          mov	 edi, [buf]
-          align  16
-iloop0:
-          xor	 esi, esi					; j
-jloop0:
-          mov	 eax, DWORD PTR [ecx+esi*4]	; i_v[j]
-          movsx	 edx, WORD PTR [edi]		; *samples
-          inc	 esi						; j++
-          imul	 edx
-          add	 edi, 2						; samples++
-          add	 eax, 65536
-          adc	 edx, 0
-
-          cmp	 edx, -1					; if (nh < -1) return MIN_SHORT;
-          jge	 notnegsat0
-          mov	 eax, -32768
-          jmp	 saturate0
-notnegsat0:
-          test	 edx, edx					; if (nh >  0) return MAX_SHORT;
-          jle	 notpossat0
-          mov	 eax, 32767
-          jmp	 saturate0
-notpossat0:
-          shrd	 eax, edx, 17				; n>>17
-saturate0:
-          mov	 WORD PTR [edi-2], ax		; *samples
-          cmp	 esi, [channels]			; j < channels
-          jl	 jloop0
-
-          cmp	 edi, [endsample]
-          jl	 iloop0
-    }
-#else
-  short* samples = (short*)buf;
-  for (int i = 0; i < countXchannels; i+=channels) {
-    for (int j = 0; j < channels; j++) {
-      samples[i + j] = (short)clamp(
-        signed_saturated_add64(Int32x32To64(samples[i + j], i_v[j]), 65536) >> 17,
-        (int64_t)INT16_MIN,
-        (int64_t)INT16_MAX);
-    }
-  }
-#endif // X86_32
-
-    return ;
-  }
-
-  if (vi.SampleType() == SAMPLE_INT32) {
-#if defined(X86_32) && defined(MSVC)
-    const int* endsample = (int*)buf + countXchannels;
-    const int* iv = i_v;
-
-    __asm {
-          mov	 ecx, [iv]
-          mov	 edi, [buf]
-          align  16
-iloop1:
-          xor	 esi, esi					; j
-jloop1:
-          mov	 eax, DWORD PTR [ecx+esi*4]	; i_v[j]
-          mov  	 edx, DWORD PTR [edi]		; *samples
-          inc	 esi						; j++
-          imul	 edx
-          add	 edi, 4						; samples++
-          add	 eax, 65536
-          adc	 edx, 0
-
-          cmp	 edx,0xffff0000				; if (nh < -65536) return MIN_INT;
-          jge	 notnegsat1
-          mov	 eax, 0x80000000
-          jmp	 saturate1
-notnegsat1:
-          cmp 	 edx,0x0000ffff				; if (nh >  65535) return MAX_INT;
-          jle	 notpossat1
-          mov	 eax, 0x7fffffff
-          jmp	 saturate1
-notpossat1:
-          shrd	 eax, edx, 17				; n>>17
-saturate1:
-          mov	 DWORD PTR [edi-4], eax		; *samples
-          cmp	 esi, [channels]			; j < channels
-          jl	 jloop1
-
-          cmp	 edi, [endsample]
-          jl	 iloop1
-    }
-#else
-  int* samples = (int*)buf;
-  for (int i = 0; i < countXchannels; i+=channels) {
-    for (int j = 0;j < channels;j++) {
-      samples[i + j] = (int)clamp(
-        signed_saturated_add64(Int32x32To64(samples[i + j], i_v[j]), 65536) >> 17,
-        (int64_t)INT32_MIN,
-        (int64_t)INT32_MAX);
-    }
-  }
-#endif // X86_32
-
-    return ;
-  }
-  if (vi.SampleType() == SAMPLE_FLOAT) {
-    SFLOAT* samples = (SFLOAT*)buf;
-    for (int i = 0; i < countXchannels; i+=channels) {
-      for (int j = 0;j < channels;j++) {				// Does not saturate, as other filters do.
-        samples[i + j] = samples[i + j] * volumes[j];	// We should saturate only on conversion.
-      }
-    }
-    return ;
-  }
+  scale_audio(buf, vi.SampleType(), (size_t)count * vi.AudioChannels(), volumes, env);
 }
 
 
@@ -1150,14 +1093,10 @@ AVSValue __cdecl Amplify::Create(AVSValue args, void*, IScriptEnvironment* env) 
   AVSValue args_c = args[1];
   const int num_args = args_c.ArraySize();
   const int ch = args[0].AsClip()->GetVideoInfo().AudioChannels();
-  float* child_array = new float[ch];
-  int* i_child_array = new int[ch];
-  for (int i = 0; i < ch; ++i) {
-    child_array[i] = args_c[min(i, num_args - 1)].AsFloatf();
-    i_child_array[i] = int(child_array[i] * 131072.0f + 0.5f);
-
-  }
-  return new Amplify(args[0].AsClip(), child_array, i_child_array);
+  std::vector<double> volumes(ch);
+  for (int i = 0; i < ch; ++i)
+    volumes[i] = args_c[min(i, num_args - 1)].AsFloat();
+  return new Amplify(args[0].AsClip(), volumes, env);
 }
 
 
@@ -1169,15 +1108,10 @@ AVSValue __cdecl Amplify::Create_dB(AVSValue args, void*, IScriptEnvironment* en
   AVSValue args_c = args[1];
   const int num_args = args_c.ArraySize();
   const int ch = args[0].AsClip()->GetVideoInfo().AudioChannels();
-  float* child_array = new float[ch];
-  int* i_child_array = new int[ch];
-  for (int i = 0; i < ch; ++i) {
-    // in double, rounded to float once: 20*log10 based dB values (AudioStats) give back the exact factor
-    child_array[i] = (float)std::pow(10.0, args_c[min(i, num_args - 1)].AsFloat() / 20.0);
-    i_child_array[i] = int(child_array[i] * 131072.0f + 0.5f); // .17 int arithmetic
-
-  }
-  return new Amplify(args[0].AsClip(), child_array, i_child_array);
+  std::vector<double> volumes(ch);
+  for (int i = 0; i < ch; ++i) // 20*log10 based dB values (AudioStats) give back the factor
+    volumes[i] = std::pow(10.0, args_c[min(i, num_args - 1)].AsFloat() / 20.0);
+  return new Amplify(args[0].AsClip(), volumes, env);
 }
 
 
@@ -1441,9 +1375,10 @@ static AVSValue __cdecl AudioStats_Create(AVSValue args, void*, IScriptEnvironme
  ***** Supports int16,float******
  ******************************/
 
-Normalize::Normalize(PClip _child, float _max_factor, bool _showvalues) :
+Normalize::Normalize(PClip _child, double _max_factor, bool _showvalues, IScriptEnvironment* env) :
   GenericVideoFilter(ConvertAudio::Create(_child, SAMPLE_INT16 | SAMPLE_FLOAT, SAMPLE_FLOAT)),
   max_factor(_max_factor),
+  env_owner(env),
   max_volume(-1.0f),
   frameno(0),
   showvalues(_showvalues)
@@ -1474,63 +1409,14 @@ void __stdcall Normalize::GetAudio(void* buf, int64_t start, int64_t count, IScr
     if (peak > 0.0f)
       max_factor = max_factor / peak;
     else
-      max_factor = 1.0f; // silence: leave it as is
+      max_factor = 1.0; // silence: leave it as is
+    factors.set(&max_factor, 1, env_owner);
   }
 
   const int chanXcount = (int)count * vi.AudioChannels();
 
-  if (vi.SampleType() == SAMPLE_INT16) {
-    const int factor = (int)(max_factor * 131072.0f + 0.5f);
-    child->GetAudio(buf, start, count, env);
-
-#if defined(X86_32) && defined(MSVC)
-    const short* endsample = (short*)buf + chanXcount;
-
-    __asm {
-          mov	 ecx, [factor]
-          mov	 edi, [buf]
-          align  16
-iloop2:
-          movsx	 eax, WORD PTR [edi]		; *samples
-          imul	 ecx
-          add	 edi, 2						; samples++
-          add	 eax, 65536
-          adc	 edx, 0
-
-          cmp	 edx, -1					; if (nh < -1) return MIN_SHORT;
-          jge	 notnegsat2
-          mov	 eax, -32768
-          jmp	 saturate2
-notnegsat2:
-          test	 edx, edx					; if (nh >  0) return MAX_SHORT;
-          jle	 notpossat2
-          mov	 eax, 32767
-          jmp	 saturate2
-notpossat2:
-          shrd	 eax, edx, 17				; n>>17
-saturate2:
-          mov	 WORD PTR [edi-2], ax		; *samples
-
-          cmp	 edi, [endsample]
-          jl	 iloop2
-    }
-#else
-    short* samples = (short*)buf;
-    for (int i = 0; i < chanXcount; ++i) {
-      // TODO: This is very slow. Right now, it should just work, we'll optimize later.
-      samples[i] = (short)clamp(
-        signed_saturated_add64(Int32x32To64(samples[i], factor), 65536) >> 17,
-        (int64_t)INT16_MIN,
-        (int64_t)INT16_MAX);
-    }
-#endif // X86_32
-  } else if (vi.SampleType() == SAMPLE_FLOAT) {
-    SFLOAT* samples = (SFLOAT*)buf;
-    child->GetAudio(buf, start, count, env);
-    for (int i = 0; i < chanXcount; ++i) {
-      samples[i] = samples[i] * max_factor;
-    }
-  }
+  child->GetAudio(buf, start, count, env);
+  scale_audio(buf, vi.SampleType(), (size_t)chanXcount, factors, env);
 }
 
 int __stdcall Normalize::SetCacheHints(int cachehints, int frame_range) {
@@ -1551,7 +1437,8 @@ PVideoFrame __stdcall Normalize::GetFrame(int n, IScriptEnvironment* env) {
     env->MakeWritable(&src);
     char text[400];
 
-    float volume, factor;
+    float volume;
+    double factor;
     int at_frame;
     {
       std::lock_guard<std::mutex> lock(audio_mutex); // set by the first GetAudio
@@ -1574,7 +1461,7 @@ PVideoFrame __stdcall Normalize::GetFrame(int n, IScriptEnvironment* env) {
 AVSValue __cdecl Normalize::Create(AVSValue args, void*, IScriptEnvironment* env) {
   check_float_params(args, "Normalize", { { 1, "volume" } }, env);
 
-  return new Normalize(args[0].AsClip(), args[1].AsFloatf(1.0f), args[2].AsBool(false));}
+  return new Normalize(args[0].AsClip(), args[1].AsFloat(1.0), args[2].AsBool(false), env);}
 
 
 /*****************************
@@ -1584,10 +1471,8 @@ AVSValue __cdecl Normalize::Create(AVSValue args, void*, IScriptEnvironment* env
 MixAudio::MixAudio(PClip _child, PClip _clip, double _track1_factor, double _track2_factor, IScriptEnvironment* env) :
   GenericVideoFilter(ConvertAudio::Create(_child, SAMPLE_INT16 | SAMPLE_FLOAT, SAMPLE_FLOAT)),
   tempbuffer(NULL),
-  track1_factor(int(_track1_factor*131072.0 + 0.5)),
-  track2_factor(int(_track2_factor*131072.0 + 0.5)),
-  t1factor(float(_track1_factor)),
-  t2factor(float(_track2_factor))
+  t1factor(_track1_factor),
+  t2factor(_track2_factor)
 {
   clip = ConvertAudio::Create(_clip, vi.SampleType(), vi.SampleType());  // Clip 2 should now be same type as clip 1.
   const VideoInfo vi2 = clip->GetVideoInfo();
@@ -1601,6 +1486,13 @@ MixAudio::MixAudio(PClip _child, PClip _clip, double _track1_factor, double _tra
   tempbuffer_size = 0;
 }
 
+
+// A product that is not fused with the following add into an FMA (GCC contracts a*b+c by default, aarch64 C
+// code too): the clamp sits in between; for finite values it changes nothing. Same output on every CPU.
+static AVS_FORCEINLINE double unfused(double p)
+{
+  return std::min(std::max(p, -1e300), 1e300);
+}
 
 void __stdcall MixAudio::GetAudio(void* buf, int64_t start, int64_t count, IScriptEnvironment* env) {
   std::lock_guard<std::mutex> lock(audio_mutex); // per instance audio state; video passes unlocked
@@ -1617,66 +1509,17 @@ void __stdcall MixAudio::GetAudio(void* buf, int64_t start, int64_t count, IScri
   clip->GetAudio(tempbuffer, start, count, env);
   unsigned channels = vi.AudioChannels();
 
-  if (vi.SampleType()&SAMPLE_INT16) {
-#if defined(X86_32) && defined(MSVC)
-    const short* tbuffer = (short*)tempbuffer;
-    const short* endsample = (short*)buf + unsigned(count)*channels;
-    const int t1_factor = track1_factor;
-    const int t2_factor = track2_factor;
-
-    __asm {
-      push   ebx
-          mov	 edi, [buf]
-          mov	 esi, [tbuffer]
-          align  16
-iloop3:
-          movsx	 eax, WORD PTR [edi]		; *samples
-          add	 edi, 2						; samples++
-          imul	 [t1_factor]
-          mov	 ebx, 65536
-          xor	 ecx, ecx
-      add    ebx, eax
-          movsx	 eax, WORD PTR [esi]		; *clip_samples
-      adc    ecx, edx
-          imul	 [t2_factor]
-          add	 esi, 2						; clip_samples++
-          add	 eax, ebx
-          adc	 edx, ecx
-
-          cmp	 edx, -1					; if (nh < -1) return MIN_SHORT;
-          jge	 notnegsat3
-          mov	 eax, -32768
-          jmp	 saturate3
-notnegsat3:
-          test	 edx, edx					; if (nh >  0) return MAX_SHORT;
-          jle	 notpossat3
-          mov	 eax, 32767
-          jmp	 saturate3
-notpossat3:
-          shrd	 eax, edx, 17				; n>>17
-saturate3:
-          mov	 WORD PTR [edi-2], ax		; *samples
-
-          cmp	 edi, [endsample]
-          jl	 iloop3
-      pop    ebx
-    }
-#else
-    short* samples = (short*)buf;
-    short* clip_samples = (short*)tempbuffer;
-    for (unsigned i = 0; i < unsigned(count)*channels; ++i) {
-      samples[i] = (short)clamp(
-        signed_saturated_add64(signed_saturated_add64(Int32x32To64(samples[i], track1_factor), Int32x32To64(clip_samples[i], track2_factor)), 65536) >> 17,
-        (int64_t)INT16_MIN,
-        (int64_t)INT16_MAX);
-    }
-#endif
-  } else if (vi.SampleType()&SAMPLE_FLOAT) {
+  const int n = (int)count * channels;
+  if (vi.SampleType() & SAMPLE_INT16) {
+    int16_t* samples = (int16_t*)buf;
+    const int16_t* clip_samples = (const int16_t*)tempbuffer;
+    for (int i = 0; i < n; ++i)
+      samples[i] = round_saturate<int16_t>(unfused(samples[i] * t1factor) + unfused(clip_samples[i] * t2factor));
+  } else if (vi.SampleType() & SAMPLE_FLOAT) {
     SFLOAT* samples = (SFLOAT*)buf;
-    const SFLOAT* clip_samples = (SFLOAT*)tempbuffer;
-    for (unsigned i = 0; i < unsigned(count)*channels; ++i) {
-        samples[i] = (samples[i] * t1factor) + (clip_samples[i] * t2factor);
-    }
+    const SFLOAT* clip_samples = (const SFLOAT*)tempbuffer;
+    for (int i = 0; i < n; ++i)
+      samples[i] = (SFLOAT)(unfused(samples[i] * t1factor) + unfused(clip_samples[i] * t2factor));
   }
 }
 

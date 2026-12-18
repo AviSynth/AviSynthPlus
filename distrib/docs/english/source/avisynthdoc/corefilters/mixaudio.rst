@@ -54,13 +54,20 @@ ends up being 0.25.
 Changelog
 ---------
 
-+-----------------+------------------------+
-| Version         | Changes                |
-+=================+========================+
-| AviSynth 2.0.3  | Added MixAudio filter. |
-+-----------------+------------------------+
++-----------------+--------------------------------------------+
+| Version         | Changes                                    |
++=================+============================================+
+| AviSynth+ 3.7.7 | The factors are doubles, the mix is        |
+|                 | calculated in double and rounded once      |
+|                 | (16 bit: was 17 bit fixed point factors,   |
+|                 | float: float factors). Output changes by   |
+|                 | up to one step (1 LSB or one float step),  |
+|                 | see :doc:`Amplify <amplify>`.              |
++-----------------+--------------------------------------------+
+| AviSynth 2.0.3  | Added MixAudio filter.                     |
++-----------------+--------------------------------------------+
 
-$Date: 2022/03/24 14:45:27 $
+$Date: 2026/12/18 12:00:00 $
 
 .. _clipping:
     https://en.wikipedia.org/wiki/Clipping_(audio)

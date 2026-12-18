@@ -124,6 +124,12 @@ Changelog
 |                 | ``show`` dB value is 20*log10(factor). 16 bit: the  |
 |                 | peak search does not stop at 32767 any more (a      |
 |                 | later -32768 is the real peak).                     |
+|                 |                                                     |
+|                 | The factor is a double, each sample is multiplied   |
+|                 | in double and rounded once (16 bit: was a 17 bit    |
+|                 | fixed point factor, float: a float factor). Output  |
+|                 | changes by up to one step (1 LSB or one float       |
+|                 | step), see :doc:`Amplify <amplify>`.                |
 +-----------------+-----------------------------------------------------+
 | AviSynth 2.5.0  | Replaced left and right parameters with ``volume``. |
 +-----------------+-----------------------------------------------------+
@@ -132,7 +138,7 @@ Changelog
 | AviSynth 2.0.3  | Added Normalize filter.                             |
 +-----------------+-----------------------------------------------------+
 
-$Date: 2026/11/14 14:15:00 $
+$Date: 2026/12/18 12:00:00 $
 
 .. _audio normalization:
     https://en.wikipedia.org/wiki/Audio_normalization
