@@ -253,8 +253,9 @@ extern const AVSFunction Script_functions[] = {
   { "Apply",  BUILTIN_FUNC_PREFIX, "s.*", Apply },
   { "Import", BUILTIN_FUNC_PREFIX, "s+[utf8]b", Import },
 
-  { "Assert", BUILTIN_FUNC_PREFIX, "b[message]s", Assert },
+  // overloads here: the main form is registered last, for $Plugin!<name>!Param$ (hosts); they do not overlap
   { "Assert", BUILTIN_FUNC_PREFIX, "s", AssertEval },
+  { "Assert", BUILTIN_FUNC_PREFIX, "b[message]s", Assert },
 
   { "SetMemoryMax", BUILTIN_FUNC_PREFIX, "[]i[type]i[index]i", SetMemoryMax }, // Neo
   { "SetWorkingDir", BUILTIN_FUNC_PREFIX, "s[utf8]b", SetWorkingDir },
@@ -312,8 +313,8 @@ extern const AVSFunction Script_functions[] = {
   { "SetCacheMode",     BUILTIN_FUNC_PREFIX, "[mode]i", SetCacheMode }, // Neo
   { "SetDeviceOpt",     BUILTIN_FUNC_PREFIX, "[opt]i[val]i", SetDeviceOpt }, // Neo
   { "SetMaxCPU",        BUILTIN_FUNC_PREFIX, "s", SetMaxCPU }, // 20200331
-  { "SetFilterProp",   BUILTIN_FUNC_PREFIX, "ss.[mode]i",   SetFilterProp }, // any type (int/float/bool/string/fn/undef); clip rejected in body
   { "SetFilterProp",   BUILTIN_FUNC_PREFIX, "ss.s.[mode]i", SetFilterProp }, // conditional: when param==match, inject key=value
+  { "SetFilterProp",   BUILTIN_FUNC_PREFIX, "ss.[mode]i",   SetFilterProp }, // any type (int/float/bool/string/fn/undef); clip rejected in body
   { "GetFilterProps",        BUILTIN_FUNC_PREFIX, "", GetFilterProps },
   { "SetFilterPropPassthrough", BUILTIN_FUNC_PREFIX, "s", SetFilterPropPassthrough },
 
@@ -362,12 +363,12 @@ extern const AVSFunction Script_functions[] = {
     // Insert/Add/Replace can share the same logic
   { "ArrayIns",  BUILTIN_FUNC_PREFIX, "..i+", ArrayIns, (void*)0 },
   { "ArrayAdd",  BUILTIN_FUNC_PREFIX, "..i*", ArrayIns, (void*)1 },
-  { "ArraySet",  BUILTIN_FUNC_PREFIX, "..i+", ArrayIns, (void*)2 },
-    // dictionary type array key set: smart replace-on-exist / append-on-missing [key, value]
+  // dictionary type array key set: smart replace-on-exist / append-on-missing [key, value]
   { "ArraySet",  BUILTIN_FUNC_PREFIX, "..s", ArraySetByKey, (void*)0 },
-  { "ArrayDel",  BUILTIN_FUNC_PREFIX, ".i+", ArrayIns, (void*)3 },
+  { "ArraySet",  BUILTIN_FUNC_PREFIX, "..i+", ArrayIns, (void*)2 },
   // dictionary type array key delete
   { "ArrayDel",  BUILTIN_FUNC_PREFIX, ".s", ArraySetByKey, (void*)1 },
+  { "ArrayDel",  BUILTIN_FUNC_PREFIX, ".i+", ArrayIns, (void*)3 },
   { "ArraySort",  BUILTIN_FUNC_PREFIX, ".", ArraySort, (void*)0 },
 
   /*

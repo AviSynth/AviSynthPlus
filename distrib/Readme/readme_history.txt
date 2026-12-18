@@ -483,6 +483,11 @@ Additions, changes:
   empty line. $Plugin!<name>!Param$ holds only the last registered overload and is unchanged (compatibility).
   32 built-in functions have more than one overload, e.g. propSet: "csn[mode]i", "csi[mode]i", "csf[mode]i",
   "css[mode]i", "csa", "csc[mode]i"; $Plugin!propSet!Param$ is only "csc[mode]i", the clip value variant.
+  The main form of these built-ins is now registered last, so it is the last line of !Params$ and the value of
+  !Param$: AssumeFPS, ChangeFPS, ConvertFPS (ci[]i), AlignedSplice, UnalignedSplice (cc+), MergeChroma, MergeLuma
+  ([weight]f, not the legacy name), Assert (b[message]s), ArraySet, ArrayDel (index form), SetFilterProp (ss.[mode]i).
+  No call picks another overload: these overloads never match the same arguments. Trim and AudioTrim stay as they
+  are, their order is the overload resolution (Trim(c, 0, 10) matches the end= and length= forms too).
 - New AudioStats(clip, float "threshold", bool "per_channel"): reads the audio once, returns its levels as a
   dictionary-style array at script load time: min, max, peak, peak_db, peak_sample, rms, rms_db, mean, clipped,
   loose_peak, loose_peak_db; per_channel=true adds "channels", keyed by the channel mask names (FL, FC, LFE...) or

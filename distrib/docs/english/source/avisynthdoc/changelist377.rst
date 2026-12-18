@@ -162,7 +162,9 @@ Additions, changes
   See :doc:`plugins <syntax/syntax_plugins>`.
 - New ``$Plugin!<name>!Params$`` variable for hosts (calltips): the parameter strings of every overload of a
   built-in or plugin function, one per line. ``$Plugin!<name>!Param$`` holds only the last registered overload
-  (e.g. ``propSet`` with a clip value, of its six) and stays as it was.
+  (e.g. ``propSet`` with a clip value, of its six) and stays as it was. The main form of AssumeFPS, ChangeFPS,
+  ConvertFPS, AlignedSplice, UnalignedSplice, MergeChroma, MergeLuma, Assert, ArraySet, ArrayDel and SetFilterProp
+  is now registered last, so ``!Param$`` gives it; scripts pick the same overloads as before.
   See :doc:`plugins <syntax/syntax_plugins>`.
 - New :doc:`AudioStats <corefilters/audiostats>`: audio levels (peak, RMS, clipped samples, loose peak), also per
   channel, as an array of named values at script load time.
