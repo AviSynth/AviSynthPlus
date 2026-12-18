@@ -477,6 +477,12 @@ Additions, changes:
   into two entries. $PluginFunctions$ now writes such spaces as _ (see the fix below): one entry per name again, but
   not the exact name, a script cannot call it in that form. ListAutoloadedFunctions gives the exact names; use
   $Plugin!<name>!Param$ for the parameters of each name. The autoload must have run (AutoloadPlugins()).
+- New $Plugin!<name>!Params$ global variable, for hosts (AvsPmod calltips): the parameter strings of every overload
+  of a built-in or plugin function (plain and canonical "<plugin file name>_<function>" names), one per line, in
+  registration order. A parameter string already listed is not repeated; an overload without parameters is an
+  empty line. $Plugin!<name>!Param$ holds only the last registered overload and is unchanged (compatibility).
+  32 built-in functions have more than one overload, e.g. propSet: "csn[mode]i", "csi[mode]i", "csf[mode]i",
+  "css[mode]i", "csa", "csc[mode]i"; $Plugin!propSet!Param$ is only "csc[mode]i", the clip value variant.
 - New AudioStats(clip, float "threshold", bool "per_channel"): reads the audio once, returns its levels as a
   dictionary-style array at script load time: min, max, peak, peak_db, peak_sample, rms, rms_db, mean, clipped,
   loose_peak, loose_peak_db; per_channel=true adds "channels", keyed by the channel mask names (FL, FC, LFE...) or

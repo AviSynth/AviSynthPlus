@@ -160,6 +160,10 @@ Additions, changes
   split it in two. There such spaces are now written as ``_`` (one entry per name, but not the exact name, it cannot be
   called in that form). Use ``$Plugin!<name>!Param$`` for the parameters of each name.
   See :doc:`plugins <syntax/syntax_plugins>`.
+- New ``$Plugin!<name>!Params$`` variable for hosts (calltips): the parameter strings of every overload of a
+  built-in or plugin function, one per line. ``$Plugin!<name>!Param$`` holds only the last registered overload
+  (e.g. ``propSet`` with a clip value, of its six) and stays as it was.
+  See :doc:`plugins <syntax/syntax_plugins>`.
 - New :doc:`AudioStats <corefilters/audiostats>`: audio levels (peak, RMS, clipped samples, loose peak), also per
   channel, as an array of named values at script load time.
 - SSRC: keeps the last 4 seconds of its output and runs one ``GetAudio`` at a time (own lock, ``MT_NICE_FILTER``:

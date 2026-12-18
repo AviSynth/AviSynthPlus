@@ -846,7 +846,11 @@ AviSynth variables:
   parameters for each internal function.
 * $PluginFunctions$ Should contain a string of all plugins in your
   autoloading plugin folder.
-* $Plugin!Functionname!Param$ Should contain all parameters.
+* $Plugin!Functionname!Param$ Should contain all parameters. For a function
+  with more than one overload: the parameters of the last registered one.
+* $Plugin!Functionname!Params$ (since 3.7.7): the parameters of every
+  overload, one per line, in registration order. An overload without
+  parameters is an empty line. For built-in and plugin functions alike.
 
 Use env->GetVar() to access them. This example returns a string
 consisting of all parameters of ConvertToYV12:

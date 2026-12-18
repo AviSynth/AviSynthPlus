@@ -1011,17 +1011,24 @@ PluginManager::~PluginManager()
 
 // Publishes the names collected during AutoloadPlugins into $PluginFunctions$ with one SaveString.
 // (Per registration, the list was re-saved; with n names that stores ~n^2/2 characters.)
+// Also publishes the collected $Plugin!<name>!Params$ lists, one SaveString each.
 void PluginManager::FlushPendingExports()
 {
-  if (PendingFunctionList.empty())
-    return;
-  const char *oldFnList = Env->GetVarString("$PluginFunctions$", "");
-  std::string FnList(oldFnList);
-  if (!FnList.empty())
-    FnList.push_back(' ');
-  FnList.append(PendingFunctionList);
-  PendingFunctionList.clear();
-  Env->SetGlobalVar("$PluginFunctions$", AVSValue( Env->SaveString(FnList.c_str(), (int)FnList.size()) ));
+  if (!PendingFunctionList.empty()) {
+    const char *oldFnList = Env->GetVarString("$PluginFunctions$", "");
+    std::string FnList(oldFnList);
+    if (!FnList.empty())
+      FnList.push_back(' ');
+    FnList.append(PendingFunctionList);
+    PendingFunctionList.clear();
+    Env->SetGlobalVar("$PluginFunctions$", AVSValue( Env->SaveString(FnList.c_str(), (int)FnList.size()) ));
+  }
+  if (!PendingParams.empty()) {
+    auto pending = std::move(PendingParams);
+    PendingParams.clear();
+    for (const auto& p : pending)
+      PublishParams(p.second.name.c_str(), p.second.list);
+  }
 }
 
 void PluginManager::UpdateFunctionExports(const char* funcName, const char* funcParams, const char *exportVar)
@@ -1059,6 +1066,80 @@ void PluginManager::UpdateFunctionExports(const char* funcName, const char* func
   param_id.append(funcName);
   param_id.append("!Param$");
   Env->SetGlobalVar(Env->SaveString(param_id.c_str(), (int)param_id.size()), AVSValue(Env->SaveString(funcParams)));
+
+  AppendParamsExport(funcName, funcParams);
+}
+
+// $Plugin!<name>!Params$: the parameter strings of every overload of <name>, one per line, in registration
+// order ($Plugin!<name>!Param$ holds only the last one). A parameter string already listed is not added again
+// (the same plugin loaded twice). An overload without parameters is an empty line.
+
+// true if 'line' is one of the '\n' separated lines of 'list'
+static bool ParamsListHasLine(const char* list, const char* line, size_t line_len)
+{
+  for (const char* p = list; ; ) {
+    const char* end = strchr(p, '\n');
+    const size_t len = end ? (size_t)(end - p) : strlen(p);
+    if (len == line_len && strncmp(p, line, len) == 0)
+      return true;
+    if (end == nullptr)
+      return false;
+    p = end + 1;
+  }
+}
+
+void PluginManager::AppendParamsExport(const char* funcName, const char* funcParams)
+{
+  if (ExportBatch) {
+    // collected, published by FlushPendingExports: one SaveString per name instead of one per overload
+    std::string key(funcName);
+    for (char& c : key)
+      if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a'); // variable names are ASCII case insensitive
+    auto it = PendingParams.find(key);
+    if (it == PendingParams.end())
+      PendingParams.emplace(std::move(key), PendingParamsEntry{ funcName, funcParams });
+    else if (!ParamsListHasLine(it->second.list.c_str(), funcParams, strlen(funcParams))) {
+      it->second.list.push_back('\n');
+      it->second.list.append(funcParams);
+    }
+    return;
+  }
+  PublishParams(funcName, funcParams);
+}
+
+// Adds the lines (one or more parameter strings, '\n' separated) not listed yet to $Plugin!<name>!Params$.
+void PluginManager::PublishParams(const char* funcName, const std::string& lines)
+{
+  std::string params_id;
+  params_id.reserve(128);
+  params_id.append("$Plugin!");
+  params_id.append(funcName);
+  params_id.append("!Params$");
+
+  const char* old = Env->GetVarString(params_id.c_str(), nullptr);
+  std::string list;
+  if (old == nullptr)
+    list = lines;
+  else {
+    list = old;
+    bool added = false;
+    for (size_t pos = 0; ; ) {
+      const size_t end = lines.find('\n', pos);
+      const size_t len = (end == std::string::npos ? lines.size() : end) - pos;
+      if (!ParamsListHasLine(old, lines.c_str() + pos, len)) {
+        list.push_back('\n');
+        list.append(lines, pos, len);
+        added = true;
+      }
+      if (end == std::string::npos)
+        break;
+      pos = end + 1;
+    }
+    if (!added)
+      return;
+  }
+  Env->SetGlobalVar(Env->SaveString(params_id.c_str(), (int)params_id.size()),
+    AVSValue(Env->SaveString(list.c_str(), (int)list.size())));
 }
 
 bool PluginManager::LoadPlugin(const char* path, bool throwOnError, AVSValue *result)

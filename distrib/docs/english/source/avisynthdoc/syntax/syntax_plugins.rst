@@ -216,7 +216,9 @@ plugin function yet.
 on Windows.
 
 ``$PluginFunctions$`` (read by tools like AvsPMod and AVSMeter) stays the space separated list.
-``$Plugin!<name>!Param$`` holds the parameters of each name.
+``$Plugin!<name>!Param$`` holds the parameters of each name; for a function with more than one
+overload, the last registered one. ``$Plugin!<name>!Params$`` (since 3.7.7) holds the parameters of
+every overload, one per line, in registration order (an overload without parameters is an empty line).
 
 ::
 

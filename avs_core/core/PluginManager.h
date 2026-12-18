@@ -4,6 +4,7 @@
 #include <string>
 #include <map>
 #include <vector>
+#include <unordered_map>
 #include "internal.h"
 
 class InternalEnvironment;
@@ -38,6 +39,9 @@ private:
   bool Autoloading;
   bool ExportBatch;                  // collect plugin function names during AutoloadPlugins
   std::string PendingFunctionList;   // space separated names, published by FlushPendingExports
+  struct PendingParamsEntry { std::string name; std::string list; };
+  std::unordered_map<std::string, PendingParamsEntry> PendingParams; // $Plugin!<name>!Params$, key: ASCII lower case name
+  void PublishParams(const char* funcName, const std::string& lines);
 
   int TryAsAvs26(PluginFile &plugin, AVSValue *result, std::string& avsexception_message);
   bool TryAsAvs25(PluginFile &plugin, AVSValue *result);
@@ -66,6 +70,10 @@ public:
   bool HasAutoloadExecuted() const { return AutoloadExecuted; }
 
   void UpdateFunctionExports(const char* funcName, const char* funcParams, const char *exportVar);
+  void AppendParamsExport(const char* funcName, const char* funcParams);
+  // ExportBuiltinFilters: collect the $Plugin!<name>!Params$ lists, publish them once at the end
+  void BeginExportBatch() { ExportBatch = true; }
+  void EndExportBatch() { ExportBatch = false; FlushPendingExports(); }
 
   std::string ListAutoloadDirs();
   std::string ListAutoloadedFunctions();

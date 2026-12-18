@@ -3633,6 +3633,7 @@ void ScriptEnvironment::ExportBuiltinFilters()
 {
   std::string FunctionList;
   FunctionList.reserve(512);
+  plugin_manager->BeginExportBatch(); // $Plugin!<name>!Params$: one SaveString per name
   const size_t NumFunctionArrays = sizeof(builtin_functions) / sizeof(builtin_functions[0]);
   for (size_t i = 0; i < NumFunctionArrays; ++i)
   {
@@ -3651,8 +3652,12 @@ void ScriptEnvironment::ExportBuiltinFilters()
       param_var_name.append(f->name);
       param_var_name.append("!Param$");
       threadEnv->SetGlobalVar(threadEnv->SaveString(param_var_name.c_str(), (int)param_var_name.size()), AVSValue(f->param_types));
+      // $Plugin!<name>!Params$: every overload, one per line
+      plugin_manager->AppendParamsExport(f->name, f->param_types);
     }
   }
+
+  plugin_manager->EndExportBatch();
 
   // Save $InternalFunctions$
   threadEnv->SetGlobalVar("$InternalFunctions$", AVSValue(threadEnv->SaveString(FunctionList.c_str(), (int)FunctionList.size())));
