@@ -2763,8 +2763,8 @@ AVSValue __cdecl FilteredResize::Create_BlackmanResize(AVSValue args, void*, ISc
   auto f = BlackmanFilter(args[7].AsInt(4));
   const int force = args[8].AsInt(0);
 
-  bool preserve_center = args[8].AsBool(true); // [keep_center] default Avisynth
-  const char* placement_name = args[9].AsString("auto"); // [placement]s
+  bool preserve_center = args[9].AsBool(true); // [keep_center] default Avisynth
+  const char* placement_name = args[10].AsString("auto"); // [placement]s
   const int forced_chroma_placement = -1; // no force, used internally
 
   return CreateResize(args[0].AsClip(), args[1].AsInt(), args[2].AsInt(), &args[3], force, &f, preserve_center, placement_name, forced_chroma_placement, env);

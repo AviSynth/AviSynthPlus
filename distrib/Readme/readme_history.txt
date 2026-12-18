@@ -1014,6 +1014,10 @@ Bugfixes:
   comparing the output of the different CPU paths, then analysed and fixed with AI tools. Some were reported by users.
 
 Bugfixes, bugs in normal use:
+- Fix: BlackmanResize: keep_center and placement had no effect. Its signature has one more parameter (taps)
+  before force than the other resizers, but keep_center was read from the force slot and placement from the
+  keep_center slot. A value of the wrong type gives the default, so keep_center was always true and placement
+  always "auto" (a debug build asserted). Existed since 3.7.4.
 - Fix: SkewRows, above 8 bit: the padding of the last line (when the skewed rows do not fill it) was written as
   byte 128: 0x8080 = 32896 at 10-14 bit (out of range), -4.7e-38 for 32 bit float, -7.6e-6 for 16 bit float
   (black). Now mid grey of the format: 1 << (bits - 1), 0.5 for float. Existed since 2016 (Y16 / Y32 input).

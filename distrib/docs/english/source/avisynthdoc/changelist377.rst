@@ -267,6 +267,9 @@ the output of the different CPU paths, then analysed and fixed with AI tools. So
 
 Bugs in normal use
 ^^^^^^^^^^^^^^^^^^
+- Fix: :doc:`BlackmanResize <corefilters/resize>`: ``keep_center`` and ``placement`` were read from the wrong
+  argument slots and had no effect (``keep_center`` was always true, ``placement`` always "auto").
+  Existed since 3.7.4.
 - Fix: :doc:`SkewRows <corefilters/skewrows>`, above 8 bit: the padding of the last line was byte 128 (10-14 bit:
   out of range, 32 / 16 bit float: black); now mid grey for every format. Existed since 2016 (Y16 / Y32 input).
 - Fix: :doc:`BlankClip <corefilters/blankclip>`, :doc:`AddBorders <corefilters/addborders>`,
