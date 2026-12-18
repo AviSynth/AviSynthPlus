@@ -59,7 +59,7 @@ Syntax and Parameters
     When set to true, the luma (Y) is clipped to limited range (TV); when set
     to false, the luma is left untouched.
 
-    Default: true
+    Default: false
 
 .. describe:: realcalc
 

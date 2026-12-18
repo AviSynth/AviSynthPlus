@@ -127,14 +127,15 @@ Syntax and Parameters
     prevent banding.
 
     The adjustment is interpolated between 1.0 and sat in the range
-    [*minS*\ -\ ``interp``, *minS*] and between sat and 1.0 in
-    [*maxS*, *maxS*\ +\ ``interp``], where *minS* and *maxS* are the equivalents
-    of ``minSat`` and ``maxSat`` in chroma units (100% = 119 units). There is no
+    [*minS*\ -\ *p*, *minS*] and between sat and 1.0 in
+    [*maxS*, *maxS*\ +\ *p*], where *minS*, *maxS* and *p* are ``minSat``,
+    ``maxSat`` and ``interp`` in chroma units (100% = 119 units). There is no
     interpolation for ``interp=0``, which can be useful when a clip consists of
     uniform colors and you want a hard cutoff. The interpolation is linear.
 
-    | Range: 0 to 32; given in units of chroma, rather than a percentage.
-    | Default: 16.0
+    | Range: 0 to 150 (150 excluded); a percentage, like ``minSat`` and
+      ``maxSat`` (multiplied by 1.19 to get chroma units).
+    | Default: 16/1.19 (about 13.45), which is 16 chroma units.
 
 .. describe:: dither
 

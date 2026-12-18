@@ -9,6 +9,15 @@ For online documentation check https://avisynthplus.readthedocs.io/en/latest/
 Actual:
 https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/changelist377.html
 
+202612XX 3.7.6.r51XX (pre 3.7.7)
+--------------------------------
+All changes since r5164, in short (details: "3.7.7 development" below):
+- Fix: BlackmanResize: keep_center and placement had no effect. Its signature has one more parameter (taps)
+  before force than the other resizers, but keep_center was read from the force slot and placement from the
+  keep_center slot. A value of the wrong type gives the default, so keep_center was always true and placement
+  always "auto" (a debug build asserted). Existed since 3.7.4.
+- Fixed docs: MaskHS and Tweak
+
 20261209 3.7.6.r5164 (pre 3.7.7)
 --------------------------------
 All changes since r5111, in short (details: "3.7.7 development" below):
