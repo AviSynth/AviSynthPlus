@@ -9,7 +9,7 @@ For online documentation check https://avisynthplus.readthedocs.io/en/latest/
 Actual:
 https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/changelist377.html
 
-202612XX 3.7.6.r51XX (pre 3.7.7)
+20261220 3.7.6.r5173 (pre 3.7.7)
 --------------------------------
 All changes since r5164, in short (details: "3.7.7 development" below):
 - Fix: BlackmanResize: keep_center and placement had no effect. Its signature has one more parameter (taps)
