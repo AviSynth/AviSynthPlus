@@ -17,6 +17,15 @@ All changes since r5164, in short (details: "3.7.7 development" below):
   keep_center slot. A value of the wrong type gives the default, so keep_center was always true and placement
   always "auto" (a debug build asserted). Existed since 3.7.4.
 - Fixed docs: MaskHS and Tweak
+- Fix: Amplify, AmplifydB, Normalize, MixAudio: the factor is kept in double, each sample multiplied in double and
+  rounded once. Was a 17 bit fixed point factor for 16/32 bit integer audio: a gain error on 32 bit (24 bit
+  sources: FLAC, PCM, TrueHD), overflow from +84 dB, silence below -108 dB. Same output on every CPU; new AVX2
+  and NEON code: x64 with AVX2 up to 4.5x quicker, 16 bit on ARM64 slower (double lanes only). Existed since
+  classic AviSynth.
+- New $Plugin!<name>!Params$ global variable for hosts (AvsPmod calltips): the parameter strings of every overload
+  of a function, one per line. $Plugin!<name>!Param$ is unchanged (the last registered overload).
+- The main form of overloaded built-ins (AssumeFPS, ChangeFPS, MergeChroma, Assert, SetFilterProp, ...) is
+  registered last, so $Plugin!<name>!Param$ gives it. No call picks another overload.
 - Frame cache: a range played again from the start, each time further (play to 10 s, back to the start, to 15 s,
   to 20 s, ...) no longer fills the whole SetMemoryMax budget with one cache that gives no hits afterwards
   (flossy_cake, doom9 p=2053614: 1080p/4K resizes with Prefetch(4), r5164 4 GB, now 600-950 MB; 3.7.5 490 MB).
