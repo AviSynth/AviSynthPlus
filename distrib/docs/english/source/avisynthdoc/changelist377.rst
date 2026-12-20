@@ -177,7 +177,9 @@ Additions, changes
 - TimeStretch: the same 4 second output history and ``GetAudio`` lock; in the same test the host audio is
   bit-identical to a sequential read (it differed in 94% of the bytes).
 - Frame cache sizing: a cache grows when an evicted frame is requested again, but at most 32 slots in a row
-  unless frames come back steadily (evicted at least twice) or the added slots are hit; it gives slots back when only
+  unless frames come back steadily (evicted at least twice, and the cache is catching up with them: bookmarks, loops,
+  random access in a range; not a range replayed from the start each time further) or the added slots are hit;
+  it gives slots back when only
   its front is used (down to 0 when it is never hit, never below the deepest slot that was ever hit).
   AvsPmod bookmarks (30 bookmarks on QTGMC: 138 ms per jump in 3.7.6, cached from the 3rd cycle on) and stepping
   back after playing (#379: 2.4 GB and still growing, now 410 MB) are both cached; encoding is unchanged or faster.

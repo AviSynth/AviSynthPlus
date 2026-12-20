@@ -17,6 +17,11 @@ All changes since r5164, in short (details: "3.7.7 development" below):
   keep_center slot. A value of the wrong type gives the default, so keep_center was always true and placement
   always "auto" (a debug build asserted). Existed since 3.7.4.
 - Fixed docs: MaskHS and Tweak
+- Frame cache: a range played again from the start, each time further (play to 10 s, back to the start, to 15 s,
+  to 20 s, ...) no longer fills the whole SetMemoryMax budget with one cache that gives no hits afterwards
+  (flossy_cake, doom9 p=2053614: 1080p/4K resizes with Prefetch(4), r5164 4 GB, now 600-950 MB; 3.7.5 490 MB).
+  A frame coming back counts as steady reuse only while the cache is catching up with it. See "Frame cache
+  sizing" below. Other access patterns are unchanged.
 
 20261209 3.7.6.r5164 (pre 3.7.7)
 --------------------------------
@@ -528,7 +533,22 @@ Additions, changes:
     times each was evicted.
   - A request for a frame evicted at least once adds one slot, but at most 32 in a row ("unproven" growth).
   - A request for a frame evicted at least twice proves steady reuse and resets that budget, so a cycle (bookmarks
-    visited in turn, a range played again) is cached as a whole.
+    visited in turn, a range played in a loop, random access in a range) is cached as a whole. Steady means that
+    the cache is catching up with the frame or is close to it. The gap is the number of slots the frame lacked
+    (the slots it would have needed to be a hit, minus the capacity):
+    - catching up: the gap is not larger than the last time the frame came back (tolerance 1/8, at least 16).
+      In a cycle of any length the gap shrinks as the cache grows. The distance itself is no measure: a frame
+      coming back from the ghost list always comes from beyond the capacity, so its distance grows with the cache.
+    - close: the gap is at most twice the capacity, the cycle fits in three times the cache; a short cycle is
+      proven at its first repeat.
+    A range played again from the start, each time further (play to 10 s, back to the start, to 15 s, 20 s,
+    25 s), runs ahead of the cache: its gap grows (about 270, 400, 550 slots) and stays far above the capacity,
+    so the cache stops after 32 slots. Counting every frame evicted twice as proof made one cache grow to the
+    whole SetMemoryMax budget for it (doom9 p=2053614, ColorBarsHD with 1080p/4K resizes and Prefetch(4):
+    a 607-slot 1080p cache, 3.8 GB) and, kept by the shrink floor below, hold it while the script was open,
+    without any hit after the range outgrew it. Now 600-950 MB (3.7.5 490 MB). A 400-frame loop played over
+    and over is still cached from its 4th round, the cache test cases (#270, #379, bookmarks, read-ahead,
+    scrub, Prefetch, ScriptClip branches) are unchanged; random seeking (150 jumps of 1-30 s) the same.
   - A hit in a slot added by that unproven growth proves the slot: frames that come back only once, but always at
     the same short distance, are kept. Example: two filters reading the same source a few frames apart, like
     TDecimate's read-ahead and a ChangeFPS in another ScriptClip branch.

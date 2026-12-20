@@ -251,6 +251,36 @@ gispos's 800-frame loop, per frame:
 The full matrix (bookmarks, #270, #379, encodes, QTGMC, MDegrain, Srestore, the flossy_cake ScriptClip cases on a
 10 minute clip) and the regression set are equal or better.
 
+3.7.7, part 3: steady means catching up (December 2026)
+--------------------------------------------------------
+
+flossy_cake (doom9 p=2053614) played a range again from the start, each time further: to 10 s, back to the
+start, to 15 s, to 20 s, to 25 s. The script was ColorBarsHD with 1080p/4K resizes and ``Prefetch(4)``. Memory
+went to 4 GB; 3.7.5 stayed at 490 MB. One cache, the 1080p one below Prefetch, grew to 607 slots (3.8 GB):
+
+- On the second replay every frame had been evicted twice, so it counted as steady reuse and lifted the
+  32-slot unproven limit.
+- The cycle (600 frames) fit the budget (4096 MB / 6.2 MB = 660 slots), so it was chased.
+- After the range outgrew the cache (749 frames) it got no hits, but ``proven_depth`` kept all 607 slots.
+
+The rule now: a ghost hit with ``ghosted >= 2`` proves steady reuse only if the cache is **catching up** (the
+gap, ``needed - capacity``, is not larger than at the key's previous ghost hit, tolerance max(16, 1/8)) or is
+**close** (gap <= 2 x capacity). ``last_gap`` is kept in the ghost entry and in ``LruEntry``.
+
+Tried first, against the full matrix:
+
+- **Same distance as last time:** fixed the case, but mpp scrub (random chunks of a 240-frame range) went
+  from 408 to 505 source requests: random revisits never repeat their distance.
+- **No later than last time:** the same. A ghost hit always comes from beyond the capacity, so in a growing
+  cache its distance grows anyway (selection effect). The gap removes that bias.
+- **Catching up only:** right, but a proof needs two ghost hits of the same key; scrub, MPC-HC read-ahead
+  and bookmarks took one round longer (+26..42 source requests). "Close" proves short cycles at their first
+  repeat.
+- **Close only:** no history, but a constant 400-frame loop was never cached (stuck at 40 slots).
+
+Results: the replay case 600-950 MB, every matrix case equal to the rule before (source requests), a
+400-frame loop cached from the 4th round, monkey seeking (150 random jumps) equal or a little better.
+
 Tried and dropped
 -----------------
 

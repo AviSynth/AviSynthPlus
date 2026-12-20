@@ -40,9 +40,21 @@ enum LruLookupResult
 // Growth: limited by proven benefit
 //   - A ghost hit on a key evicted at least once (ghosted >= 1) adds one slot, but at most
 //     UNPROVEN_GROWTH slots in a row may be added this way ('unproven' counts them).
-//   - A ghost hit on a key evicted at least twice (ghosted >= 2) proves steady reuse: the key keeps
-//     coming back at about the same distance (bookmark cycles, ranges played again). It resets
-//     'unproven', so growth can go on until the whole cycle fits.
+//   - A ghost hit on a key evicted at least twice (ghosted >= 2) proves steady reuse if the cache is
+//     catching up with it, or is close to it. The 'gap' is the capacity the key lacked this time
+//     (needed - capacity).
+//     - catching up: the gap is not larger than at the key's previous ghost hit (tolerance 1/8, at
+//       least SOFT_LIMIT_SLOTS). Bookmark cycles, a fixed range played in a loop, random access in a
+//       range: the gap shrinks as the cache grows, however long the cycle is. (Not the distance
+//       itself: a ghost hit always comes back from beyond the capacity, so in a growing cache its
+//       distance grows too.)
+//     - close: the gap is at most twice the capacity, the cycle fits in three times the cache. Needs
+//       no previous ghost hit, so a short cycle is proven at its first repeat.
+//     A proof resets 'unproven', so growth can go on until the whole cycle fits. A range played again
+//     from the same start, each time further (play to 10 s, seek to the start, play to 15 s, ...,
+//     doom9 p=2053614), outruns the cache: the gap grows and stays far above the capacity, no proof,
+//     the cache stops after UNPROVEN_GROWTH slots. Before, any second ghost hit was a proof, and one
+//     cache grew to the whole SetMemoryMax budget for it.
 //   - A hit in a slot that unproven growth added proves that slot (and the ones before it): keys
 //     that come back once, but always at the same short distance, are served from it. Example:
 //     two filters reading the same source a few frames apart, like TDecimate's read-ahead and a
@@ -130,14 +142,15 @@ private:
     size_t ghosted;
     size_t evicted_at;     // miss_seq when the key was evicted last
     size_t cap_at_evict;   // capacity then
+    size_t last_gap;       // needed - capacity at its previous ghost hit + 1 (0: none yet)
 
     LruGhostEntry() :
-      key(0), ghosted(0), evicted_at(0), cap_at_evict(0)
+      key(0), ghosted(0), evicted_at(0), cap_at_evict(0), last_gap(0)
     {
     }
 
-    LruGhostEntry(K key, size_t ghosted, size_t evicted_at = 0, size_t cap_at_evict = 0) :
-      key(key), ghosted(ghosted), evicted_at(evicted_at), cap_at_evict(cap_at_evict)
+    LruGhostEntry(K key, size_t ghosted, size_t evicted_at = 0, size_t cap_at_evict = 0, size_t last_gap = 0) :
+      key(key), ghosted(ghosted), evicted_at(evicted_at), cap_at_evict(cap_at_evict), last_gap(last_gap)
     {
     }
   };
@@ -148,6 +161,7 @@ private:
     V value;
     size_t locks;      // the number of threads waiting on this entry. used to prevent eviction when readers are waiting on it
     size_t ghosted;    // the number of times this entry has entered the ghost list
+    size_t last_gap;   // LruGhostEntry::last_gap, kept while the key is in the cache
     std::condition_variable ready_cond;
     enum LruEntryState state;
 
@@ -162,6 +176,7 @@ private:
       value = v;
       locks = 0;
       ghosted = 0;
+      last_gap = 0;
       state = LRU_ENTRY_EMPTY;
     }
 
@@ -278,7 +293,7 @@ private:
     auto *g = me->GhostLookup(entry.key, &ghost_found);
     if (!ghost_found)
     {
-      *g = LruGhostEntry(entry.key, entry.value->ghosted + 1, me->miss_seq, me->MainCache.capacity());
+      *g = LruGhostEntry(entry.key, entry.value->ghosted + 1, me->miss_seq, me->MainCache.capacity(), entry.value->last_gap);
     }
     else
     {
@@ -418,6 +433,7 @@ public:
       *hndl = handle(entry, this->shared_from_this());
       entry->locks = 1;
       entry->ghosted = 0;
+      entry->last_gap = 0;
       entry->value = NULL;
       return LRU_LOOKUP_NOT_FOUND;
     }
@@ -437,10 +453,16 @@ public:
 #ifdef AVS_CACHE_EXPERIMENT
         stat_ghost_hits++;
 #endif
-        if (g->ghosted >= 2)
-          unproven = 0; // steady reuse proven
         // the capacity this key would have needed to be a hit (LRU stack distance), see the class comment
         const size_t needed = g->cap_at_evict + (miss_seq - g->evicted_at);
+        // steady reuse proven: the cache is catching up with the key or is close to it, see the class comment
+        const size_t cap = MainCache.capacity();
+        const size_t gap = (needed > cap ? needed - cap : 0) + 1; // +1: 0 means 'no previous ghost hit'
+        if (g->ghosted >= 2 &&
+          ((g->last_gap != 0 && gap <= g->last_gap + std::max(SOFT_LIMIT_SLOTS, g->last_gap / 8)) || // catching up
+           (cap > 0 && gap <= 2 * cap)))                                                              // close
+          unproven = 0;
+        g->last_gap = gap;
         // a cycle that cannot fit under the memory limit is not chased (soft limit: short ones always)
         const size_t budget_slots = budget != nullptr ? budget->slots() : std::numeric_limits<size_t>::max();
         const bool affordable = needed <= std::max(budget_slots, MainCache.capacity() + SOFT_LIMIT_SLOTS);
@@ -468,6 +490,7 @@ public:
         *hndl = handle(entry, this->shared_from_this());
         entry->locks = 1;
         entry->ghosted = g->ghosted;
+        entry->last_gap = g->last_gap;
         entry->value = NULL;
         return LRU_LOOKUP_NOT_FOUND;
       }

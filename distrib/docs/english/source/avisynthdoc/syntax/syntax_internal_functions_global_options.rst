@@ -4,6 +4,8 @@ AviSynth Syntax - Global options and resource control
 
 Memory, CPU, cache directory and other global settings adjustments.
 
+.. _setmemorymax:
+
 SetMemoryMax
 ~~~~~~~~~~~~
 ::
@@ -70,32 +72,65 @@ SetCacheMode
 
     SetCacheMode(int mode)
 
-Fine tunes the internal video frame caching strategy. Applies to the caches created after the call,
+Fine tunes one detail of the internal video frame caching. Applies to the caches created after the call,
 so put it at the top of the script.
 
 Available values:
 
-*   0 or ``CACHE_FAST_START``: lower caches still store a frame that an upper cache decided to keep (default)
-*   1 or ``CACHE_OPTIMAL_SIZE``: lower caches do not store such a frame: less memory, more recalculation
+*   0 or ``CACHE_FAST_START``: default
+*   1 or ``CACHE_OPTIMAL_SIZE``: a little less memory, a little more recalculation
+
+The names come from an older cache design and no longer describe what the modes do. Both modes size
+the caches the same way; they differ only in the case explained under "Caches below" further down.
+
+**In short** (for users)
+
+AviSynth keeps recently made frames in memory, so that a frame needed again does not have to be made
+again. This happens on its own, for every filter, and needs no settings.
+
+*   You almost never need ``SetCacheMode``. Leave it at the default.
+*   The setting that matters is :ref:`SetMemoryMax <setmemorymax>`: the most memory the frames may use
+    (4 GB by default on 64 bit). Lower it if AviSynth uses more memory than your computer can spare.
+*   Frames you watch again are cached: a range played in a loop, bookmarks visited in turn, stepping back
+    a few frames, two parts of the script reading the same source. Going back to them is quick.
+*   A cache keeps only what pays off. Frames that are not watched again (normal playback, encoding)
+    are not kept beyond what the filters need, so memory stays low.
+*   Memory going up to the ``SetMemoryMax`` value is not a leak: AviSynth uses the allowed memory for
+    frames you are likely to need again, and frees it when the script is closed.
+*   The first frames after a jump are slower: the filters fill their caches at the new place. This is
+    the cost of the work itself (a source filter seeking to a keyframe, a temporal filter reading its
+    neighbours), not of the cache.
 
 **How the frame caches size themselves** (3.7.7)
 
-Every filter's cache starts empty and finds its size from the requests it sees.
+Every filter's cache starts empty and finds its size from the requests it sees. Nobody tells it how
+many frames a temporal filter or a player will need again.
 
 +-------------------+----------------------------------------------------------------------------------+
 | Step              | What happens                                                                     |
 +===================+==================================================================================+
-| Ghost list        | Frame numbers evicted from the cache are remembered (number only, no picture),   |
-|                   | with how many times each was evicted.                                            |
+| Ghost list        | Frames evicted (dropped) from the cache are remembered by number only, without   |
+|                   | the picture, with how many times each was evicted.                               |
 +-------------------+----------------------------------------------------------------------------------+
-| Grow              | A request for a remembered frame means one more slot would have been a hit: the  |
-|                   | cache grows by one. At most 32 slots are added this way in a row...              |
+| Grow              | A request for a remembered frame (a ghost) means one more slot would have saved  |
+|                   | the work: the cache grows by one. At most 32 slots are added this way in a row...|
 +-------------------+----------------------------------------------------------------------------------+
-| Proof             | ...unless a frame evicted at least twice comes back: the same frames keep        |
-|                   | returning (bookmarks visited in turn, a range played again). Then growth goes on |
-|                   | until the whole cycle fits. A hit in one of the added slots proves that slot as  |
-|                   | well: two filters reading the same source a few frames apart (TDecimate and a    |
-|                   | ChangeFPS in another ScriptClip branch) keep their frames.                       |
+| Proof             | ...unless the frames show steady reuse: a frame evicted at least twice comes     |
+|                   | back, and the cache is catching up with it (it lacked no more slots than the     |
+|                   | last time the frame came back) or is close to it (the frames fit in three times  |
+|                   | the cache). Bookmarks visited in turn, a range played in a loop, random access in|
+|                   | a range: growth goes on until the whole cycle fits. A range played again from    |
+|                   | the start, each time further (play to 10 s, back to the start, play to 15 s,     |
+|                   | ...), runs ahead of the cache: no proof, the cache stops at 32 slots instead of  |
+|                   | filling the whole memory budget.                                                 |
++-------------------+----------------------------------------------------------------------------------+
+| Proven slots      | A hit in one of the added slots proves that slot: two filters reading the same   |
+|                   | source a few frames apart (TDecimate and a ChangeFPS in another ScriptClip       |
+|                   | branch) keep their frames.                                                       |
++-------------------+----------------------------------------------------------------------------------+
+| Budget            | A cycle is chased only if it fits under SetMemoryMax with frames of that size:   |
+|                   | a loop that cannot fit would never be hit, its slots would only push the other   |
+|                   | caches out.                                                                      |
 +-------------------+----------------------------------------------------------------------------------+
 | Shrink            | When for a while all hits come from the front of the cache, up to a quarter of   |
 |                   | the slots is given back; a cache without any hit goes down to 0. A cache never   |
@@ -104,12 +139,14 @@ Every filter's cache starts empty and finds its size from the requests it sees.
 |                   | minutes.                                                                         |
 +-------------------+----------------------------------------------------------------------------------+
 | Caches below      | When a cache grows to keep a frame, the caches below it in the same request do   |
-|                   | not grow for it. ``CACHE_FAST_START``: they still store it at their current size |
-|                   | (temporal filters keep their neighbour frames). ``CACHE_OPTIMAL_SIZE``: they do  |
-|                   | not store it.                                                                    |
+|                   | not grow for it: one copy is enough. ``CACHE_FAST_START``: they still store it at|
+|                   | their current size (temporal filters keep their neighbour frames).               |
+|                   | ``CACHE_OPTIMAL_SIZE``: they do not store it. This is the only difference        |
+|                   | between the two modes.                                                           |
 +-------------------+----------------------------------------------------------------------------------+
 | Memory limit      | Near the SetMemoryMax limit, the least recently used caches give slots back      |
-|                   | first.                                                                           |
+|                   | first, but not the slots that served hits lately. The limit is soft: memory      |
+|                   | goes over it only by what the frames being worked on need at the same time.      |
 +-------------------+----------------------------------------------------------------------------------+
 
 Before and after (QTGMC(Preset="Fast").Prefetch(8), last pass, ms per requested frame, process memory;
@@ -128,6 +165,10 @@ Before and after (QTGMC(Preset="Fast").Prefetch(8), last pass, ms per requested 
 +--------------------------------------------+---------------------------+---------------------------+
 | Encoding 1000 frames (total time)          | 7655 ms, 413 MB           | 5639 ms, 301 MB           |
 +--------------------------------------------+---------------------------+---------------------------+
+
+Playing a range again from the start, each time further (1080p and 4K resizes, ``Prefetch(4)``; play to
+10 s, back to the start, then to 15, 20 and 25 s): 3.7.5 490 MB; 3.7.7 test builds up to r5164 filled the
+whole 4 GB budget with one cache that gave no hits afterwards; now 600-950 MB (doom9 p=2053614).
 
 Two filters reading one source a few frames apart, in branches alternating every 5 seconds
 (``ScriptClip`` returning ``TDecimate()`` or ``ChangeFPS(24000,1001)`` of a 1080p H.264
