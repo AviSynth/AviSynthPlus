@@ -632,8 +632,7 @@ static void convert_yuv_to_planarrgb_avx2_internal(BYTE* (&dstp)[3], int(&dstPit
       }
       else if constexpr (direction == ConversionDirection::YUV_TO_YUV) {
         // for YUV->YUV
-        // FIXME: untested, no AviSynth caller yet. Suspect m.y_b/m.y_r should be
-        // m.u_b/m.v_r (chroma diagonal), and offset should be chroma_offset_out_for_patch.
+        // Only the Y input is pivoted. Its part in U and V (m.y_b, m.y_r) is 0, see do_BuildMatrix_Yuv2Yuv.
         v_patch_G = _mm256_set1_epi32(luma_or_rgbin_pivot * m.y_g + offset_out_for_patch);
         v_patch_B = _mm256_set1_epi32(luma_or_rgbin_pivot * m.y_b + chroma_offset_out_for_patch);
         v_patch_R = _mm256_set1_epi32(luma_or_rgbin_pivot * m.y_r + chroma_offset_out_for_patch);
@@ -1480,7 +1479,7 @@ template void convert_yuv_to_planarrgb_avx2<ConversionDirection::RGB_TO_Y, uint1
 template void convert_yuv_to_planarrgb_avx2<ConversionDirection::RGB_TO_Y, uint16_t, false>(BYTE* (&dstp)[3], int(&dstPitch)[3], const BYTE* (&srcp)[3], const int(&srcPitch)[3], int width, int height, const ConversionMatrix& m, int bits_per_pixel, int bits_per_pixel_target, bool force_float);
 template void convert_yuv_to_planarrgb_avx2<ConversionDirection::RGB_TO_Y, float, false>(BYTE* (&dstp)[3], int(&dstPitch)[3], const BYTE* (&srcp)[3], const int(&srcPitch)[3], int width, int height, const ConversionMatrix& m, int bits_per_pixel, int bits_per_pixel_target, bool force_float);
 
-// YUV_TO_YUV (for future use - e.g., BT.601 → BT.709)
+// YUV_TO_YUV (e.g. BT.601 → BT.709)
 template void convert_yuv_to_planarrgb_avx2<ConversionDirection::YUV_TO_YUV, uint8_t, true>(BYTE* (&dstp)[3], int(&dstPitch)[3], const BYTE* (&srcp)[3], const int(&srcPitch)[3], int width, int height, const ConversionMatrix& m, int bits_per_pixel, int bits_per_pixel_target, bool force_float);
 template void convert_yuv_to_planarrgb_avx2<ConversionDirection::YUV_TO_YUV, uint16_t, true>(BYTE* (&dstp)[3], int(&dstPitch)[3], const BYTE* (&srcp)[3], const int(&srcPitch)[3], int width, int height, const ConversionMatrix& m, int bits_per_pixel, int bits_per_pixel_target, bool force_float);
 template void convert_yuv_to_planarrgb_avx2<ConversionDirection::YUV_TO_YUV, uint16_t, false>(BYTE* (&dstp)[3], int(&dstPitch)[3], const BYTE* (&srcp)[3], const int(&srcPitch)[3], int width, int height, const ConversionMatrix& m, int bits_per_pixel, int bits_per_pixel_target, bool force_float);

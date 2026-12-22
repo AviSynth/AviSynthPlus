@@ -21,6 +21,8 @@ All changes since r5173, in short (details: "3.7.7 development" below):
   packed RGB chain, the same output. AVX2, AVX-512, NEON. RGB32 about 2-6x quicker (2160p YV12, default bicubic, one
   thread: AVX2 16.3 -> 4.9 ms, AVX-512 10.5 -> 3.9 ms).
 - Two-part matrix string for YUV <-> RGB: ConvertToRGB32("709:f=>rgb:l"), ConvertToYUV444(matrix="rgb:l=>709:l").
+- YUV to YUV matrix conversion: ConvertToYUV444(matrix="601:l=>709:l"). Only the matrix, not the primaries: acceptable
+  for 601 <-> 709, not recommended for 2020.
 - Planar YUV <-> RGB conversions, aarch64: NEON code instead of the compiler-vectorized C, the same output. Raspberry Pi 5,
   1080p: 8 bit 187 -> 359 fps, 10 bit 172 -> 354 fps.
 - Script parser: 58 function calls nested into each other overflowed the 1 MB stack on x64 (error or crash).
@@ -243,13 +245,26 @@ Additions, changes:
   - Left side: what is not written is auto (the frame property, then the default). A written matrix or range wins
     over the frame property. Right side: name and range are always needed; "same" copies the range of the left side,
     "auto" is the default of the format.
-  - The sides must match the clip and the target ("rgb" for RGB). Rec709, PC.709 and the like are not accepted here:
-    they describe the range of both sides. "Average" is.
-  - Error where there is no YUV <-> RGB conversion: YUV to YUV (not implemented), RGB to RGB, Greyscale, Histogram.
-    The converters ignored such a string there. A matrix without "=>" is still ignored there.
+  - The sides must match the clip and the target ("rgb" for RGB). The old-style names (Rec709, PC.709, Average) are not
+    accepted here: they describe the range of both sides, Average is not a standard matrix.
+  - Error where there is no matrix conversion: RGB to RGB, Greyscale, Histogram. The converters ignored such a string
+    there. A matrix without "=>" is still ignored where it has no use (YUV to YUV, RGB to RGB).
   - Strings without "=>" work as before.
   Rules, examples and errors:
   https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/corefilters/convert.html#matrix-two-part-form
+- ConvertToXXX, YUV to YUV: matrix and range conversion with the two-part matrix string, "601:l=>709:l", in one step.
+  Does the job of the old ColorMatrix plugin, and replaces
+    ConvertToPlanarRGB(matrix="601:l", bits=32).ConvertToYUV444(matrix="709:l", bits=8)
+  Without bits=32 the two calls lose the values outside of 0..255 in RGB; the one step conversion has no RGB clip.
+  - Only the matrix (and range) changes, not the primaries and transfer: acceptable for 601 <-> 709 (CIEDE2000 up to
+    about 2), not recommended for 2020 (709 shown as 2020: up to 12, greens, cyans and skin tones). A real conversion
+    needs linear RGB, e.g. avsresize.
+  - Before, the matrix string was ignored there, and still is without "=>".
+  - The source matrix must be known: written, or from _Matrix. Rec.601 is not assumed.
+  - 8-16 bit and float, "bits" and "quality" as in YUV <-> RGB. SSE2, AVX2 and NEON code. Subsampled formats go through
+    4:4:4. The same matrix on both sides or a Y clip: only the range changes, as with ConvertBits, no 4:4:4.
+  - _Matrix and _Range are set, _Primaries and _Transfer are left as they are.
+  https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/corefilters/convert.html#matrix-yuv-to-yuv
 - Expr, x64, AVX-512 (F, CD, BW, DQ, VL: SetMaxCPU level avx512base): the JIT code uses zmm registers, 16 pixels per
   register (1 or 2 registers per stack element as the AVX2 single/dual mode), 32 vector registers. The AVX2
   generator is generic in the register width. Comparisons, logic operators, ?:, sgn and the masks in exp, log,

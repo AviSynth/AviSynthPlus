@@ -111,6 +111,16 @@ height of the encoded video >= 720p). Create the following script:
     DGDecode_mpeg2source("D:\source.d2v", info=3)
     ColorMatrix(hints=true, dest=0, interlace=false) # use interlace=true for interlaced content
 
+Since AviSynth+ 3.7.7 the plugin is not needed, the converters can do the same, for example
+``ConvertToYV12(matrix="601:l=>709:l")``. See :ref:`YUV to YUV matrix conversion <matrix_yuv_to_yuv>`, also for its limits.
+
+.. note::
+
+   Do not use ColorMatrix v2.6 (2018, the first version with Rec.2020): it converts correctly only from Rec.709. With any
+   other source it takes the coefficients of another conversion, e.g. "Rec.601->Rec.709" does FCC -> SMPTE 240M. v2.5 is
+   not affected; `v2.6.1 <https://github.com/BlohoJo/ColorMatrixCorrected>`_ (2026) fixes it. No version converts the
+   primaries, so the Rec.2020 modes are not real colour space conversions either.
+
 If the colorimetry information is not stored in the header (as with DivX/XviD
 for example), it is not really possible to tell which colorimetry is used to
 create it. All that you can do is assume Rec.601 is used for SD content and

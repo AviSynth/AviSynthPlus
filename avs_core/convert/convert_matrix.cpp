@@ -386,3 +386,73 @@ bool do_BuildMatrix_Yuv2Rgb(int _Matrix, int _ColorRange, int _ColorRange_Out, i
   BuildMatrix_Yuv2Rgb_core(Kr, Kb, int_arith_shift, is_full_s, is_full_d, bits_per_pixel, matrix);
   return true;
 }
+
+// YUV -> RGB (matrix 1) -> YUV (matrix 2) in one matrix, no RGB clipping or rounding in between.
+// Layout as for YUV -> RGB: inputs Y, U, V are y_, u_, v_; outputs Y, U, V are _g, _b, _r.
+// Y has no part in U and V: y_b = y_r = 0.
+// int_arith_shift is 14. Checked for all standard matrix and range pairs, 8-16 bit, any pixel value: the largest
+// coefficient is 1.18, the int32 sums reach at most 0.64 * 2^31 in any order (16 bit, limited to full), so 15 would not fit.
+bool do_BuildMatrix_Yuv2Yuv(int _Matrix, int _Matrix_Out, int _ColorRange, int _ColorRange_Out, int int_arith_shift, int bits_per_pixel, ConversionMatrix& matrix)
+{
+  double Kr, Kb, Kr_d, Kb_d;
+  if (!GetKrKb(_Matrix, Kr, Kb) || !GetKrKb(_Matrix_Out, Kr_d, Kb_d))
+    return false;
+  const double Kg = 1. - Kr - Kb;
+  const double Kg_d = 1. - Kr_d - Kb_d;
+
+  const bool full_scale_s = _ColorRange == ColorRange_Compat_e::AVS_COLORRANGE_FULL;
+  const bool full_scale_d = _ColorRange_Out == ColorRange_Compat_e::AVS_COLORRANGE_FULL;
+
+  matrix = ConversionMatrix{};
+  matrix.full_scale_d = full_scale_d;
+
+  bits_conv_constants luma, chroma, luma_to_32bit;
+  get_bits_conv_constants(luma, false, full_scale_s, full_scale_d, bits_per_pixel, bits_per_pixel);
+  get_bits_conv_constants(chroma, true, full_scale_s, full_scale_d, bits_per_pixel, bits_per_pixel);
+  get_bits_conv_constants(luma_to_32bit, false, full_scale_s, full_scale_d, bits_per_pixel, 32);
+  matrix.target_span_f = luma.dst_span;
+  matrix.target_span_f_32 = luma_to_32bit.dst_span;
+  matrix.offset_out_f_32 = luma_to_32bit.dst_offset;
+
+  // Y: 0..1, U and V: -1..1
+  // R = Y + V*(1-Kr)    B = Y + U*(1-Kb)    G = Y - U*(1-Kb)*Kb/Kg - V*(1-Kr)*Kr/Kg
+  // Y' = Kr'*R + Kg'*G + Kb'*B    U' = (B-Y')/(1-Kb')    V' = (R-Y')/(1-Kr')
+  const double y_from_u = (1 - Kb) * (Kb_d - Kg_d * Kb / Kg);
+  const double y_from_v = (1 - Kr) * (Kr_d - Kg_d * Kr / Kg);
+  const double y_scale = (double)luma.dst_span / luma.src_span;
+  const double y_uv_scale = (double)luma.dst_span / chroma.src_span;
+  const double uv_scale = (double)chroma.dst_span / chroma.src_span;
+
+  const double y_g = y_scale;
+  const double u_g = y_from_u * y_uv_scale;
+  const double v_g = y_from_v * y_uv_scale;
+  const double u_b = ((1 - Kb) - y_from_u) / (1 - Kb_d) * uv_scale;
+  const double v_b = -y_from_v / (1 - Kb_d) * uv_scale;
+  const double u_r = -y_from_u / (1 - Kr_d) * uv_scale;
+  const double v_r = ((1 - Kr) - y_from_v) / (1 - Kr_d) * uv_scale;
+
+  matrix.y_g_f = (float)y_g;
+  matrix.u_g_f = (float)u_g;
+  matrix.v_g_f = (float)v_g;
+  matrix.u_b_f = (float)u_b;
+  matrix.v_b_f = (float)v_b;
+  matrix.u_r_f = (float)u_r;
+  matrix.v_r_f = (float)v_r;
+  matrix.offset_in_f = -luma.src_offset;
+  matrix.offset_out_f = luma.dst_offset;
+
+  if (bits_per_pixel <= 16) {
+    const double mulfac = double(1 << int_arith_shift);
+    auto round_coeff = [mulfac](double v) { return (int)(v >= 0 ? (v * mulfac + 0.5) : (v * mulfac - 0.5)); };
+    matrix.y_g = round_coeff(y_g);
+    matrix.u_g = round_coeff(u_g);
+    matrix.v_g = round_coeff(v_g);
+    matrix.u_b = round_coeff(u_b);
+    matrix.v_b = round_coeff(v_b);
+    matrix.u_r = round_coeff(u_r);
+    matrix.v_r = round_coeff(v_r);
+    matrix.offset_in = -(int)luma.src_offset;
+    matrix.offset_out = (int)luma.dst_offset;
+  }
+  return true;
+}

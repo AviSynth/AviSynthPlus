@@ -9,7 +9,7 @@
 #include <avisynth.h>
 #include "../convert_planar.h"
 
-// 4:4:4 YUV <-> planar RGB (ConversionDirection::YUV_TO_RGB, RGB_TO_YUV), 8-16 bit and float, with bit depth
+// 4:4:4 YUV <-> planar RGB (ConversionDirection::YUV_TO_RGB, RGB_TO_YUV) and YUV -> YUV (YUV_TO_YUV), 8-16 bit and float, with bit depth
 // conversion: the NEON counterpart of convert_yuv_to_planarrgb_c, same parameters, same output.
 template<ConversionDirection direction, typename pixel_t_src, bool lessthan16bit>
 void convert_yuv_to_planarrgb_neon(BYTE* dstp[3], int dstPitch[3], const BYTE* srcp[3], const int srcPitch[3], int width, int height,

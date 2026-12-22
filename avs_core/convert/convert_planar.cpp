@@ -66,6 +66,20 @@
 DISABLE_WARNING_PUSH
 DISABLE_WARNING_UNREFERENCED_LOCAL_VARIABLE
 
+// for bit mask arithmetic: CS_GENERIC_xxx | CS_Sample_Bits_N; -1: no such bit depth
+static int get_sample_bits_flag(int bits_per_pixel)
+{
+  switch (bits_per_pixel) {
+  case 8: return VideoInfo::CS_Sample_Bits_8;
+  case 10: return VideoInfo::CS_Sample_Bits_10;
+  case 12: return VideoInfo::CS_Sample_Bits_12;
+  case 14: return VideoInfo::CS_Sample_Bits_14;
+  case 16: return VideoInfo::CS_Sample_Bits_16;
+  case 32: return VideoInfo::CS_Sample_Bits_32;
+  default: return -1;
+  }
+}
+
 template <typename pixel_t>
 void fill_chroma(uint8_t * dstp_u, uint8_t * dstp_v, int height, int row_size, int pitch, pixel_t val)
 {
@@ -1648,6 +1662,112 @@ Parameter variants: 444, subsampled YUV, Y only
                       0   1        2       3 
 "ConvertToY",        "c[matrix]s[bits]i[quality]b"
 */
+/*****************************************************
+ * ConvertYUV444Matrix: YUV -> YUV, matrix and range
+ ******************************************************/
+
+ConvertYUV444Matrix::ConvertYUV444Matrix(PClip src, int matrix_in, int range_in, int _matrix_out, int _range_out, int _target_bit_depth, bool _quality, IScriptEnvironment* env)
+  : GenericVideoFilter(src), matrix_out(_matrix_out), range_out(_range_out), target_bit_depth(_target_bit_depth), quality(_quality), conv_function_a(nullptr)
+{
+  if (!vi.Is444())
+    env->ThrowError("ConvertYUV444Matrix: Only 4:4:4 data input accepted");
+
+  source_bit_depth = vi.BitsPerComponent();
+  const int shift = 14; // see do_BuildMatrix_Yuv2Yuv
+  if (!do_BuildMatrix_Yuv2Yuv(matrix_in, matrix_out, range_in, range_out, shift, source_bit_depth, /*ref*/matrix))
+    env->ThrowError("ConvertYUV444Matrix: Unknown matrix.");
+
+  if (target_bit_depth == -1)
+    target_bit_depth = source_bit_depth;
+
+  if (target_bit_depth != source_bit_depth) {
+    BitDepthConvFuncPtr conv_function, conv_function_chroma; // n/a, alpha only, which is always full range
+#ifdef INTEL_INTRINSICS
+    const bool sse2 = !!(env->GetCPUFlags() & CPUF_SSE2);
+    const bool sse4 = !!(env->GetCPUFlags() & CPUF_SSE4_1);
+    const bool avx2 = !!(env->GetCPUFlags() & CPUF_AVX2);
+    const bool avx512 = (env->GetCPUFlags() & CPUF_AVX512_BASE) == CPUF_AVX512_BASE;
+    get_convert_any_bits_functions(-1, source_bit_depth, target_bit_depth, true, true, sse2, sse4, avx2, avx512, conv_function, conv_function_chroma, conv_function_a);
+#elif defined(NEON_INTRINSICS)
+    get_convert_any_bits_functions(-1, source_bit_depth, target_bit_depth, true, true, !!(env->GetCPUFlags() & CPUF_ARM_NEON), conv_function, conv_function_chroma, conv_function_a);
+#else
+    get_convert_any_bits_functions(-1, source_bit_depth, target_bit_depth, true, true, conv_function, conv_function_chroma, conv_function_a);
+#endif
+    const int new_bitdepth_bits = get_sample_bits_flag(target_bit_depth);
+    if (new_bitdepth_bits == -1)
+      env->ThrowError("ConvertYUV444Matrix: invalid bit depth: %d", target_bit_depth);
+    vi.pixel_type = (vi.pixel_type & ~VideoInfo::CS_Sample_Bits_Mask) | new_bitdepth_bits;
+  }
+}
+
+PVideoFrame __stdcall ConvertYUV444Matrix::GetFrame(int n, IScriptEnvironment* env)
+{
+  PVideoFrame src = child->GetFrame(n, env);
+  PVideoFrame dst = env->NewVideoFrameP(vi, &src);
+  update_Matrix_and_ColorRange(env->getFramePropsRW(dst), matrix_out, range_out, env);
+
+  if (vi.IsYUVA()) {
+    if (source_bit_depth == target_bit_depth)
+      env->BitBlt(dst->GetWritePtr(PLANAR_A), dst->GetPitch(PLANAR_A), src->GetReadPtr(PLANAR_A), src->GetPitch(PLANAR_A), src->GetRowSize(PLANAR_A_ALIGNED), src->GetHeight(PLANAR_A));
+    else
+      conv_function_a(src->GetReadPtr(PLANAR_A), dst->GetWritePtr(PLANAR_A), src->GetRowSize(PLANAR_A), src->GetHeight(PLANAR_A), src->GetPitch(PLANAR_A), dst->GetPitch(PLANAR_A), source_bit_depth, target_bit_depth, -1);
+  }
+
+  const BYTE* srcp[3] = { src->GetReadPtr(PLANAR_Y), src->GetReadPtr(PLANAR_U), src->GetReadPtr(PLANAR_V) };
+  const int srcPitch[3] = { src->GetPitch(PLANAR_Y), src->GetPitch(PLANAR_U), src->GetPitch(PLANAR_V) };
+  BYTE* dstp[3] = { dst->GetWritePtr(PLANAR_Y), dst->GetWritePtr(PLANAR_U), dst->GetWritePtr(PLANAR_V) };
+  int dstPitch[3] = { dst->GetPitch(PLANAR_Y), dst->GetPitch(PLANAR_U), dst->GetPitch(PLANAR_V) };
+  const int bits_per_pixel = source_bit_depth;
+
+#ifdef INTEL_INTRINSICS
+  if (env->GetCPUFlags() & CPUF_AVX2) {
+    if (bits_per_pixel == 8)
+      convert_yuv_to_planarrgb_avx2<ConversionDirection::YUV_TO_YUV, uint8_t, true>(dstp, dstPitch, srcp, srcPitch, vi.width, vi.height, matrix, bits_per_pixel, target_bit_depth, quality);
+    else if (bits_per_pixel < 16)
+      convert_yuv_to_planarrgb_avx2<ConversionDirection::YUV_TO_YUV, uint16_t, true>(dstp, dstPitch, srcp, srcPitch, vi.width, vi.height, matrix, bits_per_pixel, target_bit_depth, quality);
+    else if (bits_per_pixel == 16)
+      convert_yuv_to_planarrgb_avx2<ConversionDirection::YUV_TO_YUV, uint16_t, false>(dstp, dstPitch, srcp, srcPitch, vi.width, vi.height, matrix, bits_per_pixel, target_bit_depth, quality);
+    else
+      convert_yuv_to_planarrgb_avx2<ConversionDirection::YUV_TO_YUV, float, false>(dstp, dstPitch, srcp, srcPitch, vi.width, vi.height, matrix, bits_per_pixel, target_bit_depth, quality);
+    return dst;
+  }
+  if (env->GetCPUFlags() & CPUF_SSE2) {
+    if (bits_per_pixel == 8)
+      convert_yuv_to_planarrgb_sse2<ConversionDirection::YUV_TO_YUV, uint8_t, true>(dstp, dstPitch, srcp, srcPitch, vi.width, vi.height, matrix, bits_per_pixel, target_bit_depth, quality);
+    else if (bits_per_pixel < 16)
+      convert_yuv_to_planarrgb_sse2<ConversionDirection::YUV_TO_YUV, uint16_t, true>(dstp, dstPitch, srcp, srcPitch, vi.width, vi.height, matrix, bits_per_pixel, target_bit_depth, quality);
+    else if (bits_per_pixel == 16)
+      convert_yuv_to_planarrgb_sse2<ConversionDirection::YUV_TO_YUV, uint16_t, false>(dstp, dstPitch, srcp, srcPitch, vi.width, vi.height, matrix, bits_per_pixel, target_bit_depth, quality);
+    else
+      convert_yuv_to_planarrgb_sse2<ConversionDirection::YUV_TO_YUV, float, false>(dstp, dstPitch, srcp, srcPitch, vi.width, vi.height, matrix, bits_per_pixel, target_bit_depth, quality);
+    return dst;
+  }
+#endif
+#ifdef NEON_INTRINSICS
+  if (env->GetCPUFlags() & CPUF_ARM_NEON) {
+    if (bits_per_pixel == 8)
+      convert_yuv_to_planarrgb_neon<ConversionDirection::YUV_TO_YUV, uint8_t, true>(dstp, dstPitch, srcp, srcPitch, vi.width, vi.height, matrix, bits_per_pixel, target_bit_depth, quality);
+    else if (bits_per_pixel < 16)
+      convert_yuv_to_planarrgb_neon<ConversionDirection::YUV_TO_YUV, uint16_t, true>(dstp, dstPitch, srcp, srcPitch, vi.width, vi.height, matrix, bits_per_pixel, target_bit_depth, quality);
+    else if (bits_per_pixel == 16)
+      convert_yuv_to_planarrgb_neon<ConversionDirection::YUV_TO_YUV, uint16_t, false>(dstp, dstPitch, srcp, srcPitch, vi.width, vi.height, matrix, bits_per_pixel, target_bit_depth, quality);
+    else
+      convert_yuv_to_planarrgb_neon<ConversionDirection::YUV_TO_YUV, float, false>(dstp, dstPitch, srcp, srcPitch, vi.width, vi.height, matrix, bits_per_pixel, target_bit_depth, quality);
+    return dst;
+  }
+#endif
+
+  if (bits_per_pixel == 8)
+    convert_yuv_to_planarrgb_c<ConversionDirection::YUV_TO_YUV, uint8_t, true>(dstp, dstPitch, srcp, srcPitch, vi.width, vi.height, matrix, bits_per_pixel, target_bit_depth, quality);
+  else if (bits_per_pixel < 16)
+    convert_yuv_to_planarrgb_c<ConversionDirection::YUV_TO_YUV, uint16_t, true>(dstp, dstPitch, srcp, srcPitch, vi.width, vi.height, matrix, bits_per_pixel, target_bit_depth, quality);
+  else if (bits_per_pixel == 16)
+    convert_yuv_to_planarrgb_c<ConversionDirection::YUV_TO_YUV, uint16_t, false>(dstp, dstPitch, srcp, srcPitch, vi.width, vi.height, matrix, bits_per_pixel, target_bit_depth, quality);
+  else
+    convert_yuv_to_planarrgb_c<ConversionDirection::YUV_TO_YUV, float, false>(dstp, dstPitch, srcp, srcPitch, vi.width, vi.height, matrix, bits_per_pixel, target_bit_depth, quality);
+  return dst;
+}
+
 AVSValue ConvertToPlanarGeneric::Create(AVSValue& args, const char* filter, bool strip_alpha_legacy_8bit, bool to_yuva, IScriptEnvironment* env) {
   bool converted = false;
 
@@ -1672,8 +1792,8 @@ AVSValue ConvertToPlanarGeneric::Create(AVSValue& args, const char* filter, bool
   VideoInfo vi = clip->GetVideoInfo();
 
   if (vi.IsYUY2()) {
-    // use to_y: no need YV16 extra planes when our target is Y only
-    clip = new ConvertYUY2ToYV16_or_Y(clip, to_y, env);
+    // use to_y: no need YV16 extra planes when our target is Y only, unless a matrix conversion needs the chroma
+    clip = new ConvertYUY2ToYV16_or_Y(clip, to_y && !is_two_part_matrix(args[1].AsString(nullptr)), env);
     vi = clip->GetVideoInfo();
   }
 
@@ -1767,8 +1887,51 @@ AVSValue ConvertToPlanarGeneric::Create(AVSValue& args, const char* filter, bool
   }
   else if (!vi.IsPlanar())
     env->ThrowError("%s: Can only convert from Planar YUV.", filter);
-  else
-    matrix_check_no_conversion(matrix_arg.AsString(nullptr), false /*yuv*/, env);
+  else if (is_two_part_matrix(matrix_arg.AsString(nullptr))) {
+    // YUV -> YUV, other matrix and/or range. A single matrix name is not used here.
+    const bool is_grey = vi.NumComponents() <= 2; // Y, YA
+    int matrix_in, matrix_out, range_in, range_out;
+    {
+      auto frame0 = clip->GetFrame(0, env);
+      matrix_parse_yuv_to_yuv(matrix_arg.AsString(), env->getFramePropsRO(frame0), is_grey, matrix_in, matrix_out, range_in, range_out, env);
+    }
+    double Kr_in, Kb_in, Kr_out, Kb_out;
+    GetKrKb(matrix_in, Kr_in, Kb_in);
+    GetKrKb(matrix_out, Kr_out, Kb_out);
+
+    if (is_grey || (Kr_in == Kr_out && Kb_in == Kb_out)) {
+      // Same coefficients: at most the range changes, no 4:4:4 is needed.
+      // _Range is the source range here, ConvertBits updates it when it changes the range.
+      const bool full_in = range_in == ColorRange_Compat_e::AVS_COLORRANGE_FULL;
+      const bool full_out = range_out == ColorRange_Compat_e::AVS_COLORRANGE_FULL;
+      AVSValue matrix_args[3] = { clip, "_Matrix", matrix_out };
+      clip = env->Invoke("propSet", AVSValue(matrix_args, 3)).AsClip();
+      AVSValue range_args[3] = { clip, "_Range", full_in ? 1 : 0 };
+      clip = env->Invoke("propSet", AVSValue(range_args, 3)).AsClip();
+      AVSValue bits_args[4] = { clip, target_bits_per_pixel, full_in, full_out };
+      const char* bits_names[4] = { nullptr, "bits", "fulls", "fulld" };
+      clip = env->Invoke("ConvertBits", AVSValue(bits_args, 4), bits_names).AsClip();
+    }
+    else {
+      if (!vi.Is444()) {
+        // the source side of the chroma parameters
+        const int p1 = to_444 ? 5 : 6;
+        AVSValue new_args[10] = { clip, AVSValue(), AVSValue(), AVSValue(), AVSValue(), AVSValue(), AVSValue(), AVSValue(), vi.BitsPerComponent(), AVSValue() };
+        if (!to_y) {
+          new_args[1] = args[1]; // interlaced
+          new_args[3] = args[3]; // ChromaInPlacement
+          new_args[4] = args[4]; // chromaresample
+          for (int i = 0; i < 3; i++)
+            new_args[5 + i] = args[p1 + i]; // param1-3
+        }
+        clip = CreateYUV444(AVSValue(new_args, 10), (void*)1, env).AsClip();
+      }
+      clip = new ConvertYUV444Matrix(clip, matrix_in, range_in, matrix_out, range_out, needConvertFinalBitdepth ? target_bits_per_pixel : -1, quality, env);
+      converted = true;
+    }
+    needConvertFinalBitdepth = false; // done above
+    vi = clip->GetVideoInfo();
+  }
 
   bits_per_pixel = vi.BitsPerComponent(); // rgb conversion or standalone ConvertBits() would alter it.
 
@@ -1876,17 +2039,7 @@ AVSValue ConvertToPlanarGeneric::Create(AVSValue& args, const char* filter, bool
   }
   else env->ThrowError("Convert: unknown filter '%s'.", filter);
 
-  int new_bitdepth_bits = -1;
-  switch (bits_per_pixel)
-  {
-  case 8: new_bitdepth_bits = VideoInfo::CS_Sample_Bits_8; break;
-  case 10: new_bitdepth_bits = VideoInfo::CS_Sample_Bits_10; break;
-  case 12: new_bitdepth_bits = VideoInfo::CS_Sample_Bits_12; break;
-  case 14: new_bitdepth_bits = VideoInfo::CS_Sample_Bits_14; break;
-  case 16: new_bitdepth_bits = VideoInfo::CS_Sample_Bits_16; break;
-  case 32: new_bitdepth_bits = VideoInfo::CS_Sample_Bits_32; break;
-  }
-
+  const int new_bitdepth_bits = get_sample_bits_flag(bits_per_pixel);
   if (new_bitdepth_bits == -1)
     env->ThrowError("%s: unsupported bit depth", filter);
 

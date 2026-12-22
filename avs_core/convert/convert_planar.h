@@ -145,6 +145,29 @@ private:
 
 };
 
+// YUV(A) 4:4:4 -> 4:4:4, other matrix and/or range, optional bit depth change
+class ConvertYUV444Matrix : public GenericVideoFilter
+{
+public:
+  // _target_bit_depth: -1 no change
+  ConvertYUV444Matrix(PClip src, int matrix_in, int range_in, int _matrix_out, int _range_out, int _target_bit_depth, bool _quality, IScriptEnvironment* env);
+  PVideoFrame __stdcall GetFrame(int n, IScriptEnvironment* env) override;
+
+  int __stdcall SetCacheHints(int cachehints, int frame_range) override {
+    AVS_UNUSED(frame_range);
+    return cachehints == CACHE_GET_MTMODE ? MT_NICE_FILTER : 0;
+  }
+
+private:
+  int matrix_out;
+  int range_out;
+  ConversionMatrix matrix;
+  int source_bit_depth;
+  int target_bit_depth;
+  bool quality; // true: forced float matrix multiplication
+  BitDepthConvFuncPtr conv_function_a; // alpha, when the bit depth changes
+};
+
 class ConvertYV16ToYUY2 : public GenericVideoFilter
 {
 public:

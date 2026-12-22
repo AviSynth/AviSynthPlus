@@ -74,6 +74,7 @@ struct ConversionMatrix {
 bool GetKrKb(int matrix, double& Kr, double& Kb);
 bool do_BuildMatrix_Rgb2Yuv(int _Matrix, int _ColorRange, int _ColorRange_Out, int int_arith_shift, int bits_per_pixel, ConversionMatrix& matrix);
 bool do_BuildMatrix_Yuv2Rgb(int _Matrix, int _ColorRange, int _ColorRange_Out, int int_arith_shift, int bits_per_pixel, ConversionMatrix& matrix);
+bool do_BuildMatrix_Yuv2Yuv(int _Matrix, int _Matrix_Out, int _ColorRange, int _ColorRange_Out, int int_arith_shift, int bits_per_pixel, ConversionMatrix& matrix);
 
 /*****************************************************
  *******   Colorspace Single-Byte Conversions   ******

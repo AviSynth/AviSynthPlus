@@ -228,7 +228,7 @@ AVSValue __cdecl CreateConvertToRGB(AVSValue args, void* user_data, IScriptEnvir
     }
 
     // here we keep the bit depth, later, the RGB conversion will take target_bits_per_pixel into account
-    // matrix is not passed: there is no matrix conversion here, and the two-part form would be an error
+    // matrix is not passed: there is no matrix conversion here, the two-part form would be taken for YUV to YUV
     AVSValue new_args[10] = { clip, args[2], AVSValue(), args[3], args[4], args[5], args[6], args[7], vi.BitsPerComponent(), quality };
     // conversion to planar or packed RGB is always from 444
     // clip, interlaced, matrix, chromainplacement, chromaresample, param1, param2, param3, bits, quality   Check for ConvertToYUV444 param list!!!! Count must match!
@@ -308,7 +308,7 @@ AVSValue __cdecl CreateConvertToRGB(AVSValue args, void* user_data, IScriptEnvir
   else {
     if (haveOpts)
       env->ThrowError("ConvertToRGB: ChromaPlacement and ChromaResample options are not supported.");
-    matrix_check_no_conversion(matrix_name, true /*rgb*/, env);
+    matrix_check_no_conversion(matrix_name, env);
   }
 
   // This part can fallthrough from the YUV path when target is packed RGB

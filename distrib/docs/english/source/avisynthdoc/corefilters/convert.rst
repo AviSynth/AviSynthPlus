@@ -362,7 +362,7 @@ Syntax and parameters
 
     The first (single) form covers all common RGB ↔ YUV conversions.
     The second (two-part, *source=>target*) form gives the range of both sides, also that of
-    the RGB side. Since 3.7.7, for YUV → RGB and RGB → YUV conversions.
+    the RGB side. It is also the only form that converts :ref:`YUV → YUV <matrix_yuv_to_yuv>`. Since 3.7.7.
 
     *matrixname* can be one of:
 
@@ -452,9 +452,9 @@ Syntax and parameters
     | can be      | yes: what is not written is ``auto``;      | no: name and range are always needed          |
     | left out    | ``=>rgb:l`` is ``auto:auto=>rgb:l``        |                                               |
     +-------------+--------------------------------------------+-----------------------------------------------+
-    | matrixname, | a name of the table above or ``average``;  | a name of the table above or ``average``      |
-    | YUV side    | ``auto``: ``_Matrix``, if there is none:   |                                               |
-    |             | Rec.601                                    |                                               |
+    | matrixname, | a name of the table above; ``auto``:       | a name of the table above                     |
+    | YUV side    | ``_Matrix``, if there is none: Rec.601     |                                               |
+    |             | (YUV → YUV: error, give the name)          |                                               |
     +-------------+--------------------------------------------+-----------------------------------------------+
     | matrixname, | ``rgb`` or ``auto``                        | ``rgb``                                       |
     | RGB side    |                                            |                                               |
@@ -510,14 +510,14 @@ Syntax and parameters
     +---------------------------------------------+-------------------------------------------------------------------+
     | ``709:same=>rgb:l``                         | ``same`` on the left side                                         |
     +---------------------------------------------+-------------------------------------------------------------------+
-    | ``Rec709=>rgb:l``, ``PC.709=>rgb:l``        | these old names describe the range of both sides, not one side:   |
-    |                                             | use ``709:l`` or ``709:auto``                                     |
+    | ``Rec709=>rgb:l``, ``PC.709=>rgb:l``,       | the old-style names describe the range of both sides, not one     |
+    | ``Average:l=>rgb:l``                        | side: use ``709:l`` or ``709:auto``. ``Average`` is not a         |
+    |                                             | standard matrix                                                   |
     +---------------------------------------------+-------------------------------------------------------------------+
-    | ``ConvertToYUV444(matrix="601:l=>709:l")``  | YUV → YUV matrix or range conversion is not implemented. Convert  |
-    | on a YUV clip                               | to planar RGB first, or use ConvertBits when only the range       |
-    |                                             | changes                                                           |
+    | ``=>709:l`` on a YUV clip without a         | YUV → YUV needs to know the source matrix, Rec.601 is not assumed |
+    | ``_Matrix`` frame property                  |                                                                   |
     +---------------------------------------------+-------------------------------------------------------------------+
-    | RGB → RGB, ``Greyscale``, ``Histogram``     | no YUV ↔ RGB conversion there                                     |
+    | RGB → RGB, ``Greyscale``, ``Histogram``     | no matrix conversion there                                        |
     +---------------------------------------------+-------------------------------------------------------------------+
 
     A Y (greyscale) clip works like YUV: ``"709:f=>rgb:l"`` is valid for Y → RGB. The matrix makes no
@@ -527,6 +527,62 @@ Syntax and parameters
 
        A matrix without ``=>`` is not used and not checked where there is no YUV ↔ RGB conversion
        (e.g. ``ConvertToYUV444(matrix="709:l")`` on a YUV clip), as before.
+
+    .. _matrix_yuv_to_yuv:
+
+    **YUV → YUV** ``"601:l=>709:l"``:
+
+    .. warning::
+
+       Not recommended as a colour space conversion. It changes only the matrix (and the range), not the primaries
+       and the transfer function: the colours are still those of the source. A real conversion needs linear RGB, e.g.
+       ``z_ConvertFormat`` of the avsresize plugin with ``colorspace_op``.
+
+       - **601 ↔ 709: acceptable.** The primaries are close to each other.
+       - **To or from 2020: do not use it.** The primaries are far apart: 709 shown as 2020 is much too saturated,
+         and hues shift, mostly greens, cyans and skin tones. Use it only for a clip that has 2020 primaries but was
+         made with the wrong matrix.
+
+    What is wrong in the picture when the display takes the result as a real 709 or 2020 clip (75% colour bars and two
+    natural colours; CIEDE2000 difference, about 1 is just visible; chroma and hue change in CIELAB):
+
+    +----------------+---------------------------+---------------------------+-----------------------------+
+    | Colour         | 601 (NTSC) → 709          | 601 (PAL) → 709           | 709 → 2020                  |
+    +================+===========================+===========================+=============================+
+    | red            | 1.9 (chroma +4%, hue -2°) | 0.7 (chroma -1%, hue 0°)  | 7.5 (chroma +43%, hue -2°)  |
+    +----------------+---------------------------+---------------------------+-----------------------------+
+    | green          | 1.4 (chroma +3%, hue +2°) | 1.4 (chroma 0%, hue -2°)  | 11.8 (chroma +74%, hue +10°)|
+    +----------------+---------------------------+---------------------------+-----------------------------+
+    | cyan           | 1.5 (chroma +10%, hue -2°)| 0.9 (chroma -6%, hue 0°)  | 12.5 (chroma +116%, hue -6°)|
+    +----------------+---------------------------+---------------------------+-----------------------------+
+    | blue           | 2.3 (chroma +6%, hue +1°) | 0.1 (chroma 0%, hue 0°)   | 2.7 (chroma +11%, hue -1°)  |
+    +----------------+---------------------------+---------------------------+-----------------------------+
+    | skin           | 1.1 (chroma +5%, hue -3°) | 0.5 (chroma -3%, hue +1°) | 7.4 (chroma +55%, hue -13°) |
+    +----------------+---------------------------+---------------------------+-----------------------------+
+    | grey, white    | 0                         | 0                         | 0                           |
+    +----------------+---------------------------+---------------------------+-----------------------------+
+
+    It does the job of the old ColorMatrix plugin, and replaces two calls::
+
+        ConvertToYUV444(matrix="601:l=>709:l")
+        # instead of
+        ConvertToPlanarRGB(matrix="601:l", bits=32).ConvertToYUV444(matrix="709:l", bits=8)
+
+    Without ``bits=32`` the two calls are not the same: many YUV values are outside of 0..255 in RGB. 8-16 bit RGB cuts
+    them and they are lost; saturated, very dark and very bright pixels change. The one step conversion has no RGB
+    clip in between, nothing is cut there.
+
+    How it works:
+
+    - The two matrices are multiplied into one. Works for 8-16 bit and float, with ``bits`` and ``quality`` as in
+      YUV ↔ RGB.
+    - Subsampled formats go through 4:4:4 with the given ``chromaresample``, ``ChromaInPlacement``,
+      ``ChromaOutPlacement`` and ``interlaced``, also when source and target have the same format: chroma gets
+      slightly softer.
+    - The same matrix on both sides (``"709:f=>709:l"``, also ``601`` and ``170m``), or a Y clip: only the range changes, as
+      with :doc:`ConvertBits <convertbits>`, without 4:4:4.
+    - ``_Matrix`` and ``_ColorRange`` are set from the right side. ``_Primaries`` and ``_Transfer`` are not touched: they
+      are still those of the source.
 
     **Equivalence table** — old-style names and their new-style equivalents:
 

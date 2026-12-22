@@ -62,7 +62,10 @@ Additions, changes
   ``ConvertToRGB32("709:f=>rgb:l")``, ``ConvertToYUV444(matrix="rgb:l=>709:l")``. The left side can be left out:
   ``"=>rgb:l"`` takes the matrix and range from the frame properties. Rules, examples and errors:
   :ref:`two-part matrix form <matrix_two_part_form>`.
-  A string with ``=>`` is an error where there is no such conversion (YUV to YUV, RGB to RGB); it was ignored there.
+  A string with ``=>`` is an error where there is no matrix conversion (RGB to RGB); it was ignored there.
+- YUV to YUV matrix conversion with the two-part ``matrix`` string: ``ConvertToYUV444(matrix="601:l=>709:l")``, in one step,
+  without RGB clipping, as the old ColorMatrix plugin did. Only the matrix changes, not the primaries: acceptable for
+  601 <-> 709, not recommended for 2020. See :ref:`YUV to YUV <matrix_yuv_to_yuv>`.
 - 16 bit float (half) formats (interface 15): format names ``YUV420PH`` ... ``RGBPH``, ``RGBAPH``, ``YH``,
   ``YAH`` and ``F16`` aliases (``YUV420PF16``, ``YF16``...); :doc:`BuildPixelType <corefilters/buildpixeltype>`
   ``bits=16.0``; :doc:`BlankClip <corefilters/blankclip>` makes them; ``IsFloat16`` and ``IsFloatSample``

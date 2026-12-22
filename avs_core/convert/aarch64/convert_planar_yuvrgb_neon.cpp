@@ -3,7 +3,7 @@
 //
 // This file is part of Avisynth+ which is released under GPL2+ with exception.
 
-// NEON 4:4:4 YUV <-> planar RGB matrix conversion, the counterpart of convert_yuv_to_planarrgb_c (same output).
+// NEON 4:4:4 YUV <-> planar RGB and YUV -> YUV matrix conversion, the counterpart of convert_yuv_to_planarrgb_c (same output).
 //
 // The C template is auto-vectorized by GCC and Clang; this one is mainly quicker by how it writes (RPi 5):
 // - one step computes all its pixels, then each of the three planes gets them in one go;
@@ -236,11 +236,12 @@ template<ConversionDirection direction, typename pixel_t_src, bool lessthan16bit
 void convert_yuv_to_planarrgb_neon(BYTE* dstp[3], int dstPitch[3], const BYTE* srcp[3], const int srcPitch[3], int width, int height,
   const ConversionMatrix& m, int bits_per_pixel, int bits_per_pixel_target, bool force_float)
 {
-  static_assert(direction == ConversionDirection::YUV_TO_RGB || direction == ConversionDirection::RGB_TO_YUV,
-    "4:4:4 YUV <-> planar RGB only");
-  constexpr bool yuv_in = direction == ConversionDirection::YUV_TO_RGB;
+  static_assert(direction == ConversionDirection::YUV_TO_RGB || direction == ConversionDirection::RGB_TO_YUV
+    || direction == ConversionDirection::YUV_TO_YUV, "4:4:4 YUV <-> planar RGB, YUV -> YUV only");
+  constexpr bool yuv_in = direction != ConversionDirection::RGB_TO_YUV;
+  constexpr bool yuv_out = direction != ConversionDirection::YUV_TO_RGB;
   constexpr bool src_float = std::is_floating_point<pixel_t_src>::value;
-  constexpr int INT_ARITH_SHIFT = yuv_in ? 13 : 15;
+  constexpr int INT_ARITH_SHIFT = !yuv_out ? 13 : yuv_in ? 14 : 15;
   const bool dst_float = bits_per_pixel_target == 32;
   const bool full_scale_d = m.full_scale_d;
 
@@ -251,7 +252,7 @@ void convert_yuv_to_planarrgb_neon(BYTE* dstp[3], int dstPitch[3], const BYTE* s
     || (!yuv_in && !src_float && !lessthan16bit);
 
   MatrixNeon mx = {};
-  // rows: outputs G, B, R from Y, U, V, or outputs Y, U, V from G, B, R
+  // rows: outputs G, B, R (or Y, U, V) from Y, U, V, or outputs Y, U, V from G, B, R
   const int ki[3][3] = {
     { m.y_g, yuv_in ? m.u_g : m.y_b, yuv_in ? m.v_g : m.y_r },
     { yuv_in ? m.y_b : m.u_g, m.u_b, yuv_in ? m.v_b : m.u_r },
@@ -270,7 +271,7 @@ void convert_yuv_to_planarrgb_neon(BYTE* dstp[3], int dstPitch[3], const BYTE* s
     const float chroma_center = dst_float ? 0.0f : (float)(1 << (bits_per_pixel_target - 1));
     for (int o = 0; o < 3; o++) {
       for (int i = 0; i < 3; i++) mx.kf[o][i] = kf[o][i] * scale;
-      mx.off_f[o] = (yuv_in || o == 0) ? out_offset : chroma_center;
+      mx.off_f[o] = (!yuv_out || o == 0) ? out_offset : chroma_center;
     }
     for (int i = 0; i < 3; i++) {
       const bool chroma = yuv_in && i != 0;
@@ -284,7 +285,7 @@ void convert_yuv_to_planarrgb_neon(BYTE* dstp[3], int dstPitch[3], const BYTE* s
     const int rounder = 1 << (shift - 1);
     mx.shift = shift;
     for (int o = 0; o < 3; o++) {
-      const bool chroma_out = !yuv_in && o != 0;
+      const bool chroma_out = yuv_out && o != 0;
       mx.round[o] = rounder + ((chroma_out ? half_pixel_offset : m.offset_out) << INT_ARITH_SHIFT);
       for (int i = 0; i < 3; i++) {
         if (ki[o][i] < -32768 || ki[o][i] > 32767) { // does not fit the 16 bit multiply-add
@@ -330,4 +331,8 @@ INSTANTIATE(RGB_TO_YUV, uint8_t, true)
 INSTANTIATE(RGB_TO_YUV, uint16_t, true)
 INSTANTIATE(RGB_TO_YUV, uint16_t, false)
 INSTANTIATE(RGB_TO_YUV, float, false)
+INSTANTIATE(YUV_TO_YUV, uint8_t, true)
+INSTANTIATE(YUV_TO_YUV, uint16_t, true)
+INSTANTIATE(YUV_TO_YUV, uint16_t, false)
+INSTANTIATE(YUV_TO_YUV, float, false)
 #undef INSTANTIATE
