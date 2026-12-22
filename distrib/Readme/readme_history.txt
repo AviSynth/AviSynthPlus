@@ -27,6 +27,7 @@ All changes since r5173, in short (details: "3.7.7 development" below):
   1080p: 8 bit 187 -> 359 fps, 10 bit 172 -> 354 fps.
 - Script parser: 58 function calls nested into each other overflowed the 1 MB stack on x64 (error or crash).
 - Script parser: 60fps=24 is an error, it silently set a variable "fps".
+- ConvertFPS(0.01, zone=0): endless loop, now an error.
 
 20261220 3.7.6.r5173 (pre 3.7.7)
 --------------------------------
@@ -1732,6 +1733,11 @@ Bugfixes, crash or hang on unusual parameters or input:
 - Fix: Animate, linear integer interpolation is exact (128 bit intermediates); it could be one off already within 32 bit.
   Float interpolation is exact for equal start and end values: in 3.7.5 e.g. Tweak endHue=360.0 at both ends came out
   above 360, an error (Doom9 report). A frame range over 2^31 (negative start_frame) overflowed, only theoretical.
+- Fix: ConvertFPS with zone (switch mode, YUY2): endless loop in GetFrame when (height + vbi) * new fps < source fps, e.g.
+  ConvertFPS(0.01, zone=0) on a 25 fps, 480 line clip: the step of the loop, the target lines per source frame, was 0.
+  Now an error, which gives the lowest frame rate. Division by zero (crash) for a 0 fps source, AssumeFPS(0,1), in both
+  modes: error. Too high frame rate with zone: the line count did not fit into an int, error with a clear message.
+  Existed since classic AviSynth.
 - Fix: ApplyRange, Animate without extra arguments: assertion in debug builds (empty array access).
 - Fix: RGBAdjust, ColorYUV analyze=true: stack buffer overflow in the text of the statistics on very large float pixel
   values or on only NaN pixels.

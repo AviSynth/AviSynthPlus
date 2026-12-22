@@ -45,6 +45,7 @@
 #include "../core/bitblt.h"
 #include "../core/internal.h"
 #include "merge.h"
+#include <climits>
 #include <cmath>
 
 
@@ -608,11 +609,20 @@ ConvertFPS::ConvertFPS(PClip _child, unsigned new_numerator, unsigned new_denomi
 
   fa = int64_t(vi.fps_numerator) * new_denominator;
   fb = int64_t(vi.fps_denominator) * new_numerator;
+  if (fa == 0) // it is a divisor
+    env->ThrowError("ConvertFPS: frame rate of the source is zero");
   if (zone >= 0)
   {
     if (vbi < 0) vbi = 0;
     if (vbi > vi.height) vbi = vi.height;
-    lps = int((vi.height + vbi) * fb / fa);
+    // target lines per source frame, the step of the loop in GetFrame
+    const int64_t lines_per_source_frame = (vi.height + vbi) * fb / fa;
+    if (lines_per_source_frame < 1)
+      env->ThrowError("ConvertFPS: New frame rate too small. Must be at least %f with 'zone='",
+        (double)vi.fps_numerator / vi.fps_denominator / (vi.height + vbi));
+    if (lines_per_source_frame > INT_MAX / 2)
+      env->ThrowError("ConvertFPS: New frame rate too large");
+    lps = (int)lines_per_source_frame;
     if (zone > lps)
       env->ThrowError("ConvertFPS: 'zone' too large. Maximum allowed %d", lps);
   }

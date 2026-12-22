@@ -566,6 +566,9 @@ Crash or hang on unusual parameters or input
 Some were found by AddressSanitizer (ASan) builds: memory access outside the frame or the buffer, division by zero, endless
 loop. Most need an unusual parameter or input.
 
+- Fix: :doc:`ConvertFPS <corefilters/fps>` with ``zone``: endless loop when the new frame rate was very low, e.g.
+  ``ConvertFPS(0.01, zone=0)``; and with a 0 fps source (``AssumeFPS(0,1)``) a crash, division by zero. Both give an
+  error now. Existed since classic AviSynth.
 - Fix: ``ArrayAdd``, ``ArrayIns`` and ``ArraySet`` with a new dictionary key past 32767 elements stored a negative
   array size (the size is a 16 bit number): crash at the next use. Now arrays can have more than 32767 elements
   (see Arrays above). Existed since 3.6.0.

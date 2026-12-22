@@ -334,6 +334,7 @@ parameter values are checked for sanity.
     than the number of lines of the target frame that correspond to the duration
     of the source frame. This is typically 5/6 or 6/5 of the target frame height,
     that is, a few hundred lines. An error occurs if a larger value is chosen.
+    The new frame rate must give at least one line: source frame rate / (height + ``vbi``) or more.
 
 .. describe:: vbi
 
