@@ -34,9 +34,13 @@ struct Float16WrapInfo {
 // built-in function tables).
 Float16WrapInfo GetBuiltinFloat16WrapInfo(const Function* f);
 
-// Applies f (by apply, which takes the argument array by value) with the 16 bit float wrap when needed.
+// True when f has no 16 bit float code and gets a 16 bit float clip. Else call f directly, not through
+// ApplyWithFloat16Wrap: script functions nest, its stack frame would be there at every level.
 // args: the full argument array (named arguments at their positions).
-AVSValue ApplyWithFloat16Wrap(const Function* f, AVSValue&& args, IScriptEnvironment* env,
+bool NeedsFloat16Wrap(const Function* f, const AVSValue& args);
+
+// Applies f (by apply, which takes the argument array by value) with the 16 bit float wrap.
+AVSValue ApplyWithFloat16Wrap(const Function* f, const AVSValue& args, IScriptEnvironment* env,
   AVSValue (*apply)(const Function* f, AVSValue&& args, void* ctx), void* ctx);
 
 #endif // __AVS_FLOAT16_WRAP_H__

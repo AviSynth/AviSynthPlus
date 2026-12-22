@@ -660,39 +660,13 @@ ExpFunctionCall::~ExpFunctionCall(void)
   delete[] arg_expr_names;
 }
 
-// The function call part of ExpFunctionCall::Evaluate, with the arguments already evaluated.
-// args[0] is reserved for the implicit last, args[1..arg_expr_count] are the arguments.
-// eval_result: the function value when real_name came from it (kept alive during the call).
-static AVSValue CallEvaluated(IScriptEnvironment* env, const char* real_name, const Function* real_func,
+// The rare end of CallEvaluated: no function matched the arguments. One more try with the implicit last inside the
+// argument array, else the error. Apart from CallEvaluated, whose stack frame is there at every nested call.
+static AVS_NOINLINE AVSValue RetryWithLastOrThrow(IScriptEnvironment* env, const char* real_name, const Function* real_func,
   const AVSValue& eval_result, std::vector<AVSValue>& args, const char* const* arg_expr_names, int arg_expr_count,
-  bool oop_notation, bool utf8)
+  bool utf8, bool retry)
 {
-  AVSValue result;
-  InternalEnvironment* env2 = static_cast<InternalEnvironment*>(env);
-
-  AVSValue implicit_last = oop_notation ? AVSValue() : env2->GetVarDef("last");
-  args[0] = implicit_last;
-  bool notfound = false;
-  // The arguments are moved into the array, not copied, and Invoke_ may move them on (args_moved).
-  // When they are still there (no function matched, or a retry may follow), they go back for the second try.
-  AVSValue arg_array = AVSValue::ArrayFromMoved(args.data() + 1, arg_expr_count);
-  bool args_moved = false;
-  try
-  { // Invoke can always throw by calling a constructor of a filter that throws
-    // first give args with implicite_last as a separate parameter
-    // and w/o implicit_last in the args array
-    if (env2->Invoke_(&result, implicit_last,
-      real_name, real_func, arg_array, arg_expr_names, utf8 ? 1 : 0, &args_moved))
-      return result;
-  }
-  catch (const IScriptEnvironment::NotFound&) {
-    notfound = !args_moved; // used up (a script function was called): no retry, the error below
-  }
-  AVSValue* moved = arg_array.ArrayDataMutable();
-  for (int a = 0; a < arg_expr_count; ++a)
-    args[a + 1] = std::move(moved[a]);
-
-  if (notfound && implicit_last.IsClip())
+  if (retry)
   {
     // Give a final chance with a forced implicite last trial for functions like "Animate"
     // which has with-clip and clipless function signatures.
@@ -706,7 +680,8 @@ static AVSValue CallEvaluated(IScriptEnvironment* env, const char* real_name, co
         arg_expr_names2[a + 1] = arg_expr_names[a];
       arg_expr_names2[0] = nullptr;
       // with impicite_last inside the array
-      if (env2->Invoke_(&result, AVSValue(),
+      AVSValue result;
+      if (static_cast<InternalEnvironment*>(env)->Invoke_(&result, AVSValue(),
         real_name, real_func, AVSValue(args.data(), arg_expr_count + 1), arg_expr_names2.data(), utf8 ? 1 : 0))
         return result;
     }
@@ -730,6 +705,41 @@ static AVSValue CallEvaluated(IScriptEnvironment* env, const char* real_name, co
 
   assert(0);  // we should never get here
   return 0;
+}
+
+// The function call part of ExpFunctionCall::Evaluate, with the arguments already evaluated.
+// args[0] is reserved for the implicit last, args[1..arg_expr_count] are the arguments.
+// eval_result: the function value when real_name came from it (kept alive during the call).
+static AVSValue CallEvaluated(IScriptEnvironment* env, const char* real_name, const Function* real_func,
+  const AVSValue& eval_result, std::vector<AVSValue>& args, const char* const* arg_expr_names, int arg_expr_count,
+  bool oop_notation, bool utf8)
+{
+  InternalEnvironment* env2 = static_cast<InternalEnvironment*>(env);
+
+  args[0] = oop_notation ? AVSValue() : env2->GetVarDef("last");
+  bool notfound = false;
+  // The arguments are moved into the array, not copied, and Invoke_ may move them on (args_moved).
+  // When they are still there (no function matched, or a retry may follow), they go back for the second try.
+  AVSValue arg_array = AVSValue::ArrayFromMoved(args.data() + 1, arg_expr_count);
+  bool args_moved = false;
+  try
+  { // Invoke can always throw by calling a constructor of a filter that throws
+    // first give args with implicite_last as a separate parameter
+    // and w/o implicit_last in the args array
+    AVSValue result;
+    if (env2->Invoke_(&result, args[0],
+      real_name, real_func, arg_array, arg_expr_names, utf8 ? 1 : 0, &args_moved))
+      return result;
+  }
+  catch (const IScriptEnvironment::NotFound&) {
+    notfound = !args_moved; // used up (a script function was called): no retry, the error below
+  }
+  AVSValue* moved = arg_array.ArrayDataMutable();
+  for (int a = 0; a < arg_expr_count; ++a)
+    args[a + 1] = std::move(moved[a]);
+
+  return RetryWithLastOrThrow(env, real_name, real_func, eval_result, args, arg_expr_names, arg_expr_count, utf8,
+    notfound && args[0].IsClip());
 }
 
 

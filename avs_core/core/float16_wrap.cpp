@@ -19,27 +19,27 @@ static AVSValue ToFloat32(const AVSValue& clip, IScriptEnvironment* env)
   return env->Invoke("ConvertBits", AVSValue(a, 2));
 }
 
-AVSValue ApplyWithFloat16Wrap(const Function* f, AVSValue&& args, IScriptEnvironment* env,
-  AVSValue (*apply)(const Function* f, AVSValue&& args, void* ctx), void* ctx)
+bool NeedsFloat16Wrap(const Function* f, const AVSValue& args)
 {
-  const Float16WrapInfo info = GetBuiltinFloat16WrapInfo(f);
-  if (info.mode == Float16WrapMode::None || !args.IsArray())
-    return apply(f, std::move(args), ctx);
-
-  const int n = args.ArraySize();
+  if (GetBuiltinFloat16WrapInfo(f).mode == Float16WrapMode::None || !args.IsArray())
+    return false;
   // 16 bit float clips among the arguments, also in clip arrays ("c+", "c*")
-  bool any_half = false;
-  for (int i = 0; i < n && !any_half; i++) {
+  for (int i = 0; i < args.ArraySize(); i++) {
     const AVSValue& v = args[i];
     if (IsFloat16Clip(v))
-      any_half = true;
-    else if (v.IsArray())
+      return true;
+    if (v.IsArray())
       for (int k = 0; k < v.ArraySize(); k++)
-        if (IsFloat16Clip(v[k])) { any_half = true; break; }
+        if (IsFloat16Clip(v[k]))
+          return true;
   }
-  if (!any_half)
-    return apply(f, std::move(args), ctx);
+  return false;
+}
 
+AVSValue ApplyWithFloat16Wrap(const Function* f, const AVSValue& args, IScriptEnvironment* env,
+  AVSValue (*apply)(const Function* f, AVSValue&& args, void* ctx), void* ctx)
+{
+  const int n = args.ArraySize();
   std::vector<AVSValue> a(n);
   for (int i = 0; i < n; i++) {
     const AVSValue& v = args[i];
@@ -60,7 +60,7 @@ AVSValue ApplyWithFloat16Wrap(const Function* f, AVSValue&& args, IScriptEnviron
 
   AVSValue result = apply(f, AVSValue(a.data(), n), ctx);
 
-  if (info.mode == Float16WrapMode::PreOnly || !result.IsClip())
+  if (GetBuiltinFloat16WrapInfo(f).mode == Float16WrapMode::PreOnly || !result.IsClip())
     return result;
   // back to 16 bit float: a 16 bit float input gave a 32 bit float result
   const VideoInfo& vi = result.AsClip()->GetVideoInfo();

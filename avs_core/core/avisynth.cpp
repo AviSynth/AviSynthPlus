@@ -1110,6 +1110,10 @@ private:
     AVSValue param_match;    // the value to compare against (only used when param_name is non-empty)
   };
   std::unordered_map<std::string, std::vector<PropEntry>> FilterPropMap;
+  const std::vector<PropEntry>* FindFilterProps(const Function* f, const std::vector<AVSValue>& args3,
+    std::vector<PropEntry>& captured_entries);
+  PClip FindPropPassthroughSource(const Function* f, const std::vector<AVSValue>& args3);
+  void InjectFilterProps(AVSValue& result, const PClip& passthrough_src, const std::vector<PropEntry>* entries);
 
   // Bitmap font cache: fonts are immutable after creation and shared by all filters of this environment.
   // Key: name (or BDF file name), size, bold.
@@ -5232,6 +5236,129 @@ static int FindUtf8BoolParam(const char* param_types)
   return -1;
 }
 
+// Capture call-time parameter values for filter-prop injection.
+// Must run before funcCtor (which moves args3) so we can read args3 here.
+// Using args3 (by now it is fully resolved) lets us match both positional and named call args.
+// For 99.9% of filters (not in FilterPropMap) this is just one fast O(1) map lookup.
+// Memo: f->param_types is the full function parameter signature.
+// captured_entries: storage for the entries that depend on the call; else the registered ones are returned.
+// The three functions are not in Invoke_: see AVS_NOINLINE.
+AVS_NOINLINE const std::vector<ScriptEnvironment::PropEntry>* ScriptEnvironment::FindFilterProps(const Function* f,
+  const std::vector<AVSValue>& args3, std::vector<PropEntry>& captured_entries)
+{
+  const std::vector<PropEntry>* prop_entries_to_inject = nullptr;
+  if (f->name != nullptr) {
+    const std::string fname_for_prop = NormalizeString(f->canon_name ? f->canon_name : f->name);
+    auto prop_it = FilterPropMap.find(fname_for_prop);
+    if (prop_it == FilterPropMap.end() && f->canon_name != nullptr)
+      prop_it = FilterPropMap.find(NormalizeString(f->name));
+    if (prop_it != FilterPropMap.end()) {
+      bool needs_capture = false;
+      for (const auto& e : prop_it->second)
+        if (!e.value.Defined() || !e.param_name.empty()) { needs_capture = true; break; }
+      if (needs_capture) {
+        // Scan f->param_types for a [name]type parameter, return its args3 index or -1.
+        // Works for both positional and named call args because args3 is fully resolved.
+        auto findParamIdx = [&](const char* pname) -> int {
+          int idx = 0;
+          for (const char* p = f->param_types; *p; ++p) {
+            if (*p == '*' || *p == '+') continue; // modifier, doesn't add a new slot
+            if (*p == '[') {
+              ++p;
+              const char* q = strchr(p, ']');
+              if (!q) break;
+              if (!_strnicmp(pname, p, q - p) && strlen(pname) == size_t(q - p))
+                return idx; // found: args3[idx] holds this param's value
+              p = q + 1;    // advance to type char, outer ++p moves past it
+            }
+            idx++;
+          }
+          return -1;
+        };
+        auto scalarMatch = [](const AVSValue& actual, const AVSValue& candidate) -> bool {
+          if (actual.IsString() && candidate.IsString())
+            return _stricmp(actual.AsString(), candidate.AsString()) == 0;
+          // bool and int are interchangeable: true==1, false==0
+          if ((actual.IsInt() || actual.IsBool()) && (candidate.IsInt() || candidate.IsBool())) {
+            int64_t a = actual.IsInt()    ? actual.AsLong()             : (actual.AsBool()    ? 1LL : 0LL);
+            int64_t c = candidate.IsInt() ? candidate.AsLong()          : (candidate.AsBool() ? 1LL : 0LL);
+            return a == c;
+          }
+          return (actual.IsFloat() && candidate.IsFloat() &&
+                  actual.AsFloat() == candidate.AsFloat());
+        };
+        captured_entries = prop_it->second; // copy to resolve
+        for (auto& entry : captured_entries) {
+          if (!entry.param_name.empty()) {
+            // Conditional: find formal param 'param_name' in args3 and compare to param_match.
+            // param_match may be a scalar or an alias array (any element satisfies).
+            // Works for positional and named call sites alike.
+            int idx = findParamIdx(entry.param_name.c_str());
+            if (idx < 0 || idx >= (int)args3.size() || !args3[idx].Defined()) {
+              entry.key.clear(); // param not in signature or not provided: skip
+            } else {
+              const AVSValue& actual = args3[idx];
+              bool matched = false;
+              if (entry.param_match.IsArray()) {
+                for (int j = 0; j < entry.param_match.ArraySize() && !matched; ++j)
+                  matched = scalarMatch(actual, entry.param_match[j]);
+              } else {
+                matched = scalarMatch(actual, entry.param_match);
+              }
+              if (!matched)
+                entry.key.clear(); // condition not met: skip
+            }
+          } else if (!entry.value.Defined()) {
+            // Unconditional capture: find formal param named entry.key in args3.
+            int idx = findParamIdx(entry.key.c_str());
+            if (idx >= 0 && idx < (int)args3.size() && args3[idx].Defined())
+              entry.value = args3[idx];
+            // Still undefined: param not found or not passed; skipped at injection
+          }
+        }
+        prop_entries_to_inject = &captured_entries;
+      } else {
+        prop_entries_to_inject = &(prop_it->second); // all entries have static values
+      }
+    }
+  }
+  return prop_entries_to_inject;
+}
+
+// Capture passthrough source clip before funcCtor moves args3.
+// Only set when the filter is registered in FilterPropPassthroughSet AND args3[0] is a clip.
+AVS_NOINLINE PClip ScriptEnvironment::FindPropPassthroughSource(const Function* f, const std::vector<AVSValue>& args3)
+{
+  PClip prop_passthrough_src;
+  if (f->name != nullptr) {
+    const std::string fname_pt = NormalizeString(f->canon_name ? f->canon_name : f->name);
+    bool in_set = FilterPropPassthroughSet.count(fname_pt) > 0;
+    if (!in_set && f->canon_name != nullptr)
+      in_set = FilterPropPassthroughSet.count(NormalizeString(f->name)) > 0;
+    if (in_set && !args3.empty() && args3[0].IsClip())
+      prop_passthrough_src = args3[0].AsClip();
+  }
+  return prop_passthrough_src;
+}
+
+// PropPassthrough: forward input frame properties for old filters that drop them.
+// Inserted before the SetFilterProp entries, so specific injections override inherited props.
+AVS_NOINLINE void ScriptEnvironment::InjectFilterProps(AVSValue& result, const PClip& passthrough_src,
+  const std::vector<PropEntry>* entries)
+{
+  if (passthrough_src)
+    result = new PropPassthrough(result.AsClip(), passthrough_src, threadEnv.get());
+  if (entries == nullptr)
+    return;
+  for (const auto& entry : *entries) {
+    if (entry.key.empty()) continue;        // conditional entry: param did not match
+    if (!entry.value.Defined()) continue;   // capture-from-param: no named arg matched
+    const char* saved_key = threadEnv->SaveString(entry.key.c_str());
+    AVSValue prop_args[4] = { result, AVSValue(saved_key), entry.value, AVSValue(entry.mode) };
+    result = SetProperty::Create(AVSValue(prop_args, 4), (void*)0, threadEnv.get());
+  }
+}
+
 bool ScriptEnvironment::Invoke_(AVSValue *result, const AVSValue& implicit_last,
   const char* name, const Function *f, const AVSValue& args, const char* const* arg_names,
   InternalEnvironment* env_thread, bool is_runtime, int script_utf8, bool* args_moved)
@@ -5650,9 +5777,11 @@ bool ScriptEnvironment::Invoke_(AVSValue *result, const AVSValue& implicit_last,
       *result = f->apply(funcArgs, f->user_data, (IScriptEnvironment*)((IScriptEnvironment_Avs25*)env_thread));
     else if (f->isPluginPreV11C)
       *result = f->apply(funcArgs, f->user_data, (IScriptEnvironment*)((IScriptEnvironment_AvsPreV11C*)env_thread));
+    else if (!NeedsFloat16Wrap(f, funcArgs))
+      *result = f->apply(std::move(funcArgs), f->user_data, env_thread);
     else {
       // built-in functions: 16 bit float clips through 32 bit float when the function has no 16 bit float code
-      *result = ApplyWithFloat16Wrap(f, std::move(funcArgs), env_thread,
+      *result = ApplyWithFloat16Wrap(f, funcArgs, env_thread,
         [](const Function* fn, AVSValue&& a, void* ctx) -> AVSValue {
           return fn->apply(std::move(a), fn->user_data, static_cast<InternalEnvironment*>(ctx));
         }, env_thread);
@@ -5707,100 +5836,10 @@ bool ScriptEnvironment::Invoke_(AVSValue *result, const AVSValue& implicit_last,
   }
   bool isSourceFilter = !foundClipArgument;
 
-  // Capture call-time parameter values for filter-prop injection.
-  // Must run before funcCtor (which moves args3) so we can read args3 here.
-  // Using args3 (by now it is fully resolved) lets us match both positional and named call args.
-  // For 99.9% of filters (not in FilterPropMap) this is just one fast O(1) map lookup.
-  // Memo: f->param_types is the full function parameter signature.
-  const std::vector<PropEntry>* prop_entries_to_inject = nullptr;
+  // Frame properties to inject and the source clip to take properties from: resolved before funcCtor, which moves args3
   std::vector<PropEntry> captured_entries;
-  if (f->name != nullptr) {
-    const std::string fname_for_prop = NormalizeString(f->canon_name ? f->canon_name : f->name);
-    auto prop_it = FilterPropMap.find(fname_for_prop);
-    if (prop_it == FilterPropMap.end() && f->canon_name != nullptr)
-      prop_it = FilterPropMap.find(NormalizeString(f->name));
-    if (prop_it != FilterPropMap.end()) {
-      bool needs_capture = false;
-      for (const auto& e : prop_it->second)
-        if (!e.value.Defined() || !e.param_name.empty()) { needs_capture = true; break; }
-      if (needs_capture) {
-        // Scan f->param_types for a [name]type parameter, return its args3 index or -1.
-        // Works for both positional and named call args because args3 is fully resolved.
-        auto findParamIdx = [&](const char* pname) -> int {
-          int idx = 0;
-          for (const char* p = f->param_types; *p; ++p) {
-            if (*p == '*' || *p == '+') continue; // modifier, doesn't add a new slot
-            if (*p == '[') {
-              ++p;
-              const char* q = strchr(p, ']');
-              if (!q) break;
-              if (!_strnicmp(pname, p, q - p) && strlen(pname) == size_t(q - p))
-                return idx; // found: args3[idx] holds this param's value
-              p = q + 1;    // advance to type char, outer ++p moves past it
-            }
-            idx++;
-          }
-          return -1;
-        };
-        auto scalarMatch = [](const AVSValue& actual, const AVSValue& candidate) -> bool {
-          if (actual.IsString() && candidate.IsString())
-            return _stricmp(actual.AsString(), candidate.AsString()) == 0;
-          // bool and int are interchangeable: true==1, false==0
-          if ((actual.IsInt() || actual.IsBool()) && (candidate.IsInt() || candidate.IsBool())) {
-            int64_t a = actual.IsInt()    ? actual.AsLong()             : (actual.AsBool()    ? 1LL : 0LL);
-            int64_t c = candidate.IsInt() ? candidate.AsLong()          : (candidate.AsBool() ? 1LL : 0LL);
-            return a == c;
-          }
-          return (actual.IsFloat() && candidate.IsFloat() &&
-                  actual.AsFloat() == candidate.AsFloat());
-        };
-        captured_entries = prop_it->second; // copy to resolve
-        for (auto& entry : captured_entries) {
-          if (!entry.param_name.empty()) {
-            // Conditional: find formal param 'param_name' in args3 and compare to param_match.
-            // param_match may be a scalar or an alias array (any element satisfies).
-            // Works for positional and named call sites alike.
-            int idx = findParamIdx(entry.param_name.c_str());
-            if (idx < 0 || idx >= (int)args3.size() || !args3[idx].Defined()) {
-              entry.key.clear(); // param not in signature or not provided: skip
-            } else {
-              const AVSValue& actual = args3[idx];
-              bool matched = false;
-              if (entry.param_match.IsArray()) {
-                for (int j = 0; j < entry.param_match.ArraySize() && !matched; ++j)
-                  matched = scalarMatch(actual, entry.param_match[j]);
-              } else {
-                matched = scalarMatch(actual, entry.param_match);
-              }
-              if (!matched)
-                entry.key.clear(); // condition not met: skip
-            }
-          } else if (!entry.value.Defined()) {
-            // Unconditional capture: find formal param named entry.key in args3.
-            int idx = findParamIdx(entry.key.c_str());
-            if (idx >= 0 && idx < (int)args3.size() && args3[idx].Defined())
-              entry.value = args3[idx];
-            // Still undefined: param not found or not passed; skipped at injection
-          }
-        }
-        prop_entries_to_inject = &captured_entries;
-      } else {
-        prop_entries_to_inject = &(prop_it->second); // all entries have static values
-      }
-    }
-  }
-
-  // Capture passthrough source clip before funcCtor moves args3.
-  // Only set when the filter is registered in FilterPropPassthroughSet AND args3[0] is a clip.
-  PClip prop_passthrough_src;
-  if (f->name != nullptr) {
-    const std::string fname_pt = NormalizeString(f->canon_name ? f->canon_name : f->name);
-    bool in_set = FilterPropPassthroughSet.count(fname_pt) > 0;
-    if (!in_set && f->canon_name != nullptr)
-      in_set = FilterPropPassthroughSet.count(NormalizeString(f->name)) > 0;
-    if (in_set && !args3.empty() && args3[0].IsClip())
-      prop_passthrough_src = args3[0].AsClip();
-  }
+  const std::vector<PropEntry>* prop_entries_to_inject = FindFilterProps(f, args3, captured_entries);
+  const PClip prop_passthrough_src = FindPropPassthroughSource(f, args3);
 
   auto call_env = f->isPluginAvs25 || f->isPluginPreV11C ? nullptr : threadEnv.get();
   auto call_env25 = f->isPluginAvs25 ? threadEnv.get()->GetEnv25() : nullptr;
@@ -5827,22 +5866,8 @@ bool ScriptEnvironment::Invoke_(AVSValue *result, const AVSValue& implicit_last,
 #ifdef _DEBUG
     _RPT1(0, "ScriptEnvironment::Invoke done funcCtor->InstantiateFilter %s\r\n", name);
 #endif
-    if ((*result).IsClip()) {
-      // PropPassthrough: forward input frame properties for old filters that drop them.
-      // Inserted before SetFilterProp entries so specific injections override inherited props.
-      if (prop_passthrough_src)
-        *result = new PropPassthrough((*result).AsClip(), prop_passthrough_src, threadEnv.get());
-      // property injection
-      if (prop_entries_to_inject != nullptr) {
-        for (const auto& entry : *prop_entries_to_inject) {
-          if (entry.key.empty()) continue;
-          if (!entry.value.Defined()) continue;
-          const char* saved_key = threadEnv->SaveString(entry.key.c_str());
-          AVSValue prop_args[4] = { *result, AVSValue(saved_key), entry.value, AVSValue(entry.mode) };
-          *result = SetProperty::Create(AVSValue(prop_args, 4), (void*)0, threadEnv.get());
-        }
-      }
-    }
+    if ((*result).IsClip())
+      InjectFilterProps(*result, prop_passthrough_src, prop_entries_to_inject);
   }
   else if (funcCtor->IsScriptFunction())
   {
@@ -5858,19 +5883,8 @@ bool ScriptEnvironment::Invoke_(AVSValue *result, const AVSValue& implicit_last,
 #ifdef _DEBUG
     _RPT1(0, "ScriptEnvironment::Invoke done funcCtor->InstantiateFilter %s\r\n", name);
 #endif
-    if ((*result).IsClip()) {
-      if (prop_passthrough_src)
-        *result = new PropPassthrough((*result).AsClip(), prop_passthrough_src, threadEnv.get());
-      if (prop_entries_to_inject != nullptr) {
-        for (const auto& entry : *prop_entries_to_inject) {
-          if (entry.key.empty()) continue;
-          if (!entry.value.Defined()) continue;
-          const char* saved_key = threadEnv->SaveString(entry.key.c_str());
-          AVSValue prop_args[4] = { *result, AVSValue(saved_key), entry.value, AVSValue(entry.mode) };
-          *result = SetProperty::Create(AVSValue(prop_args, 4), (void*)0, threadEnv.get());
-        }
-      }
-    }
+    if ((*result).IsClip())
+      InjectFilterProps(*result, prop_passthrough_src, prop_entries_to_inject);
   }
   else
   {
@@ -6012,21 +6026,8 @@ bool ScriptEnvironment::Invoke_(AVSValue *result, const AVSValue& implicit_last,
       // Auto-inject registered frame properties for this filter, outside !instantiated_clip_unaltered:
       // rules apply even when the filter returned a parameter clip unaltered.
       // PropPassthrough wraps first so specific SetFilterProp entries override inherited props.
-      if ((*result).IsClip()) {
-        if (prop_passthrough_src)
-          *result = new PropPassthrough((*result).AsClip(), prop_passthrough_src, threadEnv.get());
-        // prop_entries_to_inject was resolved before InstantiateFilter(); undefined entries are
-        // ones where capture-from-param failed (no matching named arg) and are skipped here.
-        if (prop_entries_to_inject != nullptr) {
-          for (const auto& entry : *prop_entries_to_inject) {
-            if (entry.key.empty()) continue;        // conditional entry: param did not match
-            if (!entry.value.Defined()) continue;   // capture-from-param: no named arg matched
-            const char* saved_key = threadEnv->SaveString(entry.key.c_str());
-            AVSValue prop_args[4] = { *result, AVSValue(saved_key), entry.value, AVSValue(entry.mode) };
-            *result = SetProperty::Create(AVSValue(prop_args, 4), (void*)0, threadEnv.get());
-          }
-        }
-      }
+      if ((*result).IsClip())
+        InjectFilterProps(*result, prop_passthrough_src, prop_entries_to_inject);
 
     } // if (fret.IsClip())
     else

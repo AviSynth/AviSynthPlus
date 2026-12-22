@@ -62,6 +62,14 @@
 
 #endif
 
+// For the rarely used parts of the functions that script calls nested into each other go through (Invoke_, the
+// expression evaluator): their locals must not be in the stack frame of every level.
+#if defined(_MSC_VER)
+#define AVS_NOINLINE __declspec(noinline)
+#else
+#define AVS_NOINLINE __attribute__((noinline))
+#endif
+
 // Float parameter: rejects NaN and Inf. An undefined parameter is fine, its default is used.
 // Script floats are double, so a value like 1e39 passes: what is too large depends on the use, it is checked there.
 static inline void check_float_param(const AVSValue& value, const char* filter, const char* name, IScriptEnvironment* env)

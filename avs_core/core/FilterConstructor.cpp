@@ -75,6 +75,47 @@ void ArgsTo32bit(AVSValue& args, bool deep)
     ValueToCompat32bitNoLargeArrays(const_cast<AVSValue&>(args[i]), deep);
 }
 
+// Plugins built for an older interface: 2.5, or a C plugin before V11.
+// Not in InstantiateFilter: script function calls nested into each other go through that, see AVS_NOINLINE.
+AVS_NOINLINE AVSValue FilterConstructor::InstantiateOldPluginFilter(AVSValue& funcArgs) const
+{
+  ArgsTo32bit(funcArgs, Func->isPluginPreV11C);
+  if (!Func->isPluginAvs25)
+    return Func->apply(std::move(funcArgs), Func->user_data, (IScriptEnvironment*)EnvPreV11C);
+
+  // pass back proper ScriptEnvironment, because a 2.5 plugin e.g. GRunT can back-Invoke ScriptClip
+  // funcArgs: copied, not moved, it is read below
+  AVSValue retval = Func->apply(funcArgs, Func->user_data, (IScriptEnvironment*)Env25);
+  // After instantiate a v2.5 "baked code" function,
+  // manually release Clips or else clip variables get stuck in memory on exit
+  if (funcArgs.IsArray())
+  {
+    for (int i = 0; i < funcArgs.ArraySize(); i++)
+    {
+      if (funcArgs[i].IsClip()) {
+        IClip* rawClip = (IClip*)(void*)funcArgs[i].AsClip(); // de-smart pointering
+        rawClip->Release();
+      }
+    }
+  }
+  // Problem: AVS 2.5 plugins have "baked code", their interface contains direct manipulation, refcount, free of AVSValue resources.
+  // So they do not know about array deep copy and deep free mechanism.
+  // Thus array sub-elements of the parameter AVSValue won't be freed up on exiting of such functions.
+  // Example: CtorArgs contains clip(s) with reference count N
+  // Upon creating funcArgs the "smart" array creation will copy the subarray as well.
+  // Because of the deep copy the reference count of these PClip values are increased by 1.
+  // Then funcArgs will be passed to the CPP 2.5 function which won't release the Array content, only destroys the
+  // 'holder' array-typed AVSValue, array elements will be untouched.
+  // So if there is a PClip parameters the Clip's reference count remains N+1, causing memory leak.
+  // This is why we have to release them manually, deferencing the Clip by one, instead of the plugin's code.
+  // If this reference count decrease is not done then env->DeleteScriptEnvironment will not free up everything.
+  // ScriptEnvironment destroy is freeing up variables as well.
+  // If a variable contains such a clip (e.g. "last"), it will fail to be released, because such Clip will not reached refcount==0.
+  // e.g. VirtualDub consecutively press "script reload"s. Memory will leak even 50-80Mbytes so after a while
+  // memory gets full.
+  return retval;
+}
+
 AVSValue FilterConstructor::InstantiateFilter(bool last_use) const
 {
   // funcArgs is passed to the function as an array.
@@ -84,50 +125,18 @@ AVSValue FilterConstructor::InstantiateFilter(bool last_use) const
     AVSValue::ArrayFromMoved(CtorArgs.data(), (int)CtorArgs.size()) :
     AVSValue(CtorArgs.data(), (int)CtorArgs.size());
   ScriptUtf8Scope script_utf8_scope(ScriptUtf8);
-  if (Func->isPluginAvs25 || Func->isPluginPreV11C)
-    ArgsTo32bit(funcArgs, Func->isPluginPreV11C);
 
-  // apply takes the arguments by value: moved in, not copied (a 2.5 plugin: copied, funcArgs is read below)
+  if (Func->isPluginAvs25 || Func->isPluginPreV11C)
+    return InstantiateOldPluginFilter(funcArgs);
+
   // built-in functions: 16 bit float clips through 32 bit float when the function has no 16 bit float code
   // (float16_wrap.h; plugins are not wrapped)
-  AVSValue retval = Func->isPluginAvs25 ?
-    Func->apply(funcArgs, Func->user_data, (IScriptEnvironment*)Env25) :
-    Func->isPluginPreV11C ?
-    Func->apply(std::move(funcArgs), Func->user_data, (IScriptEnvironment*)EnvPreV11C) :
-    ApplyWithFloat16Wrap(Func, std::move(funcArgs), Env,
+  if (NeedsFloat16Wrap(Func, funcArgs))
+    return ApplyWithFloat16Wrap(Func, funcArgs, Env,
       [](const Function* fn, AVSValue&& a, void* ctx) -> AVSValue {
         return fn->apply(std::move(a), fn->user_data, static_cast<IScriptEnvironment2*>(ctx));
       }, Env);
-  // pass back proper ScriptEnvironment, because a 2.5 plugin e.g. GRunT can back-Invoke ScriptClip
-  if (Func->isPluginAvs25)
-  {
-    // After instantiate a v2.5 "baked code" function,
-    // manually release Clips or else clip variables get stuck in memory on exit
-    if (funcArgs.IsArray())
-    {
-      for (int i = 0; i < funcArgs.ArraySize(); i++)
-      {
-        if (funcArgs[i].IsClip()) {
-          IClip* rawClip = (IClip*)(void*)funcArgs[i].AsClip(); // de-smart pointering
-          rawClip->Release();
-        }
-      }
-    }
-    // Problem: AVS 2.5 plugins have "baked code", their interface contains direct manipulation, refcount, free of AVSValue resources.
-    // So they do not know about array deep copy and deep free mechanism.
-    // Thus array sub-elements of the parameter AVSValue won't be freed up on exiting of such functions.
-    // Example: CtorArgs contains clip(s) with reference count N
-    // Upon creating funcArgs the "smart" array creation will copy the subarray as well.
-    // Because of the deep copy the reference count of these PClip values are increased by 1.
-    // Then funcArgs will be passed to the CPP 2.5 function which won't release the Array content, only destroys the
-    // 'holder' array-typed AVSValue, array elements will be untouched.
-    // So if there is a PClip parameters the Clip's reference count remains N+1, causing memory leak.
-    // This is why we have to release them manually, deferencing the Clip by one, instead of the plugin's code.
-    // If this reference count decrease is not done then env->DeleteScriptEnvironment will not free up everything.
-    // ScriptEnvironment destroy is freeing up variables as well.
-    // If a variable contains such a clip (e.g. "last"), it will fail to be released, because such Clip will not reached refcount==0.
-    // e.g. VirtualDub consecutively press "script reload"s. Memory will leak even 50-80Mbytes so after a while
-    // memory gets full.
-  }
-  return retval;
+
+  // apply takes the arguments by value: moved in, not copied
+  return Func->apply(std::move(funcArgs), Func->user_data, static_cast<IScriptEnvironment2*>(Env));
 }

@@ -32,6 +32,7 @@ public:
     bool scriptUtf8);
   // last_use: this constructor is not called again (script functions), CtorArgs are moved, not copied
   AVSValue InstantiateFilter(bool last_use = false) const;
+  AVSValue InstantiateOldPluginFilter(AVSValue& funcArgs) const; // called by InstantiateFilter
 
   const char* GetFilterName() const
   {
