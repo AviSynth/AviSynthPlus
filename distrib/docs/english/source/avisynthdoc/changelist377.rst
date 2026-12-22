@@ -218,6 +218,9 @@ Build environment, Interface
   The Release default is set before ``project()`` now, and CMake's default ``/EHsc`` is removed (the targets use
   ``/EHa``). The Visual Studio generator and GCC/Clang were not affected. The Release default of 3.7.5 never worked
   for MSVC; both existed since the CMake build has /EHa.
+- Fix: Clang on Linux: the build linked LLVM's libc++, though it was compiled with GCC's libstdc++; without the
+  ``libc++-dev`` package it failed with "cannot find -lc++". Now the library that Clang really uses is linked, also in
+  ``avisynth.pc``. macOS and llvm-mingw builds do not change. Existed since 3.7.3.
 - Interface version 15: 16 bit float (half precision) samples, the first step of Float16 support. Sample bits code 3
   (``CS_Sample_Bits_F16``), the formats ``CS_YUV444PH``, ``CS_YUV422PH``, ``CS_YUV420PH``, ``CS_YUV440PH``,
   ``CS_YUV411PH``, ``CS_YUV410PH``, ``CS_YH``, ``CS_RGBPH``, ``CS_RGBAPH``, ``CS_YUVA444PH`` ... ``CS_YUVA410PH``,

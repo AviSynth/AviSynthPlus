@@ -672,6 +672,12 @@ Build environment:
   has /EHsc, the targets add /EHa. The Visual Studio generator merges both into one project setting and hid it.
   /EHsc is removed from CMAKE_CXX_FLAGS after project() for MSVC-like compilers; all targets (core and plugins) keep
   /EHa only. Found with the CMake build of AVSMeter, which got the same two fixes.
+- Fix: Clang on Linux: CMake added "c++" (LLVM's libc++) to the linked libraries and to Libs.private of avisynth.pc for
+  every Clang, but on Linux Clang compiles with GCC's libstdc++ headers. Without the libc++-dev package the link failed:
+  "cannot find -lc++". CMake asks the headers now (__GLIBCXX__): "stdc++" for libstdc++, "c++" otherwise (macOS, BSD,
+  llvm-mingw, or -DCMAKE_CXX_FLAGS=-stdlib=libc++ on Linux). The link line and avisynth.pc of macOS and llvm-mingw
+  builds are the same as before. libc++-dev and libc++abi-dev are removed from the Raspberry Pi steps in posix.rst.
+  Existed since 3.7.3.
 - Fix: the build failed with a current macOS SDK (MacOSX 27.2, its libc++ includes fewer headers transitively):
   avs_core/core/cache.cpp called free and realloc (audio cache) without including <cstdlib>, it compiled only
   because other headers happened to bring it in. Found with a Windows-hosted cross build for macOS arm64

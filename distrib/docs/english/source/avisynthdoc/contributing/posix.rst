@@ -159,15 +159,17 @@ The prefix path is very important.
 
     # --- COMPLETE INSTALLATION CHECK ---
     # Check for the *specific* versioned compiler binary (e.g., clang-19)
-    # AND the necessary libraries.
-    if ! command -v "clang-$LLVM_MAJOR_VERSION" &> /dev/null || ! dpkg -s libc++-dev &> /dev/null || ! dpkg -s libc++abi-dev &> /dev/null; then
-      echo "LLVM compiler (clang-$LLVM_MAJOR_VERSION) or required libraries not found. Installing..."
+    if ! command -v "clang-$LLVM_MAJOR_VERSION" &> /dev/null; then
+      echo "LLVM compiler (clang-$LLVM_MAJOR_VERSION) not found. Installing..."
       sudo apt update
 
-      # Install the specific versioned compiler package and libraries.
+      # Install the specific versioned compiler package.
       # This fixes the problem where the generic 'llvm' package doesn't provide 'clang-19'.
-      sudo apt install -y "clang-$LLVM_MAJOR_VERSION" libc++-dev libc++abi-dev
+      sudo apt install -y "clang-$LLVM_MAJOR_VERSION"
     fi
+
+On Linux, Clang uses GCC's C++ library (libstdc++, from ``build-essential``). ``libc++-dev`` and ``libc++abi-dev`` were
+needed up to 3.7.6; now only for a build with ``-DCMAKE_CXX_FLAGS=-stdlib=libc++``.
 
 
 you can check the installed version and the prefix with

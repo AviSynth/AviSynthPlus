@@ -298,7 +298,22 @@ if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
         list(APPEND SYSLIB "stdc++fs")
     endif()
 elseif(NOT MSVC AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
-    list(APPEND SYSLIB "c++")
+    # Clang uses the C++ library of the platform: libc++ on macOS, the BSDs and llvm-mingw, GCC's libstdc++ on Linux
+    # (unless -stdlib=libc++ is given). Ask the headers. Compile only, nothing is linked or run.
+    include(CheckCXXSourceCompiles)
+    set(_AVS_SAVED_TRY_COMPILE_TARGET_TYPE "${CMAKE_TRY_COMPILE_TARGET_TYPE}")
+    set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
+    check_cxx_source_compiles("#include <cstddef>
+#ifndef __GLIBCXX__
+#error not libstdc++
+#endif
+int avs_check_libstdcxx() { return 0; }" AVS_CLANG_USES_LIBSTDCXX)
+    set(CMAKE_TRY_COMPILE_TARGET_TYPE "${_AVS_SAVED_TRY_COMPILE_TARGET_TYPE}")
+    if(AVS_CLANG_USES_LIBSTDCXX)
+        list(APPEND SYSLIB "stdc++")
+    else()
+        list(APPEND SYSLIB "c++")
+    endif()
 endif()
 
 target_link_libraries("AvsCore" ${SYSLIB})
