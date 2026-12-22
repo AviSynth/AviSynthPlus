@@ -422,6 +422,18 @@ characters in Avisynth *v2.56*) and can contain (English) letters, digits,
 and underscores (_), but no other characters. The name cannot start with a
 digit.
 
+.. _syntax_number_end:
+
+Since 3.7.7, a letter, ``_`` or a second decimal point directly after a number is an error::
+
+    60fps = 24   # error: '60fps' is not a valid number, and a name cannot start with a digit
+    a = 3.7.6    # error
+    a = 0xFF     # error, hexadecimal numbers are written as $FF
+
+Before, the number ended at the first character that did not fit, and the rest was taken as the next statement:
+``60fps = 24`` was the value 60, which is not used, then ``fps = 24``. Separated by a space these are still two
+statements, valid in one line: ``60 fps = 24``, ``a = 1 b = 2``.
+
 You may use characters from your language system codepage (locale) in strings
 and file names (ANSI 8 bit, utf8, but not a 16 bit Unicode). For UTF-8 scripts see
 :ref:`script encoding <syntax-script-encoding>`.

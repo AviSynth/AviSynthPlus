@@ -89,6 +89,7 @@ private:
   void SkipWhitespace();
   void SkipNewline();
   void GetNumber();
+  void CheckNumberEnd() const;
   void AssertType(char expected_type) const;
   void SetToOperator(int o);
 

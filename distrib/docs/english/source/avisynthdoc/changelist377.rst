@@ -289,6 +289,10 @@ the output of the different CPU paths, then analysed and fixed with AI tools. So
 
 Bugs in normal use
 ^^^^^^^^^^^^^^^^^^
+- Fix: script parser: a name that starts with a digit gave no error, ``60fps = 24`` set a variable ``fps``. A letter,
+  ``_`` or a second decimal point directly after a number is an error now: ``'60fps' is not a valid number, and a name
+  cannot start with a digit``. ``60 fps=24`` and ``a=1 b=2`` in one line remain valid. See
+  :ref:`Variables <syntax_number_end>`. Existed since classic AviSynth.
 - Fix: :doc:`BlackmanResize <corefilters/resize>`: ``keep_center`` and ``placement`` were read from the wrong
   argument slots and had no effect (``keep_center`` was always true, ``placement`` always "auto").
   Existed since 3.7.4.

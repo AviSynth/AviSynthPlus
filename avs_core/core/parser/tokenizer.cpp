@@ -42,6 +42,7 @@
 #include <avs/posix.h>
 #endif
 
+#include <algorithm>
 #include <cfloat>
 #include <climits>
 #include <cstdlib>
@@ -269,6 +270,7 @@ void Tokenizer::NextToken() {
         type = 'i';
         integer = (int)longlong;
       }
+      CheckNumberEnd();
     }
     break;
 
@@ -416,6 +418,22 @@ void Tokenizer::GetNumber()
     type = 'i';
     integer = (int)longlong;
   }
+  CheckNumberEnd();
+}
+
+// Statements need no separator: in "60fps=24" the 60 would be a statement of its own (its value is dropped), followed by
+// "fps=24". "3.7.6" would be 3.7 and .6. Written without a space it is a typo. "60 fps=24" and "a=1 b=2" remain valid.
+void Tokenizer::CheckNumberEnd() const
+{
+  if (!isAlphaUnderscore(*pc) && !(*pc == '.' && isAsciiDigit(pc[1])))
+    return;
+  const char* end = pc;
+  while (isAlphaNumUnderscore(*end) || (*end == '.' && isAsciiDigit(end[1])))
+    end++;
+  const std::string text(token_start, std::min<size_t>(end - token_start, 60));
+  if (*pc == '.')
+    env->ThrowError("'%s' is not a valid number", text.c_str());
+  env->ThrowError("'%s' is not a valid number, and a name cannot start with a digit", text.c_str());
 }
 
 

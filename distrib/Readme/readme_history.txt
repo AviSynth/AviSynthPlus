@@ -26,6 +26,7 @@ All changes since r5173, in short (details: "3.7.7 development" below):
 - Planar YUV <-> RGB conversions, aarch64: NEON code instead of the compiler-vectorized C, the same output. Raspberry Pi 5,
   1080p: 8 bit 187 -> 359 fps, 10 bit 172 -> 354 fps.
 - Script parser: 58 function calls nested into each other overflowed the 1 MB stack on x64 (error or crash).
+- Script parser: 60fps=24 is an error, it silently set a variable "fps".
 
 20261220 3.7.6.r5173 (pre 3.7.7)
 --------------------------------
@@ -1759,6 +1760,14 @@ Bugfixes, crash or hang on unusual parameters or input:
   Existed since classic AviSynth.
 - Fix: ChangeFPS(0) (numerator 0) crashed with an integer division by zero (linear=true, the default); now an
   error, as a 0 denominator. Existed since classic AviSynth.
+- Fix: script parser: a name that starts with a digit gave no error: "60fps = 24" set a variable "fps" (seen in a
+  script on doom9, p=2050290: "60fps=MBlockFps(...)", then "Prefetch" did not get that clip). The number ended
+  at the first character that did not fit, and statements need no separator, so 60 was a statement of its own (its
+  value is dropped) and "fps = 24" the next one. The same with "a=3.7.6" (3.7, then .6), "a=1b=2", "$FF_a=3".
+  Now a letter, "_" or a second decimal point directly after a number is an error:
+    '60fps' is not a valid number, and a name cannot start with a digit
+  "60 fps=24" and "a=1 b=2" in one line remain valid. "0xFF", "100L", "1.5f" were errors already ("I don't know what
+  'xFF' means"), the message is clearer now. Existed since classic AviSynth.
 - Fix: script parser: stack overflow on many function calls nested into each other, f(g(h(...))). Every nested call
   kept two arrays of 1024 elements on the stack (8 KB on x86, 16 KB on x64), nested array indexes one. With a 1 MB
   stack the limit was 118 calls in classic AviSynth 2.6 (x86, a "stack overflow" script error) and 57 on x64, where
