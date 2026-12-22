@@ -12,6 +12,11 @@ https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/changelist377.html
 2026xxxx 3.7.6.r51XX (pre 3.7.7)
 --------------------------------
 All changes since r5173, in short (details: "3.7.7 development" below):
+- Frame cache: cycles longer than 64 frames (play loops, bookmarks, scrubbing) reserve the memory of the whole
+  cycle, all reservations together within half of SetMemoryMax. The range played again from the start, each time
+  further, filled the 4 GB again from the 30 s round on (flossy_cake, doom9 p=2053630: play to 10, 15, ..., 40 s):
+  the 720p cache right after the source caught up with it and took 3.5 GB, the same speed. Now 0.5 GB (3.7.5
+  452 MB).
 - Script parser: 58 function calls nested into each other overflowed the 1 MB stack on x64 (error or crash).
 
 20261220 3.7.6.r5173 (pre 3.7.7)
@@ -563,6 +568,15 @@ Additions, changes:
     without any hit after the range outgrew it. Now 600-950 MB (3.7.5 490 MB). A 400-frame loop played over
     and over is still cached from its 4th round, the cache test cases (#270, #379, bookmarks, read-ahead,
     scrub, Prefetch, ScriptClip branches) are unchanged; random seeking (150 jumps of 1-30 s) the same.
+    Played a few rounds further (to 30, 35, 40 s, doom9 p=2053630) a cache with small frames catches up with the
+    range all the same: the 720p cache right after ColorBarsHD+Subtitle grew to 1200 slots, 3.5 GB of the 4 GB
+    limit, with hits but at the same speed (its frames are the cheapest to make again; the six resizes above it
+    run anyway). So a cycle longer than 64 frames is started only if the cache can reserve the memory of all of it,
+    and all reservations together may take half of SetMemoryMax: 0.5 GB to the end (3.7.5 452 MB). Two branches,
+    each with a cache that could afford the cycle, cannot take a half each, and do not stop half-way with two loops
+    that are never hit. A loop whose end is moved out a few frames each time stops at the half as well. Up to 64
+    frames is a working window (temporal radius, read-ahead of a player, Prefetch): it may take the whole limit, as
+    8K frames need it.
   - A hit in a slot added by that unproven growth proves the slot: frames that come back only once, but always at
     the same short distance, are kept. Example: two filters reading the same source a few frames apart, like
     TDecimate's read-ahead and a ChangeFPS in another ScriptClip branch.

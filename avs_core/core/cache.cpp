@@ -292,12 +292,12 @@ PVideoFrame __stdcall AvsCache::GetFrame(int n, IScriptEnvironment* env_)
 
   // growth suppression for the caches below: the lookup turns it on when this cache grows for the frame
   bool suppress = env->GetSupressCaching();
-  // frames of this size within the whole SetMemoryMax budget: growth for a longer cycle buys no hits.
+  // The SetMemoryMax budget: growth for a cycle that cannot fit buys no hits.
   // Not the free headroom: that is taken by other caches, which give way under pressure, and it
   // would make the decision depend on the memory state it changes. (Subtracting the other caches'
   // working sets was tried: the frames in flight count as working set and starve the budget.)
   // Evaluated by the lookup only when a growth is decided, see LruBudget.
-  const LruBudget budget{ &device->memory_max, g_pressure_mark, _pimpl->frame_bytes.load(std::memory_order_relaxed) };
+  const LruBudget budget{ &device->memory_max, &device->long_cycles, g_pressure_mark, _pimpl->frame_bytes.load(std::memory_order_relaxed) };
   // fill result in lookup before releasing cache handle lock
   const LruLookupResult LruLookupRes = _pimpl->VideoCache->lookup(n, &cache_handle, true, result, &suppress, &budget);
   if (suppress)

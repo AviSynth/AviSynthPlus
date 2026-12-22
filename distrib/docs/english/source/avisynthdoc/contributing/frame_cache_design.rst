@@ -281,6 +281,54 @@ Tried first, against the full matrix:
 Results: the replay case 600-950 MB, every matrix case equal to the rule before (source requests), a
 400-frame loop cached from the 4th round, monkey seeking (150 random jumps) equal or a little better.
 
+3.7.7, part 4: half of the memory limit (December 2026)
+-------------------------------------------------------
+
+flossy_cake (doom9 p=2053630) played the same range a few rounds further: to 10, 15, 20, 25, 30, 35, 40 s, back
+to the start each time. From the 30 s round memory went to 4 GB again (r5173; 3.7.5 452 MB). This time it was
+cache 8, the 1288x720 output of ``Subtitle`` right after ``ColorBarsHD`` (2.8 MB frames), not the 1080p one:
+
+- The catching-up rule held it back for three rounds. Then its unproven growth (32 slots at a time, reset by the
+  hits it got) outgrew the 150 frames each round added, so its gap shrank and it was proven: 644 slots after
+  the 30 s round, 1206 at the end, 3.5 GB.
+- It got hits (907 in the 40 s round), but each saves only ColorBarsHD + Subtitle; the six resizes above it
+  run anyway: 18-19 ms per frame with 0.5 GB or 3.9 GB.
+- The 1080p caches could not afford the range (6.2 MB frames), the 720p one could: the cache with the smallest
+  frames affords the longest cycle, and that is usually the one nearest the source, the cheapest to recompute.
+
+Tried first: a proof also needs the slots added since the key's previous ghost hit to have brought it closer
+(gap + grown/2 <= last_gap + tolerance). No change: within one round the cache really did catch up.
+
+Steps on the way, each one tested with more patterns (``helper/cache_harness/abuse``):
+
+1. **Half of the limit for each cache.** Shares 1/2, 1/4, 1/8 gave 499, 504, 427 MB on the replay case. But two
+   branches, each with a cache that could afford the cycle, take a half each: two sources, each brought to 4K and
+   stacked, a 600-frame loop: 4.1 GB.
+2. **Also a ceiling for all frames together:** grow only while ``Device::memory_used`` plus one frame is within the
+   half. Passed the matrix, and was wrong in four ways:
+
+   - ``memory_used`` has the frames in flight in it: gispos's loop at 1 GB stopped half-way and was never cached
+     (3.3 -> 9.4 ms per frame). 8K at 2 GB with read-ahead: 21-26 s -> not finished in 100 s, 3 of 3 runs.
+   - It has the free buffers in it, which go back only under pressure: after a long scrub no loop was ever cached
+     again.
+   - One frame at a time does not ask whether the rest fits: both branches stopped half-way, 515 MB without a hit.
+   - A gap of up to 16 slots was exempt at any capacity: a loop whose end moves out a few frames each time went up
+     to the whole limit, slot by slot.
+3. **A reservation for every cycle over 16 frames.** Fixed these, but at 8K and 2 GB a player's read-ahead (28) with
+   Prefetch(8) needs 40-50 frames, more than the half: 86 s, 92 s, over 100 s.
+
+The rule now (``LruCache::Affordable``):
+
+- **Up to WINDOW_SLOTS (64): a working window**, frames needed at about the same time (temporal radius, read-ahead,
+  Prefetch). As before part 4: up to the frames that the whole limit holds, and always 16 slots more than now.
+- **Longer: a cycle.** The cache reserves the bytes of the whole cycle in ``Device::long_cycles``. All reservations
+  together may take ``1 / LONG_CYCLE_SHARE`` (half) of the limit; a cycle that does not fit beside the others is not
+  started. A closed shrink window sets the reservation to what the cache really holds, so a cycle given up does not
+  block the others.
+
+The counter is written only when a growth is decided, not on every request. It does not depend on the frames in
+flight or on what is free, so the decision does not feed back on the memory state (see the design rules below).
+
 Tried and dropped
 -----------------
 
@@ -300,7 +348,7 @@ Tried and dropped
       - 2026-12-08
       - 8K 4 GB 17 s -> 71 s
       - Feedback: the headroom depends on the state the decision creates.
-    * - Half of the limit as the budget
+    * - Half of the limit as the budget of every cycle (part 4 has it for the long ones only)
       - 2026-12-08
       - gispos 1 GB 3.3 ms -> 12.6 ms
       - Arbitrary, and too small for a loop that does fit.
@@ -326,6 +374,14 @@ Tried and dropped
       - night run, 2026-12-08
       - 2 GB read-ahead 22 s -> 85 s; gispos 8000 MB 3.8 ms -> 3.5 ms
       - The frames in flight show up as working set and starve the budget.
+    * - Slots above the 64-frame window are not kept by the shrink floor: a loop left behind gives its slots and its
+        reservation back
+      - 2026-12-22
+      - A longer loop elsewhere: child calls per round 3000 -> 1500, the same speed. Peak of a loop whose end moves
+        out 513 -> 960 MB (limit 1024 MB), a loop after another one 402 -> 730 MB. Bookmarks after a long play: one
+        more slow round.
+      - The slots are given back, their buffers are not: they stay allocated until memory pressure, and frames of
+        another size cannot use them. Would need the buffers freed at the shrink first.
 
 Design rules learned
 --------------------
@@ -348,6 +404,16 @@ Design rules learned
 Known residual and open ideas
 -----------------------------
 
+- **The cost of a frame is not known.** A replayed range whose small source frames fit the half is cached there, up to
+  half of the limit, although each hit saves only the cheapest step (3.7.5: not cached, a tenth of the memory, about
+  the same speed). Timing the child call and growing only where it pays was considered and not tried: the cost
+  belongs to the frame, not to the clip. In a ScriptClip that switches branches (a filter chain for 5 s out of every
+  60 s, doom9 p=2053179) the frames before the switch say nothing about the ones after it, and a cache judged cheap
+  by them would not hold the expensive part. Such a mistake costs speed without a bound; the memory is bounded by
+  the half.
+- **A loop that needs more than half of the limit is not cached,** also where it would fit (600 frames of 1080p YV24 at
+  4 GB).
+- **Freed frames stay in the process** until memory pressure: the host's memory shows the peak.
 - **gispos at SetMemoryMax(8000):** 3.8-3.95 ms per frame at 8.0 GB, against 2.95 ms at 6.6 GB with the 85%
   mark (and 12 ms on the old build). The RGB32 display cache (800 x 8.3 MB) and the 1080p cache (800 x 3.1 MB)
   each fit the limit, but not together, and one slot per frame changes hands. There are no recomputes, only

@@ -128,9 +128,14 @@ many frames a temporal filter or a player will need again.
 |                   | source a few frames apart (TDecimate and a ChangeFPS in another ScriptClip       |
 |                   | branch) keep their frames.                                                       |
 +-------------------+----------------------------------------------------------------------------------+
-| Budget            | A cycle is chased only if it fits under SetMemoryMax with frames of that size:   |
-|                   | a loop that cannot fit would never be hit, its slots would only push the other   |
-|                   | caches out.                                                                      |
+| Budget            | A cycle is chased only if it can fit: a loop that does not fit is never hit, its |
+|                   | slots would only push the other caches out. Cycles longer than 64 frames (play   |
+|                   | loops, bookmarks, scrubbing) reserve the memory of the whole cycle, and all      |
+|                   | reservations together may take half of SetMemoryMax. Half, because the cache     |
+|                   | with the smallest frames can afford the longest cycle, and it is usually the one |
+|                   | nearest the source, whose frames are the cheapest to make again. Up to 64 frames |
+|                   | (a temporal radius, the read-ahead of a player, Prefetch) a cache may take as    |
+|                   | much as the whole limit.                                                         |
 +-------------------+----------------------------------------------------------------------------------+
 | Shrink            | When for a while all hits come from the front of the cache, up to a quarter of   |
 |                   | the slots is given back; a cache without any hit goes down to 0. A cache never   |

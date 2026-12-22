@@ -26,6 +26,9 @@ public:
     // Own cache line: every frame allocation and free writes it, from every thread. memory_max (read by the
     // caches and GetNewFrame) and the other members are kept off that line.
     alignas(64) std::atomic<uint64_t> memory_used;
+    // Bytes reserved by the caches for long cycles, see LruCache. Written only when a cache decides on a growth
+    // or closes a shrink window.
+    alignas(64) std::atomic<uint64_t> long_cycles;
 
     alignas(64) int  free_thresh;
 
@@ -36,6 +39,7 @@ public:
       device_index(index),
       memory_max(0),
       memory_used(0),
+      long_cycles(0),
       free_thresh(0)
     { }
 

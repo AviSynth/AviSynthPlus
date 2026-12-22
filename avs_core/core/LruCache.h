@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <limits>
 #include <cstdint>
+#include <atomic>
 #include "ObjectPool.h"
 #include "SimpleLruCache.h"
 #include "InternalEnvironment.h"
@@ -52,9 +53,10 @@ enum LruLookupResult
 //       no previous ghost hit, so a short cycle is proven at its first repeat.
 //     A proof resets 'unproven', so growth can go on until the whole cycle fits. A range played again
 //     from the same start, each time further (play to 10 s, seek to the start, play to 15 s, ...,
-//     doom9 p=2053614), outruns the cache: the gap grows and stays far above the capacity, no proof,
-//     the cache stops after UNPROVEN_GROWTH slots. Before, any second ghost hit was a proof, and one
-//     cache grew to the whole SetMemoryMax budget for it.
+//     doom9 p=2053614), first outruns the cache: the gap grows and stays far above the capacity, no
+//     proof. Before, any second ghost hit was a proof. A few rounds later a cache with small frames
+//     catches up with it all the same (its unproven growth is faster than the range grows); what
+//     stops it there is the half limit below.
 //   - A hit in a slot that unproven growth added proves that slot (and the ones before it): keys
 //     that come back once, but always at the same short distance, are served from it. Example:
 //     two filters reading the same source a few frames apart, like TDecimate's read-ahead and a
@@ -64,14 +66,24 @@ enum LruLookupResult
 //     (#270): their added slots are never hit. Before, a per-key threshold had to choose between
 //     these and the bookmark case (ghosted > 0: unbounded growth in #270/#379; ghosted > 1 (3.7.6):
 //     bookmarks never cached, keys reused once at a constant distance never cached either).
-//   - Only a cycle that can fit under the memory limit is chased. A ghost hit tells the capacity
-//     the key would have needed, its LRU stack distance: the capacity when it was evicted plus the
-//     misses since (each one a newer key). Evictions by a shrink do not count, so memory pressure
-//     cannot make a cycle look longer. If that capacity is more than the frames of this size within
-//     the whole SetMemoryMax budget (the caller's LruBudget), the cache does not grow: in an LRU cache a cycle longer than the capacity hits nothing, and the slots added only
-//     push the other caches out (an 800-frame GUI play loop on HD frames: the HD caches stay, the
-//     loop is cached where its frames are small enough to fit). Cycles up to SOFT_LIMIT_SLOTS
-//     always grow (temporal windows), so SetMemoryMax stays a soft limit.
+//   - Only a cycle that can fit is chased: in an LRU cache a cycle longer than the capacity hits nothing, and
+//     the slots added only push the other caches out. A ghost hit tells the capacity the key would have
+//     needed, its LRU stack distance: the capacity when it was evicted plus the misses since (each one a
+//     newer key). Evictions by a shrink do not count, so memory pressure cannot make a cycle look longer.
+//     - up to WINDOW_SLOTS: a working window, frames needed at about the same time (temporal radius, a
+//       player's read-ahead: 28 frames in MPC-HC, Prefetch: 2 * threads). The cache may grow as far as the
+//       whole limit holds frames of its size (LruBudget::slots), and always by a few slots
+//       (SOFT_LIMIT_SLOTS), so SetMemoryMax stays a soft limit: with 8K frames the window alone can be more.
+//     - longer: a play loop, bookmarks, scrubbing. The cache reserves the memory of the whole cycle
+//       (Device::long_cycles); all reservations together may take 1/LONG_CYCLE_SHARE of the limit. A cycle
+//       that does not fit beside the others is not started.
+//     Why half: the cache with the smallest frames can afford the longest cycle, and that is usually the one
+//     nearest the source, whose frames are the cheapest to make again (play to 10, 15, ..., 40 s, each time
+//     from the start, doom9 p=2053630: 3.5 GB of the 4 GB limit for a 720p ColorBarsHD+Subtitle below six
+//     resizes, the same speed). Why together: two branches, each with a cache that could afford the cycle,
+//     must not take a half each. Why a reservation: with a check of the memory in use, slot by slot, both
+//     stop half-way and hit nothing; and the memory in use has the frames in flight and the free buffers in
+//     it, once over the half no loop would be cached any more.
 //
 // Shrink
 //   Over a window of max(SHRINK_WINDOW_MIN, 4 * capacity) misses the deepest hit position is
@@ -113,15 +125,19 @@ enum LruLookupResult
 // that cache line (QTGMC, 320x200, Prefetch(100): 3-4% slower).
 struct LruBudget
 {
-  const uint64_t* limit_bytes; // Device::memory_max
-  double mark;                 // share of it (AvsCache::PressureMark)
-  size_t frame_bytes;          // 0: not known yet
+  const uint64_t* limit_bytes;        // Device::memory_max
+  std::atomic<uint64_t>* long_cycles; // Device::long_cycles
+  double mark;                        // share of the limit (AvsCache::PressureMark)
+  size_t frame_bytes;                 // 0: not known yet
+
+  uint64_t bytes() const
+  {
+    return (uint64_t)((double)*limit_bytes * mark);
+  }
 
   size_t slots() const
   {
-    if (frame_bytes == 0)
-      return std::numeric_limits<size_t>::max();
-    return (size_t)((uint64_t)((double)*limit_bytes * mark) / frame_bytes);
+    return (size_t)(bytes() / frame_bytes);
   }
 };
 
@@ -196,6 +212,8 @@ private:
   static constexpr size_t SHRINK_WINDOW_MIN = 64;
   static constexpr size_t SHRINK_SLACK = 8;
   static constexpr size_t SOFT_LIMIT_SLOTS = 16;
+  static constexpr size_t WINDOW_SLOTS = 64;     // cycles up to this are working windows, longer ones need a reservation
+  static constexpr size_t LONG_CYCLE_SHARE = 2;  // all reservations together: 1/LONG_CYCLE_SHARE of the memory limit
 
   CacheMode mode;
   CacheType MainCache;
@@ -213,6 +231,8 @@ private:
   size_t last_window_max_depth = 0; // the same for the previous window
   size_t proven_depth = 0;      // deepest hit position + 1 ever: a shrink keeps these slots while the cache is in use
   size_t miss_seq = 0;          // misses so far (stored or not): each one a key newer than the others
+  std::atomic<uint64_t>* reserve_total = nullptr; // Device::long_cycles, once this cache has reserved
+  uint64_t reserved = 0;        // this cache's part of it, in bytes
 
 #ifdef AVS_CACHE_EXPERIMENT
 public:
@@ -253,9 +273,35 @@ private:
     }
   }
 
+  void Reserve(uint64_t bytes)
+  {
+    if (reserve_total != nullptr && bytes != reserved) {
+      reserve_total->fetch_add(bytes - reserved, std::memory_order_relaxed); // less than before: wraps around, a subtraction
+      reserved = bytes;
+    }
+  }
+
+  // Is the growth for a cycle that needs 'needed' slots worth it? See the class comment.
+  // Two caches deciding at the same moment may both pass: the limit is soft, no lock for it.
+  bool Affordable(size_t needed, const LruBudget* budget)
+  {
+    if (needed <= SOFT_LIMIT_SLOTS || budget == nullptr || budget->frame_bytes == 0)
+      return true;
+    const size_t cap = MainCache.capacity();
+    if (needed <= WINDOW_SLOTS)
+      return needed <= std::max(budget->slots(), cap + SOFT_LIMIT_SLOTS);
+    const uint64_t bytes = (uint64_t)std::max(needed, cap + 1) * budget->frame_bytes;
+    const uint64_t others = budget->long_cycles->load(std::memory_order_relaxed) - reserved;
+    if (others + bytes > budget->bytes() / LONG_CYCLE_SHARE)
+      return false;
+    reserve_total = budget->long_cycles;
+    Reserve(bytes);
+    return true;
+  }
+
   // Called at the start of every non-suppressed lookup, under 'mutex'.
   // Closes the shrink window when it is full, see the class comment.
-  void ShrinkTick()
+  void ShrinkTick(const LruBudget* budget)
   {
     const size_t cap = MainCache.capacity();
     if (window_misses < std::max<size_t>(SHRINK_WINDOW_MIN, cap * 4))
@@ -273,6 +319,11 @@ private:
         stat_shrinks++;
 #endif
       }
+    }
+    // the reservation follows what the cache really holds: a cycle given up does not block the others
+    if (reserved != 0 && budget != nullptr) {
+      const size_t held = MainCache.capacity();
+      Reserve(held > WINDOW_SLOTS ? (uint64_t)held * budget->frame_bytes : 0);
     }
     window_misses = 0;
     last_window_max_depth = window_max_depth;
@@ -315,6 +366,11 @@ public:
     mode(mode),
     MainCache(capacity, &MainEvictEvent, reinterpret_cast<void*>(this))
   {
+  }
+
+  ~LruCache()
+  {
+    Reserve(0);
   }
 
   size_type size() const
@@ -360,7 +416,7 @@ public:
     MainCache.set_limits(min, max);
   }
 
-  // budget: the memory limit in frames of this cache's size (nullptr: not known, no limit)
+  // budget: the memory limit and the reservations of the device (nullptr: no limit)
   LruLookupResult lookup(const K& key, handle *hndl, bool block_for_completion, V& foundItem, bool* suppressCaching = nullptr,
     const LruBudget* budget = nullptr)
   {
@@ -371,7 +427,7 @@ public:
     std::unique_lock<std::mutex> global_lock(mutex);
 
     if (!suppress)
-      ShrinkTick();
+      ShrinkTick(budget);
 
     bool found;
     size_t hit_pos = 0;
@@ -463,10 +519,7 @@ public:
            (cap > 0 && gap <= 2 * cap)))                                                              // close
           unproven = 0;
         g->last_gap = gap;
-        // a cycle that cannot fit under the memory limit is not chased (soft limit: short ones always)
-        const size_t budget_slots = budget != nullptr ? budget->slots() : std::numeric_limits<size_t>::max();
-        const bool affordable = needed <= std::max(budget_slots, MainCache.capacity() + SOFT_LIMIT_SLOTS);
-        if (mode != CACHE_NO_RESIZE && affordable)
+        if (mode != CACHE_NO_RESIZE && Affordable(needed, budget))
         {
           if (unproven < UNPROVEN_GROWTH)
           {
