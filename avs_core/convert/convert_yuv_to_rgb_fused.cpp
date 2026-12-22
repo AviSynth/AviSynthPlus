@@ -62,6 +62,7 @@
 #include <avs/alignment.h>
 #include <algorithm>
 #include <cstring>
+#include <vector>
 
 #ifdef INTEL_INTRINSICS
 #include <xmmintrin.h>
@@ -687,24 +688,24 @@ void ConvertYUVToPackedRGBFused::ProcessStrip(int field, int y0, int y1, const B
       if (needV) {
         BYTE* out = p == 0 ? u444 : v444;
         const int taps = pv->filter_size_real;
-        const pixel_t* rowp[64];
+        std::vector<const pixel_t*> rowp(taps); // no fixed limit: lanczos, blackman, sinc go up to 200-300 taps
         for (int y = y0; y < y1; y++) {
           const int off = pv->pixel_offset[y];
-          for (int k = 0; k < taps && k < 64; k++) {
+          for (int k = 0; k < taps; k++) {
             const int r = std::min(off + k, r1 - 1); // a row past the end has a zero coefficient
             rowp[k] = reinterpret_cast<const pixel_t*>(hrow0 + (size_t)hpitch * (r - r0));
           }
           pixel_t* d = reinterpret_cast<pixel_t*>(out + (size_t)(y - y0) * buf_pitch);
           const short* coeff = pv->pixel_coefficient + (size_t)y * pv->filter_size;
 #ifdef INTEL_INTRINSICS
-          if ((cpu & CPUF_AVX2) && taps <= 64) {
-            if (lessthan16bit) fused_resize_v_row_avx2<pixel_t, true>(d, rowp, coeff, taps, width, limit);
-            else fused_resize_v_row_avx2<pixel_t, false>(d, rowp, coeff, taps, width, limit);
+          if (cpu & CPUF_AVX2) {
+            if (lessthan16bit) fused_resize_v_row_avx2<pixel_t, true>(d, rowp.data(), coeff, taps, width, limit);
+            else fused_resize_v_row_avx2<pixel_t, false>(d, rowp.data(), coeff, taps, width, limit);
             continue;
           }
 #endif
-          if (lessthan16bit) fused_resize_v_row_c<pixel_t, true>(d, rowp, coeff, taps, width, limit);
-          else fused_resize_v_row_c<pixel_t, false>(d, rowp, coeff, taps, width, limit);
+          if (lessthan16bit) fused_resize_v_row_c<pixel_t, true>(d, rowp.data(), coeff, taps, width, limit);
+          else fused_resize_v_row_c<pixel_t, false>(d, rowp.data(), coeff, taps, width, limit);
         }
         uv444[p] = out;
         uv444_pitch = buf_pitch;
