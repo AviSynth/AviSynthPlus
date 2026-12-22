@@ -419,6 +419,8 @@ Bugs in normal use
   to 8-16 bit: the output range scaling depended on uninitialized memory, giving full or limited range
   scaling at random (e.g. 10 bit full range 910 instead of 913), different from run to run.
   Existed since 3.7.6.
+- Fix: ConvertToY with ``bits``, and ConvertToY8: the bit depth of a Y or YUY2 source was not changed, e.g.
+  ``ConvertToY(bits=16)`` on a Y10 clip gave Y10. Existed since 3.7.6.
 - Fix: ConvertToXXXX with ``interlaced=true``, 4:2:0 or 4:1:0 involved: heights which do not give an integral number
   of chroma rows per field (e.g. 720x486 to 4:2:0) were accepted, and the last chroma row was read from outside the
   source frame. Now an error: height must be mod4, or mod8 if 4:1:0 is involved; see

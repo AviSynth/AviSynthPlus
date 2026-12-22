@@ -28,6 +28,7 @@ All changes since r5173, in short (details: "3.7.7 development" below):
 - Script parser: 58 function calls nested into each other overflowed the 1 MB stack on x64 (error or crash).
 - Script parser: 60fps=24 is an error, it silently set a variable "fps".
 - ConvertFPS(0.01, zone=0): endless loop, now an error.
+- ConvertToY(bits=16), ConvertToY8 from Y or YUY2: bit depth was not changed.
 
 20261220 3.7.6.r5173 (pre 3.7.7)
 --------------------------------
@@ -1402,6 +1403,9 @@ Bugfixes, bugs in normal use:
   The matrix now carries the destination range explicitly and starts from all zero.
   (YUV->RGB from float with limited RGB output was also misread as full range, offset 16/255 rounded to 0.)
   Existed since 3.7.6.
+- Fix: ConvertToY with bits, and ConvertToY8: the bit depth of a Y or YUY2 source was not changed: Y10 with
+  ConvertToY(bits=16) stayed Y10, YUY2 gave Y8, ConvertToY8 on Y10 gave Y10. ConvertToPlanarGeneric::Create returned
+  a Y clip as is, before the bit depth step. Now the same as ConvertToY().ConvertBits(bits). Existed since 3.7.6.
 - Fix: ConvertToXXXX with interlaced=true, 4:2:0 involved: uv_height/2 was rounded down, so with e.g. 8x6 YV24 or
   720x486 YUY2 to 4:2:0 the woven chroma had one row less than the output plane, and BitBlt copied that row from
   outside the source frame. Now an error: "height isn't mod4", mod8 when 4:2:0 <-> 4:1:0. This also replaces the

@@ -2006,7 +2006,7 @@ AVSValue ConvertToPlanarGeneric::Create(AVSValue& args, const char* filter, bool
   // Build pixel_type from bit-arithmetic: CS_GENERIC_xxx | CS_Sample_Bits_N
   int pixel_type_base = VideoInfo::CS_UNKNOWN;
   if (to_y) {
-    if (vi.IsY() && !targethasAlpha) {
+    if (vi.IsY() && !targethasAlpha && !needConvertFinalBitdepth) {
       // After RGB->Y conversion or input as Y, and no alpha requested/to keep: nothing to do
       return clip;
     }
