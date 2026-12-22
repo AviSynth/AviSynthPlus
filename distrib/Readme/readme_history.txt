@@ -20,6 +20,8 @@ All changes since r5173, in short (details: "3.7.7 development" below):
 - ConvertToRGB32, ConvertToRGB24 from 8-16 bit planar YUV(A): one filter instead of the 4:4:4 -> planar RGB ->
   packed RGB chain, the same output. AVX2, AVX-512, NEON. RGB32 about 2-6x quicker (2160p YV12, default bicubic, one
   thread: AVX2 16.3 -> 4.9 ms, AVX-512 10.5 -> 3.9 ms).
+- Planar YUV <-> RGB conversions, aarch64: NEON code instead of the compiler-vectorized C, the same output. Raspberry Pi 5,
+  1080p: 8 bit 187 -> 359 fps, 10 bit 172 -> 354 fps.
 - Script parser: 58 function calls nested into each other overflowed the 1 MB stack on x64 (error or crash).
 
 20261220 3.7.6.r5173 (pre 3.7.7)
@@ -1916,6 +1918,19 @@ Documentation:
 - Optimization: aarch64 planar YUV <-> planar RGB / Y matrix conversions: the C path is now vectorized by GCC
   (#pragma GCC ivdep on the pixel loop). With 3 source and 3 destination planes GCC gave up on the runtime alias
   checks, so only RGB -> Y was vectorized before. Output unchanged.
+- Optimization: aarch64 planar YUV 4:4:4 <-> planar RGB matrix conversions: NEON code (convert_planar_yuvrgb_neon.cpp)
+  instead of the vectorized C: 8-16 bit and 32 bit float, also with a bit depth change. Same output as C (1388 cases
+  with GCC under qemu).
+  Mainly quicker by how it writes: a step computes all its pixels, then each of the three planes gets a whole 64
+  byte line (16 bit and float output). The integer matrix multiplies 16 x 16 -> 32 bit, without widening the
+  samples first.
+  Raspberry Pi 5, 1080p, one thread, GCC, fps before -> now, YUV to RGB / RGB to YUV:
+      8 bit                             187 -> 359 / 194 -> 362
+      10 bit                            172 -> 354 / 176 -> 354
+      16 bit                            171 -> 353 / 187 -> 210 (RGB to YUV is always the float matrix)
+      10 to 8 bit                       194 -> 234 / 194 -> 330 (YUV to full range RGB is the float matrix)
+      10 to 8 bit, limited range RGB    188 -> 329
+  Float output: from the same speed to twice as quick, depending on the buffer addresses.
 - Optimization: aarch64 NEON horizontal resizer, planar 8, 10-16 bit, any kernel size (generic, like the AVX2
   generic): per output pixel vmlal_s16 over 8 taps, vpaddq_s32 sums. Bit-identical to C. GCC compiled the C
   (SIMD-C) version into scalar loads and multiplies on aarch64.

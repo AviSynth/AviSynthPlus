@@ -45,6 +45,7 @@
 #include "intel/convert_planar_avx2.h"
 #elif defined(NEON_INTRINSICS)
 #include "aarch64/convert_planar_neon.h"
+#include "aarch64/convert_planar_yuvrgb_neon.h"
 #endif
 #include "convert_bits.h"
 #include "../filters/resample.h"
@@ -442,6 +443,20 @@ PVideoFrame __stdcall ConvertRGBToYUV444::GetFrame(int n, IScriptEnvironment* en
     return dst;
   }
 
+#endif
+
+#ifdef NEON_INTRINSICS
+  if (env->GetCPUFlags() & CPUF_ARM_NEON) {
+    if (bits_per_pixel == 8)
+      convert_yuv_to_planarrgb_neon<ConversionDirection::RGB_TO_YUV, uint8_t, true>(dstp, dstPitch, srcp, srcPitch, vi.width, vi.height, matrix, bits_per_pixel, target_bit_depth, force_float);
+    else if (bits_per_pixel < 16)
+      convert_yuv_to_planarrgb_neon<ConversionDirection::RGB_TO_YUV, uint16_t, true>(dstp, dstPitch, srcp, srcPitch, vi.width, vi.height, matrix, bits_per_pixel, target_bit_depth, force_float);
+    else if (bits_per_pixel == 16)
+      convert_yuv_to_planarrgb_neon<ConversionDirection::RGB_TO_YUV, uint16_t, false>(dstp, dstPitch, srcp, srcPitch, vi.width, vi.height, matrix, bits_per_pixel, target_bit_depth, force_float);
+    else if (bits_per_pixel == 32)
+      convert_yuv_to_planarrgb_neon<ConversionDirection::RGB_TO_YUV, float, false>(dstp, dstPitch, srcp, srcPitch, vi.width, vi.height, matrix, bits_per_pixel, target_bit_depth, force_float);
+    return dst;
+  }
 #endif
 
   if (bits_per_pixel == 8)
@@ -1189,6 +1204,20 @@ PVideoFrame __stdcall ConvertYUV444ToRGB::GetFrame(int n, IScriptEnvironment* en
       return dst;
     }
 
+#endif
+
+#ifdef NEON_INTRINSICS
+    if (env->GetCPUFlags() & CPUF_ARM_NEON) {
+      if (bits_per_pixel == 8)
+        convert_yuv_to_planarrgb_neon<ConversionDirection::YUV_TO_RGB, uint8_t, true>(dstp, dstPitch, srcp, srcPitch, vi.width, vi.height, matrix, bits_per_pixel, target_bit_depth, force_float);
+      else if (bits_per_pixel < 16)
+        convert_yuv_to_planarrgb_neon<ConversionDirection::YUV_TO_RGB, uint16_t, true>(dstp, dstPitch, srcp, srcPitch, vi.width, vi.height, matrix, bits_per_pixel, target_bit_depth, force_float);
+      else if (bits_per_pixel == 16)
+        convert_yuv_to_planarrgb_neon<ConversionDirection::YUV_TO_RGB, uint16_t, false>(dstp, dstPitch, srcp, srcPitch, vi.width, vi.height, matrix, bits_per_pixel, target_bit_depth, force_float);
+      else if (bits_per_pixel == 32)
+        convert_yuv_to_planarrgb_neon<ConversionDirection::YUV_TO_RGB, float, false>(dstp, dstPitch, srcp, srcPitch, vi.width, vi.height, matrix, bits_per_pixel, target_bit_depth, force_float);
+      return dst;
+    }
 #endif
 
     if (bits_per_pixel == 8)

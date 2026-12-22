@@ -689,6 +689,10 @@ Optimizations
 - Optimization: planar YUV <-> RGB conversions, C path (aarch64, no SIMD), exact 16 bit integer calculation: int32
   with the pivot of the SSE2/AVX2 paths instead of int64. GCC and Clang vectorize it now (Clang left it scalar,
   GCC used 2 lanes). Output is unchanged.
+- Optimization: planar YUV <-> RGB conversions (4:4:4 to and from planar RGB), aarch64: NEON code instead of the
+  compiler-vectorized C, 8-16 bit and 32 bit float, also with a bit depth change. Same output. Raspberry Pi 5, 1080p, one
+  thread, fps: 8 bit 187 -> 359, 10 bit 172 -> 354, 16 bit YUV to RGB 171 -> 353, 10 to 8 bit 194 -> 234 (limited
+  range RGB 188 -> 329).
 
 Documentation
 ~~~~~~~~~~~~~
