@@ -249,8 +249,8 @@ and alpha separately. Each has variants for limited and full range, and for dith
 The matrix function
 -------------------
 
-``convert_yuv_to_planarrgb_avx2``, ``_sse2`` and ``_c`` (``convert_planar.cpp``) are one template for all the matrix
-conversions. The direction is a template parameter, alpha is not handled here but in the calling ``GetFrame``.
+``convert_yuv_to_planarrgb_avx2``, ``_sse2``, ``_neon`` and ``_c`` (``convert_planar.cpp``) are templates, each for all the
+matrix conversions. The direction is a template parameter, alpha is not handled here but in the calling ``GetFrame``.
 
 .. table::
     :widths: auto
@@ -264,8 +264,11 @@ conversions. The direction is a template parameter, alpha is not handled here bu
     +---------------------+---------------------------------------+---------------+---------------+
     | RGB_TO_Y            | ConvertRGBToYUV444 with ``to_y=true`` | G, B, R       | Y             |
     +---------------------+---------------------------------------+---------------+---------------+
+    | YUV_TO_YUV          | ConvertYUV444Matrix, other matrix     | Y, U, V       | Y, U, V       |
+    +---------------------+---------------------------------------+---------------+---------------+
 
-``YUV_TO_YUV`` and ``RGB_TO_RGB`` are in the enum as well, but they are unused.
+``ConvertYUV444Matrix`` is used for a two-part matrix string, see :ref:`YUV → YUV <matrix_yuv_to_yuv>`. There is no NEON
+function for ``RGB_TO_Y``. RGB → RGB has no matrix: range and bit depth changes are done by ConvertBits.
 
 Inside it, ``YuvRgbConversionType`` selects the arithmetic:
 

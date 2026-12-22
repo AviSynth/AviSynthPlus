@@ -724,7 +724,7 @@ static void convert_yuv_to_planarrgb_c_internal(BYTE* dstp[3], int dstPitch[3], 
       round_and_offset_1 = round_mask_plus_offset_out_chroma_i; // U
       round_and_offset_2 = round_mask_plus_offset_out_chroma_i; // V
     }
-    else { // YUV_TO_RGB, RGB_TO_RGB: same offset for all; RGB_TO_Y: Y only
+    else { // YUV_TO_RGB: same offset for all; RGB_TO_Y: Y only
       round_and_offset_0 = round_and_offset_1 = round_and_offset_2 = round_mask_plus_offset_out_i;
     }
 
@@ -738,7 +738,7 @@ static void convert_yuv_to_planarrgb_c_internal(BYTE* dstp[3], int dstPitch[3], 
         round_and_offset_1 += pivot * m.y_b;
         round_and_offset_2 += pivot * m.y_r;
       }
-      else { // RGB_TO_YUV, RGB_TO_RGB, RGB_TO_Y: G, B and R are pivoted
+      else { // RGB_TO_YUV, RGB_TO_Y: G, B and R are pivoted
         round_and_offset_0 += pivot * (m.y_g + m.y_b + m.y_r);
         round_and_offset_1 += pivot * (m.u_g + m.u_b + m.u_r);
         round_and_offset_2 += pivot * (m.v_g + m.v_b + m.v_r);
@@ -757,13 +757,13 @@ static void convert_yuv_to_planarrgb_c_internal(BYTE* dstp[3], int dstPitch[3], 
       k1_0 = m.y_b_f * scale_f; k1_1 = m.u_b_f * scale_f; k1_2 = m.v_b_f * scale_f; // B or U
       k2_0 = m.y_r_f * scale_f; k2_1 = m.u_r_f * scale_f; k2_2 = m.v_r_f * scale_f; // R or V
     }
-    else { // RGB_TO_YUV, RGB_TO_RGB, RGB_TO_Y
-      k0_0 = m.y_g_f * scale_f; k0_1 = m.y_b_f * scale_f; k0_2 = m.y_r_f * scale_f; // Y or G
-      k1_0 = m.u_g_f * scale_f; k1_1 = m.u_b_f * scale_f; k1_2 = m.u_r_f * scale_f; // U or B
-      k2_0 = m.v_g_f * scale_f; k2_1 = m.v_b_f * scale_f; k2_2 = m.v_r_f * scale_f; // V or R
+    else { // RGB_TO_YUV, RGB_TO_Y
+      k0_0 = m.y_g_f * scale_f; k0_1 = m.y_b_f * scale_f; k0_2 = m.y_r_f * scale_f; // Y
+      k1_0 = m.u_g_f * scale_f; k1_1 = m.u_b_f * scale_f; k1_2 = m.u_r_f * scale_f; // U
+      k2_0 = m.v_g_f * scale_f; k2_1 = m.v_b_f * scale_f; k2_2 = m.v_r_f * scale_f; // V
     }
     const float out_offset_scaled = m.offset_out_f * scale_f;
-    if constexpr (direction == ConversionDirection::YUV_TO_RGB || direction == ConversionDirection::RGB_TO_RGB) {
+    if constexpr (direction == ConversionDirection::YUV_TO_RGB) {
       off0_f = off1_f = off2_f = out_offset_scaled; // RGB output: same offset for all
     }
     else { // YUV or Y output
@@ -816,7 +816,7 @@ static void convert_yuv_to_planarrgb_c_internal(BYTE* dstp[3], int dstPitch[3], 
             in1_f = static_cast<float>(in1_i - half_pixel_offset); // U
             in2_f = static_cast<float>(in2_i - half_pixel_offset); // V
           }
-          else if constexpr (direction == ConversionDirection::RGB_TO_YUV || direction == ConversionDirection::RGB_TO_Y || direction == ConversionDirection::RGB_TO_RGB) {
+          else if constexpr (direction == ConversionDirection::RGB_TO_YUV || direction == ConversionDirection::RGB_TO_Y) {
             // RGB input
             in0_f = static_cast<float>(in0_i + offset_in_scalar); // G
             in1_f = static_cast<float>(in1_i + offset_in_scalar); // B
@@ -874,7 +874,7 @@ static void convert_yuv_to_planarrgb_c_internal(BYTE* dstp[3], int dstPitch[3], 
           in1_i = in1_i - half_pixel_offset; // U (centered)
           in2_i = in2_i - half_pixel_offset; // V (centered)
         }
-        else if constexpr (direction == ConversionDirection::RGB_TO_YUV || direction == ConversionDirection::RGB_TO_RGB || direction == ConversionDirection::RGB_TO_Y) {
+        else if constexpr (direction == ConversionDirection::RGB_TO_YUV || direction == ConversionDirection::RGB_TO_Y) {
           // RGB input
           const int rgb_in_offset = lessthan16bit ? offset_in_scalar : -32768;
           in0_i = in0_i + rgb_in_offset; // G
@@ -890,7 +890,7 @@ static void convert_yuv_to_planarrgb_c_internal(BYTE* dstp[3], int dstPitch[3], 
           out1_raw = (safe_int_t)m.y_b * in0_i + (safe_int_t)m.u_b * in1_i + (safe_int_t)m.v_b * in2_i + round_and_offset_1;
           out2_raw = (safe_int_t)m.y_r * in0_i + (safe_int_t)m.u_r * in1_i + (safe_int_t)m.v_r * in2_i + round_and_offset_2;
         }
-        else if constexpr (direction == ConversionDirection::RGB_TO_YUV || direction == ConversionDirection::RGB_TO_RGB) {
+        else if constexpr (direction == ConversionDirection::RGB_TO_YUV) {
           // RGB input: in0=G, in1=B, in2=R
           out0_raw = (safe_int_t)m.y_g * in0_i + (safe_int_t)m.y_b * in1_i + (safe_int_t)m.y_r * in2_i + round_and_offset_0;
           out1_raw = (safe_int_t)m.u_g * in0_i + (safe_int_t)m.u_b * in1_i + (safe_int_t)m.u_r * in2_i + round_and_offset_1;

@@ -268,7 +268,7 @@ static void convert_yuv_to_planarrgb_sse2_internal(BYTE* (&dstp)[3], int(&dstPit
         v_patch_R = _mm_set1_epi32(chroma_offset_out_for_patch);
       }
       else {
-        // YUV_TO_RGB, RGB_TO_RGB, RGB_TO_Y: same nonchroma offset
+        // YUV_TO_RGB, RGB_TO_Y: same nonchroma offset
         v_patch_G = v_patch_B = v_patch_R = _mm_set1_epi32(offset_out_for_patch);
       }
     }
@@ -284,11 +284,6 @@ static void convert_yuv_to_planarrgb_sse2_internal(BYTE* (&dstp)[3], int(&dstPit
         v_patch_G = _mm_set1_epi32(luma_or_rgbin_pivot * m.y_g + offset_out_for_patch);
         v_patch_B = _mm_set1_epi32(luma_or_rgbin_pivot * m.y_b + offset_out_for_patch);
         v_patch_R = _mm_set1_epi32(luma_or_rgbin_pivot * m.y_r + offset_out_for_patch);
-      }
-      else if constexpr (direction == ConversionDirection::RGB_TO_RGB) {
-        v_patch_G = _mm_set1_epi32(luma_or_rgbin_pivot * (m.y_g + m.u_g + m.v_g) + offset_out_for_patch);
-        v_patch_B = _mm_set1_epi32(luma_or_rgbin_pivot * (m.y_b + m.u_b + m.v_b) + offset_out_for_patch);
-        v_patch_R = _mm_set1_epi32(luma_or_rgbin_pivot * (m.y_r + m.u_r + m.v_r) + offset_out_for_patch);
       }
       else if constexpr (direction == ConversionDirection::RGB_TO_YUV) {
         if constexpr (!would_need_64bit_v_patch) {
@@ -345,7 +340,7 @@ static void convert_yuv_to_planarrgb_sse2_internal(BYTE* (&dstp)[3], int(&dstPit
       m_v_r_f = _mm_mul_ps(_mm_set1_ps(m.v_r_f), scale_f_sse2);
     }
 
-    if constexpr (direction == ConversionDirection::YUV_TO_RGB || direction == ConversionDirection::RGB_TO_RGB) {
+    if constexpr (direction == ConversionDirection::YUV_TO_RGB) {
       float rgb_out_offset_scaled = m.offset_out_f * scale_f;
       m_offset_out_y_or_g_f = _mm_set1_ps(rgb_out_offset_scaled);
       m_offset_out_u_or_b_f = _mm_set1_ps(rgb_out_offset_scaled);
@@ -381,11 +376,6 @@ static void convert_yuv_to_planarrgb_sse2_internal(BYTE* (&dstp)[3], int(&dstPit
       coeff_out1_in0 = m_y_b_f; coeff_out1_in1 = m_u_b_f; coeff_out1_in2 = m_v_b_f;
       coeff_out2_in0 = m_y_r_f; coeff_out2_in1 = m_u_r_f; coeff_out2_in2 = m_v_r_f;
     }
-    else if constexpr (direction == ConversionDirection::RGB_TO_RGB) {
-      coeff_out0_in0 = m_y_g_f; coeff_out0_in1 = m_u_g_f; coeff_out0_in2 = m_v_g_f;
-      coeff_out1_in0 = m_y_b_f; coeff_out1_in1 = m_u_b_f; coeff_out1_in2 = m_v_b_f;
-      coeff_out2_in0 = m_y_r_f; coeff_out2_in1 = m_u_r_f; coeff_out2_in2 = m_v_r_f;
-    }
   }
   else {
     // Integer workflow coefficient setup
@@ -393,7 +383,7 @@ static void convert_yuv_to_planarrgb_sse2_internal(BYTE* (&dstp)[3], int(&dstPit
     int round_and_out_offset_u_or_b;
     int round_and_out_offset_v_or_r;
 
-    if constexpr (direction == ConversionDirection::YUV_TO_RGB || direction == ConversionDirection::RGB_TO_RGB) {
+    if constexpr (direction == ConversionDirection::YUV_TO_RGB) {
       round_and_out_offset_y_or_g = round_mask_plus_offset_out_scaled_i;
       round_and_out_offset_u_or_b = round_mask_plus_offset_out_scaled_i;
       round_and_out_offset_v_or_r = round_mask_plus_offset_out_scaled_i;
@@ -415,7 +405,7 @@ static void convert_yuv_to_planarrgb_sse2_internal(BYTE* (&dstp)[3], int(&dstPit
       m_uy_R = _mm_set1_epi32((static_cast<uint16_t>(m.y_r) << 16) | static_cast<uint16_t>(m.u_r));
       m_vr_R = _mm_set1_epi32((static_cast<uint16_t>(round_and_out_offset_v_or_r) << 16) | static_cast<uint16_t>(m.v_r));
     }
-    else if constexpr (direction == ConversionDirection::RGB_TO_YUV || direction == ConversionDirection::RGB_TO_RGB) {
+    else if constexpr (direction == ConversionDirection::RGB_TO_YUV) {
       m_uy_G = _mm_set1_epi32((static_cast<uint16_t>(m.y_g) << 16) | static_cast<uint16_t>(m.y_b));
       m_vr_G = _mm_set1_epi32((static_cast<uint16_t>(round_and_out_offset_y_or_g) << 16) | static_cast<uint16_t>(m.y_r));
       m_uy_B = _mm_set1_epi32((static_cast<uint16_t>(m.u_g) << 16) | static_cast<uint16_t>(m.u_b));
@@ -467,7 +457,7 @@ static void convert_yuv_to_planarrgb_sse2_internal(BYTE* (&dstp)[3], int(&dstPit
             in0_f_lo = _mm_add_ps(in0_f_lo, offset_in_f);
             in0_f_hi = _mm_add_ps(in0_f_hi, offset_in_f);
           }
-          else { // RGB source RGB_TO_RGB, RGB_TO_YUV, RGB_TO_Y
+          else { // RGB source: RGB_TO_YUV, RGB_TO_Y
             in0_f_lo = _mm_add_ps(in0_f_lo, offset_in_f);
             in0_f_hi = _mm_add_ps(in0_f_hi, offset_in_f);
             in1_f_lo = _mm_add_ps(in1_f_lo, offset_in_f);
@@ -572,7 +562,7 @@ static void convert_yuv_to_planarrgb_sse2_internal(BYTE* (&dstp)[3], int(&dstPit
       else {
         // Integer matrix arithmetic
         if constexpr (lessthan16bit) {
-          if constexpr (direction == ConversionDirection::RGB_TO_YUV || direction == ConversionDirection::RGB_TO_RGB || direction == ConversionDirection::RGB_TO_Y) {
+          if constexpr (direction == ConversionDirection::RGB_TO_YUV || direction == ConversionDirection::RGB_TO_Y) {
             in0 = _mm_adds_epi16(in0, offset_in);
             in1 = _mm_adds_epi16(in1, offset_in);
             in2 = _mm_adds_epi16(in2, offset_in);
@@ -582,7 +572,7 @@ static void convert_yuv_to_planarrgb_sse2_internal(BYTE* (&dstp)[3], int(&dstPit
           }
         }
         else {
-          if constexpr (direction == ConversionDirection::RGB_TO_YUV || direction == ConversionDirection::RGB_TO_RGB || direction == ConversionDirection::RGB_TO_Y) {
+          if constexpr (direction == ConversionDirection::RGB_TO_YUV || direction == ConversionDirection::RGB_TO_Y) {
             in0 = _mm_xor_si128(in0, sign_flip_mask);
             in1 = _mm_xor_si128(in1, sign_flip_mask);
             in2 = _mm_xor_si128(in2, sign_flip_mask);
@@ -691,16 +681,9 @@ static void convert_yuv_to_planarrgb_sse2_internal(BYTE* (&dstp)[3], int(&dstPit
 
         // Process planes, using pre-packed coefficient, and the 16 bit patch if needed
         process_plane(dstp[0], m_uy_G, m_vr_G, v_patch_G);
-        if constexpr (direction == ConversionDirection::YUV_TO_RGB || direction == ConversionDirection::RGB_TO_RGB) {
+        if constexpr (direction != ConversionDirection::RGB_TO_Y) {
           process_plane(dstp[1], m_uy_B, m_vr_B, v_patch_B);
           process_plane(dstp[2], m_uy_R, m_vr_R, v_patch_R);
-        }
-        else if constexpr (direction == ConversionDirection::RGB_TO_YUV || direction == ConversionDirection::YUV_TO_YUV) {
-          process_plane(dstp[1], m_uy_B, m_vr_B, v_patch_B);
-          process_plane(dstp[2], m_uy_R, m_vr_R, v_patch_R);
-        }
-        else if constexpr (direction != ConversionDirection::RGB_TO_Y) {
-          // no other planes
         }
       }
     } // x loop
