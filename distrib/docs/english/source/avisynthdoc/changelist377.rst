@@ -9,6 +9,8 @@ The most important changes since 3.7.6; details in the sections below.
   simple expressions and 12-35x for relative pixel kernels (Raspberry Pi 5), the math functions give exactly the
   x86 AVX2 results; 
 - Expr, new JIT code: AVX-512 (zmm) on x64 AVX-512 CPUs, 1.6-2.3x faster than AVX2.
+- ConvertToRGB32 and ConvertToRGB24 from 8-16 bit planar YUV: one filter instead of three, the same output. RGB32 is
+  about 2-6x quicker with AVX2, AVX-512 or NEON: previewers and players convert every shown frame with it.
 - Audio filters no longer serialize ``Prefetch`` (``MT_NICE_FILTER`` with a ``GetAudio`` lock instead of
   ``MT_SERIALIZED``): ResampleAudio, Normalize, GetChannel, ConvertToMono, MergeChannels, MixAudio,
   EnsureVBRMP3Sync (regression of 3.7.3), SSRC, SuperEQ, TimeStretch, and ChangeFPS, WriteFile, Compare: 4-6x
@@ -661,6 +663,13 @@ tested platforms. Some were found by UndefinedBehaviorSanitizer (UBSan) builds.
 
 Optimizations
 ~~~~~~~~~~~~~
+- Optimization: ConvertToRGB32, ConvertToRGB24 (and ConvertToRGB giving these) from 8-16 bit planar YUV(A): chroma
+  upsampling, matrix and packing in one filter, row by row, instead of a 4:4:4 and a planar RGB frame in between.
+  Same output for every matrix, ``ChromaInPlacement`` and ``chromaresample``, also with ``interlaced=true``. AVX2, AVX-512
+  and NEON code. 2160p to RGB32, one thread, AVX-512 / AVX2, ms per frame: YV12 bicubic (default) 10.5 / 16.3 -> 3.9 / 4.9,
+  YV12 point 10.5 / 14.4 -> 2.1 / 2.4, 10 bit 4:2:0 bicubic 18.6 / 22.4 -> 5.0 / 6.8, YV24 4.8 / 4.5 -> 2.4 / 2.6.
+  RGB24, and limited range RGB from more than 8 bits, gain less. Float sources, 4:4:0, ``quality=true`` and x86 CPUs
+  without AVX2 use the earlier chain.
 - Optimization: near the ``SetMemoryMax`` limit, a frame buffer released by shrinking the caches is reused before the
   unused buffers are freed. Before, all unused buffers were freed first, also those of the requested size, and a new
   one was allocated for every frame.

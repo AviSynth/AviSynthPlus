@@ -559,7 +559,7 @@ ConvertYUV444ToRGB::ConvertYUV444ToRGB(PClip src, const char *matrix_name, int _
 }
 
 template<int pixel_step, bool source_has_alpha>
-static void convert_yv24_to_rgb_c(BYTE* dstp, const BYTE* srcY, const BYTE* srcU, const BYTE* srcV, const BYTE* srcA, int dst_pitch, int src_pitch_y, int src_pitch_uv, int src_pitch_a, int width, int height, const ConversionMatrix& matrix)
+void convert_yv24_to_rgb_c(BYTE* dstp, const BYTE* srcY, const BYTE* srcU, const BYTE* srcV, const BYTE* srcA, int dst_pitch, int src_pitch_y, int src_pitch_uv, int src_pitch_a, int width, int height, const ConversionMatrix& matrix)
 {
   dstp += dst_pitch * (height - 1);  // We start at last line. Packed RGB is bottom-up.
   auto round_mask_plus_rgb_offset_i = 4096 + (matrix.offset_rgb << 13);
@@ -608,6 +608,10 @@ static void convert_yv24_to_rgb_c(BYTE* dstp, const BYTE* srcY, const BYTE* srcU
   }
 }
 
+// also used by the fused YUV -> packed RGB converter (convert_yuv_to_rgb_fused.cpp)
+template void convert_yv24_to_rgb_c<3, false>(BYTE*, const BYTE*, const BYTE*, const BYTE*, const BYTE*, int, int, int, int, int, int, const ConversionMatrix&);
+template void convert_yv24_to_rgb_c<4, false>(BYTE*, const BYTE*, const BYTE*, const BYTE*, const BYTE*, int, int, int, int, int, int, const ConversionMatrix&);
+template void convert_yv24_to_rgb_c<4, true>(BYTE*, const BYTE*, const BYTE*, const BYTE*, const BYTE*, int, int, int, int, int, int, const ConversionMatrix&);
 
 // C reference implementation matching AVX2/SSE2 logic with all conversion directions
 template<ConversionDirection direction, typename pixel_t, bool lessthan16bit, bool lessthan16bit_target, typename pixel_t_dst, YuvRgbConversionType conv_type>

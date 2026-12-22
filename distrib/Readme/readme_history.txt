@@ -17,6 +17,9 @@ All changes since r5173, in short (details: "3.7.7 development" below):
   further, filled the 4 GB again from the 30 s round on (flossy_cake, doom9 p=2053630: play to 10, 15, ..., 40 s):
   the 720p cache right after the source caught up with it and took 3.5 GB, the same speed. Now 0.5 GB (3.7.5
   452 MB).
+- ConvertToRGB32, ConvertToRGB24 from 8-16 bit planar YUV(A): one filter instead of the 4:4:4 -> planar RGB ->
+  packed RGB chain, the same output. AVX2, AVX-512, NEON. RGB32 about 2-6x quicker (2160p YV12, default bicubic, one
+  thread: AVX2 16.3 -> 4.9 ms, AVX-512 10.5 -> 3.9 ms).
 - Script parser: 58 function calls nested into each other overflowed the 1 MB stack on x64 (error or crash).
 
 20261220 3.7.6.r5173 (pre 3.7.7)
@@ -1780,6 +1783,29 @@ Bugfixes, undefined behaviour, NaN parameters, cosmetics:
   Why: C vs SIMD comparison tests no longer show these 1 LSB differences.
 
 Optimizations:
+- Optimization: ConvertToRGB32, ConvertToRGB24 (and ConvertToRGB giving these) from 8-16 bit planar YUV(A), 4:2:0,
+  4:2:2, 4:4:4, 4:1:1, 4:1:0: chroma upsampling, matrix and packing in one filter (ConvertYUVToPackedRGBFused).
+  Before: ConvertToYUV444 (a 4:4:4 frame), the matrix (above 8 bits to a planar RGB frame), then packing. Now row by row:
+  the horizontally upsampled chroma rows are kept in a small ring, the vertical chroma pass is done inside the matrix
+  loop, only the rows in work are in memory.
+  Use case: AvsPmod and players convert every shown frame to RGB32.
+  - Same output: it uses the coefficients of the resizer (any chromaresample, param1-3, ChromaInPlacement) and the same
+    arithmetic in the same order. Checked against the old chain bit by bit on AVX-512, AVX2 and NEON.
+  - interlaced=true on 4:2:0: the two fields are converted as two images, each with its own vertical chroma program.
+  - AVX2, AVX-512 (BASE) and NEON code for RGB32. RGB24, and limited range RGB from more than 8 bits, work on strips of
+    rows with the earlier kernels.
+  - Frames of 16 MB and more (2160p RGB32) are written with non-temporal stores (x86).
+  - One thread, i7-11700, ms per frame, AVX-512 / AVX2, before -> now:
+      2160p YV12 bicubic (default)      10.5 / 16.3 -> 3.9 / 4.9
+      2160p YV12 point                  10.5 / 14.4 -> 2.1 / 2.4
+      2160p YV16 bicubic                 9.9 / 19.4 -> 3.2 / 3.8
+      2160p YV24                         4.8 /  4.5 -> 2.4 / 2.6
+      2160p YUV420P10 bicubic           18.6 / 22.4 -> 5.0 / 6.8
+      2160p YV12 bicubic, RGB24         10.8 / 15.2 -> 8.6 / 8.8
+      1080p YV12 bicubic                 2.2 /  3.6 -> 0.95 / 1.2
+      1080p YV12 bicubic, interlaced     2.3 /  3.5 -> 0.95 / 1.2
+    Raspberry Pi 5, 2160p, fps: YV12 bicubic 17.4 -> 32.2, point 19.3 -> 58.8, YUV420P10 bicubic 13.0 -> 26.3.
+  - Not covered, the earlier chain: 16 and 32 bit float sources, 4:4:0, quality=true, x86 CPUs without AVX2.
 - Optimization: frame allocation near the SetMemoryMax limit (GetNewFrame): the caches are shrunk, then a frame
   buffer released by them is reused, then the other unused buffers are freed. Before, ShrinkCache freed every unused
   buffer of the device first (free threshold 0 on CPU), also those of the requested size, so the reuse step found
