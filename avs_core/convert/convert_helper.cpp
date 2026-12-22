@@ -44,6 +44,7 @@
 #include "convert_helper.h"
 #include "../core/internal.h" // GetBitsArg
 
+#include <cstring>
 #include <unordered_map>
 #include <iostream>
 #include <vector>
@@ -284,6 +285,97 @@ static bool is_paramstring_empty_or_auto(const char* param) {
   return !lstrcmpi(param, "auto"); // true is match
 }
 
+// Two-part matrix string: "[name][:range]=>name:range", source => target. See convert.rst.
+static bool is_two_part_matrix(const char* matrix_name) {
+  return matrix_name && strstr(matrix_name, "=>");
+}
+
+void matrix_check_no_conversion(const char* matrix_name, bool rgb, IScriptEnvironment* env) {
+  if (!is_two_part_matrix(matrix_name))
+    return;
+  if (rgb)
+    env->ThrowError("Convert: matrix \"%s\": the \"from=>to\" form is only for YUV to RGB and RGB to YUV conversions", matrix_name);
+  env->ThrowError("Convert: matrix \"%s\": YUV to YUV matrix or range conversion is not implemented", matrix_name);
+}
+
+// One side of a two-part matrix string: name[:range]
+static void split_matrix_side(std::string side, const char* matrix_name, std::string& name, std::string& range, IScriptEnvironment* env) {
+  // spaces around "=>"
+  const auto first = side.find_first_not_of(' ');
+  side = first == std::string::npos ? "" : side.substr(first, side.find_last_not_of(' ') - first + 1);
+
+  const auto colon = side.find(':');
+  name = side.substr(0, colon);
+  range = colon == std::string::npos ? "" : side.substr(colon + 1);
+  if (range.find(':') != std::string::npos)
+    env->ThrowError("Convert: matrix \"%s\": too many parts", matrix_name);
+}
+
+// Matrix of the YUV side in a two-part matrix string
+static int get_two_part_yuv_matrix(const std::string& name, const char* matrix_name, IScriptEnvironment* env) {
+  int matrix, range;
+  if (getOldMatrix(name.c_str(), matrix, range)) {
+    // Average: only coefficients. The others are rules for the range of both sides, they cannot describe one side.
+    if (matrix != Matrix_e::AVS_MATRIX_AVERAGE)
+      env->ThrowError("Convert: matrix \"%s\": \"%s\" cannot be used with \"=>\", use \"%s\" and a range", matrix_name, name.c_str(),
+        matrix == Matrix_e::AVS_MATRIX_BT709 ? "709" : matrix == Matrix_e::AVS_MATRIX_BT2020_NCL ? "2020" : "170m");
+    return matrix;
+  }
+  getMatrix(name.c_str(), env, matrix); // throws when unknown, the name is not empty here
+  return matrix;
+}
+
+// yuv <-> rgb only. auto_matrix and auto_range_in: from the frame properties of the source or the defaults.
+static void parse_two_part_matrix(bool rgb_in, const char* matrix_name, int auto_matrix, int auto_range_in, int default_range_out,
+  int& _Matrix, int& _ColorRange, int& _ColorRange_Out, IScriptEnvironment* env)
+{
+  const std::string s(matrix_name);
+  const auto arrow = s.find("=>");
+  if (s.find("=>", arrow + 2) != std::string::npos)
+    env->ThrowError("Convert: matrix \"%s\": only one \"=>\" is allowed", matrix_name);
+
+  std::string name_in, range_in, name_out, range_out;
+  split_matrix_side(s.substr(0, arrow), matrix_name, name_in, range_in, env);
+  split_matrix_side(s.substr(arrow + 2), matrix_name, name_out, range_out, env);
+
+  const bool is_rgb_name_in = !lstrcmpi(name_in.c_str(), "rgb");
+  const bool is_rgb_name_out = !lstrcmpi(name_out.c_str(), "rgb");
+
+  // left side, the source: what is not given is auto
+  if (is_paramstring_same(range_in))
+    env->ThrowError("Convert: matrix \"%s\": \"same\" is only allowed on the right side of \"=>\"", matrix_name);
+  if (!is_paramstring_empty_or_auto(name_in) && is_rgb_name_in != rgb_in)
+    env->ThrowError("Convert: matrix \"%s\": the source is %s, \"%s\" on the left side of \"=>\" does not match", matrix_name,
+      rgb_in ? "RGB" : "YUV", name_in.c_str());
+
+  // right side, the target: always complete
+  const bool has_name_out = !is_paramstring_empty_or_auto(name_out) && lstrcmpi(name_out.c_str(), "unspec");
+  if (has_name_out && rgb_in && !is_rgb_name_out)
+    get_two_part_yuv_matrix(name_out, matrix_name, env); // Rec709, PC.709: their own error before the missing range
+  if (!has_name_out || range_out.empty())
+    env->ThrowError("Convert: matrix \"%s\": the right side of \"=>\" needs a matrix name and a range", matrix_name);
+  if (is_rgb_name_out == rgb_in)
+    env->ThrowError("Convert: matrix \"%s\": the target is %s, \"%s\" on the right side of \"=>\" does not match", matrix_name,
+      rgb_in ? "YUV" : "RGB", name_out.c_str());
+
+  const std::string& yuv_name = rgb_in ? name_out : name_in;
+  _Matrix = is_paramstring_empty_or_auto(yuv_name) ? auto_matrix : get_two_part_yuv_matrix(yuv_name, matrix_name, env);
+  if (_Matrix == Matrix_e::AVS_MATRIX_UNSPECIFIED)
+    _Matrix = auto_matrix;
+
+  if (is_paramstring_empty_or_auto(range_in))
+    _ColorRange = auto_range_in;
+  else
+    getColorRange(range_in.c_str(), env, _ColorRange); // throws when unknown
+
+  if (is_paramstring_same(range_out))
+    _ColorRange_Out = _ColorRange;
+  else if (is_paramstring_auto(range_out))
+    _ColorRange_Out = default_range_out;
+  else
+    getColorRange(range_out.c_str(), env, _ColorRange_Out);
+}
+
 // called from yuv <-> rgb and to_greyscale converters
 void matrix_parse_merge_with_props_def(bool rgb_in, bool rgb_out, const char* matrix_name, const AVSMap* props, int& _Matrix, int& _ColorRange, int& _ColorRange_Out, int _Matrix_Default, int _ColorRange_Default, IScriptEnvironment* env) {
   // if once we'd like to use input colorrange when input is rgb (e.g. studio rgb of ColorBars is limited)
@@ -305,6 +397,13 @@ void matrix_parse_merge_with_props_def(bool rgb_in, bool rgb_out, const char* ma
           _Matrix_Default = tmp_matrix;
       }
     }
+  }
+
+  if (is_two_part_matrix(matrix_name)) {
+    if (rgb_in == rgb_out) // Greyscale, Histogram
+      matrix_check_no_conversion(matrix_name, true, env);
+    parse_two_part_matrix(rgb_in, matrix_name, _Matrix_Default, _ColorRange_In, _Default_ColorRange_Out, _Matrix, _ColorRange, _ColorRange_Out, env);
+    return;
   }
 
   // valid values:
@@ -380,7 +479,7 @@ void matrix_parse_merge_with_props_def(bool rgb_in, bool rgb_out, const char* ma
     else {
       // YUV -> RGB
       // _ColorRange; // input range is defined by the matrix
-      _ColorRange_Out = _Default_ColorRange_Out; // unlike RGB->YUV, we have no way to tell output rgb's range, it's always full
+      _ColorRange_Out = _Default_ColorRange_Out; // output rgb's range can be given only in the two-part form
     }
   }
 }

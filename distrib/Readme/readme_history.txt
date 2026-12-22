@@ -20,6 +20,7 @@ All changes since r5173, in short (details: "3.7.7 development" below):
 - ConvertToRGB32, ConvertToRGB24 from 8-16 bit planar YUV(A): one filter instead of the 4:4:4 -> planar RGB ->
   packed RGB chain, the same output. AVX2, AVX-512, NEON. RGB32 about 2-6x quicker (2160p YV12, default bicubic, one
   thread: AVX2 16.3 -> 4.9 ms, AVX-512 10.5 -> 3.9 ms).
+- Two-part matrix string for YUV <-> RGB: ConvertToRGB32("709:f=>rgb:l"), ConvertToYUV444(matrix="rgb:l=>709:l").
 - Planar YUV <-> RGB conversions, aarch64: NEON code instead of the compiler-vectorized C, the same output. Raspberry Pi 5,
   1080p: 8 bit 187 -> 359 fps, 10 bit 172 -> 354 fps.
 - Script parser: 58 function calls nested into each other overflowed the 1 MB stack on x64 (error or crash).
@@ -231,6 +232,24 @@ TL;DR, the most important changes since 3.7.6 (details: "3.7.7 development" belo
 Every change of the 3.7.7 pre-releases in detail, in one place (the short lists above say which build has what).
 
 Additions, changes:
+- ConvertToXXX, YUV to RGB and RGB to YUV: two-part matrix string "[matrixname][:range]=>matrixname:range",
+  source => target. Gives the range of both sides in one call; before, the range of the RGB side came only from
+  the frame property (source) or from "same" (target).
+    ConvertToPlanarRGB("709:f=>rgb:l")        full YUV to limited RGB, rounded once
+                                              (before: "709:f", then ConvertBits(8, fulls=true, fulld=false))
+    ConvertToYUV444(matrix="rgb:l=>709:l")    limited RGB source without a frame property
+                                              (before: propSet("_ColorRange", 1) first)
+    ConvertToRGB32("=>rgb:l")                 matrix and range of the source from the frame properties
+  - Left side: what is not written is auto (the frame property, then the default). A written matrix or range wins
+    over the frame property. Right side: name and range are always needed; "same" copies the range of the left side,
+    "auto" is the default of the format.
+  - The sides must match the clip and the target ("rgb" for RGB). Rec709, PC.709 and the like are not accepted here:
+    they describe the range of both sides. "Average" is.
+  - Error where there is no YUV <-> RGB conversion: YUV to YUV (not implemented), RGB to RGB, Greyscale, Histogram.
+    The converters ignored such a string there. A matrix without "=>" is still ignored there.
+  - Strings without "=>" work as before.
+  Rules, examples and errors:
+  https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/corefilters/convert.html#matrix-two-part-form
 - Expr, x64, AVX-512 (F, CD, BW, DQ, VL: SetMaxCPU level avx512base): the JIT code uses zmm registers, 16 pixels per
   register (1 or 2 registers per stack element as the AVX2 single/dual mode), 32 vector registers. The AVX2
   generator is generic in the register width. Comparisons, logic operators, ?:, sgn and the masks in exp, log,

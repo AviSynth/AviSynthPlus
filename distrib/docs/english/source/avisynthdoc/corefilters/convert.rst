@@ -358,12 +358,11 @@ Syntax and parameters
     Two forms are available::
 
         "matrixname[:rangehint]"
-        "matrixname:rangehint=>matrixname:rangehint"
+        "[matrixname][:rangehint]=>matrixname:rangehint"
 
     The first (single) form covers all common RGB ↔ YUV conversions.
-    The second (two-part) form is required when independent control of both sides is needed,
-    in particular for YUV → YUV conversions or when the RGB side needs an explicit range
-    different from its default.
+    The second (two-part, *source=>target*) form gives the range of both sides, also that of
+    the RGB side. Since 3.7.7, for YUV → RGB and RGB → YUV conversions.
 
     *matrixname* can be one of:
 
@@ -409,7 +408,7 @@ Syntax and parameters
     - ``limited`` or ``l`` — force limited range
     - ``auto``             — use ``_ColorRange`` frame property if present, otherwise use
                              the format default (full for RGB, limited for YUV/Y)
-    - ``same``             — **output side only** in the two-part form; copies the resolved
+    - ``same``             — **right (target) side only** in the two-part form; copies the resolved
                              input range to the output. Invalid on the input (left) side.
 
     When no rangehint is given at all, ``auto`` behaviour applies.
@@ -439,62 +438,108 @@ Syntax and parameters
        For **RGB → YUV** with an explicit range hint, the hint sets the YUV *output*
        range only. The RGB input range is always resolved independently from the
        ``_ColorRange`` frame property (defaulting to full if absent) and cannot be
-       overridden by the hint. Use the two-part form if you need to declare both sides
-       explicitly.
+       overridden by the hint. Use the two-part form to give both, e.g. ``"rgb:l=>709:l"``.
 
-    **Two-part form** ``"matrixname:rangehint=>matrixname:rangehint"``:
+    .. _matrix_two_part_form:
 
-    Both sides must specify a matrixname and a rangehint. No implicit defaults apply
-    across the ``=>``. The ``same`` modifier is only valid on the *right (output)* side;
-    using it on the left side is an error.
+    **Two-part form** ``"[matrixname][:rangehint]=>matrixname:rangehint"``:
 
-    This form is used when:
+    The left side describes the source, the right side the target. Spaces are allowed around ``=>``.
 
-    - (as of v3.7.6: not implemented, imprecise in present form; preliminary info) A **YUV → YUV** conversion 
-      is needed. Internally the two matrices are combined and applied as a single pass in the 
-      32-bit float unclipped domain, so any out-of-range RGB intermediate values that would arise 
-      from a chained conversion are handled safely without clipping artefacts.
+    +-------------+--------------------------------------------+-----------------------------------------------+
+    | Part        | Left side (source)                         | Right side (target)                           |
+    +=============+============================================+===============================================+
+    | can be      | yes: what is not written is ``auto``;      | no: name and range are always needed          |
+    | left out    | ``=>rgb:l`` is ``auto:auto=>rgb:l``        |                                               |
+    +-------------+--------------------------------------------+-----------------------------------------------+
+    | matrixname, | a name of the table above or ``average``;  | a name of the table above or ``average``      |
+    | YUV side    | ``auto``: ``_Matrix``, if there is none:   |                                               |
+    |             | Rec.601                                    |                                               |
+    +-------------+--------------------------------------------+-----------------------------------------------+
+    | matrixname, | ``rgb`` or ``auto``                        | ``rgb``                                       |
+    | RGB side    |                                            |                                               |
+    +-------------+--------------------------------------------+-----------------------------------------------+
+    | rangehint   | ``f``, ``l``: wins over the frame property | ``f``, ``l``                                  |
+    |             | and the default                            |                                               |
+    |             |                                            | ``auto``: the default of the format (full for |
+    |             | ``auto``: ``_ColorRange``, if there is     | RGB, limited for YUV/Y), never the property   |
+    |             | none: the default of the format            | of the source                                 |
+    |             |                                            |                                               |
+    |             | ``same`` is an error                       | ``same``: the resolved range of the left side |
+    +-------------+--------------------------------------------+-----------------------------------------------+
 
-      YUV→RGB→YUV conversion using the specified matrix and range for each leg::
+    Only the matrix and the range can be given, not the format: ``rgb`` on the left side of a YUV
+    clip is an error. The frame properties of the output are set from the right side.
 
-          ConvertToYUV444(clip, matrix="601:l=>709:l")
-          # SD limited input, HD limited output
+    One call instead of several:
 
-          ConvertToYUV444(clip, matrix="709:auto=>2020:same")
-          # detect input range from frame prop; output matches resolved input range
+    +---------------------------+-------------------------------------------------+------------------------------------------------+
+    | Conversion                | Before                                          | Two-part form                                  |
+    +===========================+=================================================+================================================+
+    | full YUV → limited RGB    | | ``ConvertToPlanarRGB("709:f")``               | ``ConvertToPlanarRGB("709:f=>rgb:l")``         |
+    |                           | | ``ConvertBits(8, fulls=true, fulld=false)``   |                                                |
+    |                           | | (8 bit clip; rounded twice)                   | (rounded once)                                 |
+    +---------------------------+-------------------------------------------------+------------------------------------------------+
+    | limited RGB → limited     | | ``propSet("_ColorRange", 1)``                 | ``ConvertToYUV444(matrix="rgb:l=>709:l")``     |
+    | YUV, no frame property    | | ``ConvertToYUV444(matrix="709:l")``           |                                                |
+    +---------------------------+-------------------------------------------------+------------------------------------------------+
+    | limited YUV → limited     | | ``propSet("_ColorRange", 1)``                 | ``ConvertToRGB32("709:l=>rgb:l")``             |
+    | RGB, wrong frame property | | ``ConvertToRGB32("709:same")``                |                                                |
+    +---------------------------+-------------------------------------------------+------------------------------------------------+
 
-          ConvertToYUV444(clip, matrix="709:f=>709:l")
-          # full-range YUV input, limited-range YUV output, same matrix
+    More examples (YUV source)::
 
-    - An **RGB side range** needs to be declared explicitly, overriding the default.
-      The matrixname ``"rgb"`` is valid on either side::
+        ConvertToRGB32("=>rgb:l")
+        # matrix and range from the frame properties, limited RGB.
+        # Without a _Matrix property the matrix is Rec.601, also for HD clips!
 
-          ConvertToPlanarRGB(clip, matrix="709:auto=>rgb:limited")
-          # detect YUV input range from frame prop; RGB output is forced limited
+        ConvertToRGB32("709=>rgb:l")      # 709, range from the frame property
+        ConvertToRGB32("709:f=>rgb:same") # full YUV, so full RGB
 
-          ConvertToYUV444(clip, matrix="rgb:limited=>709:l")
-          # explicitly declare limited RGB input; limited YUV output
+    What gives an error:
+
+    +---------------------------------------------+-------------------------------------------------------------------+
+    | Example                                     | Reason                                                            |
+    +=============================================+===================================================================+
+    | ``rgb:l=>709:l`` on a YUV or Y clip,        | the left side does not match the source                           |
+    | ``709:l=>rgb:l`` on an RGB clip             |                                                                   |
+    +---------------------------------------------+-------------------------------------------------------------------+
+    | ``ConvertToRGB32("709:l=>601:l")``          | the right side does not match the target                          |
+    +---------------------------------------------+-------------------------------------------------------------------+
+    | ``709:f=>``, ``=>rgb``, ``rgb:l=>auto:l``   | the right side is not complete                                    |
+    +---------------------------------------------+-------------------------------------------------------------------+
+    | ``709:same=>rgb:l``                         | ``same`` on the left side                                         |
+    +---------------------------------------------+-------------------------------------------------------------------+
+    | ``Rec709=>rgb:l``, ``PC.709=>rgb:l``        | these old names describe the range of both sides, not one side:   |
+    |                                             | use ``709:l`` or ``709:auto``                                     |
+    +---------------------------------------------+-------------------------------------------------------------------+
+    | ``ConvertToYUV444(matrix="601:l=>709:l")``  | YUV → YUV matrix or range conversion is not implemented. Convert  |
+    | on a YUV clip                               | to planar RGB first, or use ConvertBits when only the range       |
+    |                                             | changes                                                           |
+    +---------------------------------------------+-------------------------------------------------------------------+
+    | RGB → RGB, ``Greyscale``, ``Histogram``     | no YUV ↔ RGB conversion there                                     |
+    +---------------------------------------------+-------------------------------------------------------------------+
+
+    A Y (greyscale) clip works like YUV: ``"709:f=>rgb:l"`` is valid for Y → RGB. The matrix makes no
+    difference there, the ranges do. RGB → Y takes ``"rgb:l=>709:l"``.
 
     .. note::
 
-       In the two-part form, ``same`` on the right side resolves relative to the *left
-       side's resolved range*, not relative to the source clip's format default.
-       For example, ``"709:f=>2020:same"`` produces full-range output because the left
-       side resolved to full, regardless of what the default for the output format would
-       otherwise be.
+       A matrix without ``=>`` is not used and not checked where there is no YUV ↔ RGB conversion
+       (e.g. ``ConvertToYUV444(matrix="709:l")`` on a YUV clip), as before.
 
     **Equivalence table** — old-style names and their new-style equivalents:
 
     +--------------------+-------------------------------+------------------------------------------+
     | Old name           | New equivalent                | Notes                                    |
     +====================+===============================+==========================================+
-    | ``Rec601``         | ``470bg:l``                   | limited YUV ↔ full RGB                   |
+    | ``Rec601``         | ``170m:l``                    | limited YUV ↔ full RGB                   |
     +--------------------+-------------------------------+------------------------------------------+
     | ``Rec709``         | ``709:l``                     | limited YUV ↔ full RGB                   |
     +--------------------+-------------------------------+------------------------------------------+
     | ``Rec2020``        | ``2020ncl:l``                 | limited YUV ↔ full RGB                   |
     +--------------------+-------------------------------+------------------------------------------+
-    | ``PC.601``         | ``470bg:same``                | range preserved                          |
+    | ``PC.601``         | ``170m:same``                 | range preserved                          |
     +--------------------+-------------------------------+------------------------------------------+
     | ``PC.709``         | ``709:same``                  | range preserved                          |
     +--------------------+-------------------------------+------------------------------------------+
@@ -833,6 +878,7 @@ Color conversions
 | v3.7.7   | Error on interlaced=true if the fields would not have an   |
 |          | integral number of chroma rows                             |
 |          | 16 bit float: source, and ``bits=16.0`` for planar targets |
+|          | matrix: two-part ``"709:f=>rgb:l"`` form for YUV <-> RGB   |
 +----------+------------------------------------------------------------+
 | v3.7.6   || Add "quality" parameter to ConvertToXXXX                  |
 |          || Add "bits" parameter to ConvertToXXXX                     |

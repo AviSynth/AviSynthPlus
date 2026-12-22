@@ -1767,6 +1767,8 @@ AVSValue ConvertToPlanarGeneric::Create(AVSValue& args, const char* filter, bool
   }
   else if (!vi.IsPlanar())
     env->ThrowError("%s: Can only convert from Planar YUV.", filter);
+  else
+    matrix_check_no_conversion(matrix_arg.AsString(nullptr), false /*yuv*/, env);
 
   bits_per_pixel = vi.BitsPerComponent(); // rgb conversion or standalone ConvertBits() would alter it.
 

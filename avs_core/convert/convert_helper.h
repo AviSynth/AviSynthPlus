@@ -92,6 +92,9 @@ int GetDefaultChromaLocation(const VideoInfo& vi);
 // the result is only a fallback.
 int ResolveChromaLocation(PClip clip, const char* placement_name, IScriptEnvironment* env, bool* out_defined = nullptr);
 
+// The matrix string is not used where the color family does not change (YUV to YUV, RGB to RGB), but the two-part
+// "from=>to" form asks for a conversion there: error.
+void matrix_check_no_conversion(const char* matrix_name, bool rgb, IScriptEnvironment* env);
 void matrix_parse_merge_with_props(bool rgb_in, bool rgb_out, const char* matrix_name, const AVSMap* props, int& _Matrix, int& _ColorRange, int& ColorRange_Out, IScriptEnvironment* env);
 void matrix_parse_merge_with_props_def(bool rgb_in, bool rgb_out, const char* matrix_name, const AVSMap* props, int& _Matrix, int& _ColorRange, int& ColorRange_Out, int _Matrix_Default, int _ColorRange_Default, IScriptEnvironment* env);
 void chromaloc_parse_merge_with_props(VideoInfo& vi, const char* chromaloc_name, const AVSMap* props, int& _ChromaLocation, int _ChromaLocation_Default, IScriptEnvironment* env);
