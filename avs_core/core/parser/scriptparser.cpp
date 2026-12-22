@@ -33,6 +33,7 @@
 // import and export plugins, or graphical user interfaces.
 
 
+#include <vector>
 #include "scriptparser.h"
 #include "../InternalEnvironment.h"
 
@@ -786,8 +787,7 @@ PExpression ScriptParser::ParseArray(PExpression context)
     return ParseCall(left, context, true); // true: array syntax
   }
   // a[i, j]: one group of indexes, ParseOOP has already taken the '['. a[] is an empty group (append target).
-  PExpression args[max_args];
-  int count = 0;
+  std::vector<PExpression> args; // not a max_args array: 8 KB of stack for each nested level
   bool need_comma = false;
   for (;;) {
     if (tokenizer.IsOperator(']')) {
@@ -796,9 +796,9 @@ PExpression ScriptParser::ParseArray(PExpression context)
     }
     if (need_comma)
       Expect(',', "Script error: expected a , or ]");
-    if (count == max_args - 1)
+    if (args.size() == max_args - 1)
       env->ThrowError("Script error: argument list too long");
-    args[count++] = ParseAssignmentWithRet();
+    args.push_back(ParseAssignmentWithRet());
     need_comma = true;
   }
   // a[i][j]: the next group of the same read, so a variable base can be read in place through all levels
@@ -810,7 +810,7 @@ PExpression ScriptParser::ParseArray(PExpression context)
     node = new ExpArrayGet(context, utf8);
     left = node;
   }
-  node->AddGroup(args, count);
+  node->AddGroup(args.data(), (int)args.size());
   if (tokenizer.IsOperator('(')) {
     return ParseCall(left, nullptr, false); // a[i](x): call the function value
   }
@@ -854,13 +854,14 @@ PExpression ScriptParser::ParseCall(PExpression left, PExpression context, bool 
   // x = [2,3] -> x = Array(2,3)       no context
 
   // function
-  PExpression args[max_args];
-  const char* arg_names[max_args];
-  memset(arg_names, 0, sizeof(arg_names));
+  // Not max_args arrays: they took 16 KB of stack (x64) for each nested call, f(g(h(...))) overflowed 1 MB at 58 levels
+  std::vector<PExpression> args;
+  std::vector<const char*> arg_names;
   int params_count = 0;
-  int i=0;
-  if (context)
-    args[i++] = context; // first arg is the object before '.' or '['
+  if (context) {
+    args.push_back(context); // first arg is the object before '.' or '['
+    arg_names.push_back(nullptr);
+  }
 
   if (
     isArraySpecifier ||
@@ -885,19 +886,21 @@ PExpression ScriptParser::ParseCall(PExpression left, PExpression context, bool 
         else
           Expect(',', "Script error: expected a , or )");
       }
-      if (i == max_args) {
+      if (args.size() == max_args) {
         env->ThrowError("Script error: argument list too long");
       }
+      const char* arg_name = nullptr;
       // check for named argument syntax (name=val) for functions
       if (!isArraySpecifier && tokenizer.IsIdentifier()) {
         Tokenizer lookahead(&tokenizer);
         if (lookahead.IsOperator('=')) {
-          arg_names[i] = tokenizer.AsIdentifier();
+          arg_name = tokenizer.AsIdentifier();
           tokenizer.NextToken();
           tokenizer.NextToken();
         }
       }
-      args[i++] = ParseAssignmentWithRet();
+      args.push_back(ParseAssignmentWithRet());
+      arg_names.push_back(arg_name);
       params_count++;
       need_comma = true;
     }
@@ -910,8 +913,9 @@ PExpression ScriptParser::ParseCall(PExpression left, PExpression context, bool 
     // contextless case is empty array definition: x = []
   }
 
+  const int arg_count = (int)args.size();
   const char* name = left->GetLvalue();
-  if (name && i == 1 && args[0]->GetLvalue() && lstrcmpi(name, "func") == 0) {
+  if (name && arg_count == 1 && args[0]->GetLvalue() && lstrcmpi(name, "func") == 0) {
     // special case the parser should deal with
     // "func(LegacyFunctionName)"
     left = new ExpFunctionWrapper(args[0]->GetLvalue());
@@ -920,9 +924,9 @@ PExpression ScriptParser::ParseCall(PExpression left, PExpression context, bool 
     // we have to set this true for array definitions x = [2,3] or else an
     // implicite "last" will be passed on by ExpFunctionCall::Evaluate
     const bool oop_notation_aka_disable_implicite_last = !!context || isArraySpecifier;
-    left = new ExpFunctionCall(name, left, args, arg_names, i, oop_notation_aka_disable_implicite_last, utf8);
+    left = new ExpFunctionCall(name, left, args.data(), arg_names.data(), arg_count, oop_notation_aka_disable_implicite_last, utf8);
     // ArraySize(a), ArraySort(a) of a plain variable: read from the stored array (ExpArrayQuery)
-    if (name && !isArraySpecifier && i == 1 && !arg_names[0] && args[0]->GetLvalue()) {
+    if (name && !isArraySpecifier && arg_count == 1 && !arg_names[0] && args[0]->GetLvalue()) {
       if (!lstrcmpi(name, "ArraySize"))
         left = new ExpArrayQuery(ExpArrayQuery::Q_SIZE, args[0]->GetLvalue(), left);
       else if (!lstrcmpi(name, "ArraySort"))

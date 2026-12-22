@@ -9,6 +9,11 @@ For online documentation check https://avisynthplus.readthedocs.io/en/latest/
 Actual:
 https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/changelist377.html
 
+2026xxxx 3.7.6.r51XX (pre 3.7.7)
+--------------------------------
+All changes since r5173, in short (details: "3.7.7 development" below):
+- Script parser: 58 function calls nested into each other overflowed the 1 MB stack on x64 (error or crash).
+
 20261220 3.7.6.r5173 (pre 3.7.7)
 --------------------------------
 All changes since r5164, in short (details: "3.7.7 development" below):
@@ -1695,6 +1700,12 @@ Bugfixes, crash or hang on unusual parameters or input:
   Existed since classic AviSynth.
 - Fix: ChangeFPS(0) (numerator 0) crashed with an integer division by zero (linear=true, the default); now an
   error, as a 0 denominator. Existed since classic AviSynth.
+- Fix: script parser: stack overflow on many function calls nested into each other, f(g(h(...))). Every nested call
+  kept two arrays of 1024 elements on the stack (8 KB on x86, 16 KB on x64), nested array indexes one. With a 1 MB
+  stack the limit was 118 calls in classic AviSynth 2.6 (x86, a "stack overflow" script error) and 57 on x64, where
+  the next one gave "Parse: Unrecognized exception!" or crashed the host without a message. The arrays are sized by
+  the real argument count now, on the heap: more than 600 calls on x64.
+  Existed since classic AviSynth (the arrays); the crash at least since 3.7.5.
 - Fix: Expr, C code path: stack overflow with "pow 3". The optimizer replaces "x 3 pow" by "x dup dup * *",
   which needs one stack element more than the parser counted; the C paths (vector and single pixel) allocate
   their stack by the parsed count and wrote past its end when the pow was at the deepest point of the
