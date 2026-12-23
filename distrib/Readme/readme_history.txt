@@ -9,6 +9,11 @@ For online documentation check https://avisynthplus.readthedocs.io/en/latest/
 Actual:
 https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/changelist377.html
 
+2026xxxx 3.7.6.r51XX (pre 3.7.7)
+--------------------------------
+All changes since r5191, in short (details: "3.7.7 development" below):
+- VideoFrame::GetPixelType() was wrong for 4:4:4 and 4:4:0 after propSet, Crop, SeparateFields, SwapUV (#534).
+
 20261223 3.7.6.r5191 (pre 3.7.7)
 --------------------------------
 All changes since r5173, in short (details: "3.7.7 development" below):
@@ -1132,6 +1137,12 @@ Bugfixes:
   comparing the output of the different CPU paths, then analysed and fixed with AI tools. Some were reported by users.
 
 Bugfixes, bugs in normal use:
+- Fix (#534): VideoFrame::GetPixelType() (C: avs_video_frame_get_pixel_type) was wrong for YUV 4:4:4 and 4:4:0 without
+  alpha after propSet, propDelete, propClearAll, propCopy, Crop, SeparateFields, SeparateRows, SwapUV, and in any filter
+  or plugin that uses MakePropertyWritable or SubframePlanar: YV24 (0xA000030B) became YV411 (0xA0000309).
+  SubframePlanar changes RGBA to RGB in the stored pixel_type (it drops the alpha plane), but tested only the
+  CS_RGBA_TYPE bit, which is part of the horizontal subsampling (CS_Sub_Width_1) in YUV formats. Now only for RGB.
+  The clip's VideoInfo and the pixels were right. Existed since 3.7.3 (GetPixelType, V10).
 - Fix: BlackmanResize: keep_center and placement had no effect. Its signature has one more parameter (taps)
   before force than the other resizers, but keep_center was read from the force slot and placement from the
   keep_center slot. A value of the wrong type gives the default, so keep_center was always true and placement

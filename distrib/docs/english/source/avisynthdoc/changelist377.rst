@@ -289,6 +289,10 @@ the output of the different CPU paths, then analysed and fixed with AI tools. So
 
 Bugs in normal use
 ^^^^^^^^^^^^^^^^^^
+- Fix (#534): ``VideoFrame::GetPixelType()`` (C: ``avs_video_frame_get_pixel_type``) was wrong for YUV 4:4:4 and 4:4:0
+  (YV24 became YV411) after propSet, propDelete, propClearAll, propCopy, Crop, SeparateFields, SeparateRows, SwapUV and
+  in plugins that use ``MakePropertyWritable`` or ``SubframePlanar``. The clip's ``VideoInfo`` and the pixels were right.
+  Existed since 3.7.3.
 - Fix: script parser: a name that starts with a digit gave no error, ``60fps = 24`` set a variable ``fps``. A letter,
   ``_`` or a second decimal point directly after a number is an error now: ``'60fps' is not a valid number, and a name
   cannot start with a digit``. ``60 fps=24`` and ``a=1 b=2`` in one line remain valid. See

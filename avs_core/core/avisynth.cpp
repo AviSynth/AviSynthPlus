@@ -495,7 +495,7 @@ VideoFrame* VideoFrame::Subframe(int rel_offset, int new_pitch, int new_row_size
   int new_pixel_type;
   if (pixel_type & VideoInfo::CS_YUVA)
     new_pixel_type = (pixel_type & ~VideoInfo::CS_YUVA) | VideoInfo::CS_YUV;
-  else if (pixel_type & VideoInfo::CS_RGBA_TYPE)
+  else if ((pixel_type & VideoInfo::CS_BGR) && (pixel_type & VideoInfo::CS_RGBA_TYPE)) // RGB only: for YUV this bit is part of CS_Sub_Width_1 (4:4:4, 4:4:0)
     new_pixel_type = (pixel_type & ~VideoInfo::CS_RGBA_TYPE) | VideoInfo::CS_RGB_TYPE;
   else
     new_pixel_type = pixel_type;
