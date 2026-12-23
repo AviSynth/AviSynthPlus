@@ -623,7 +623,8 @@ if ($Stages -contains 'installer') {
 # ======================================================================================================
 if ($Stages -contains 'pack' -or $Stages -contains 'installer') {
   $assets = Get-ChildItem $OutRoot -File | Where-Object { $_.Name -like "$Name*" -and $_.Extension -in '.7z', '.exe', '.xz', '.pkg' }
-  $assets | ForEach-Object { '{0}  {1}' -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name } |
-    Set-Content (Join-Path $OutRoot "$Name-SHA256SUMS.txt")
+  $sums = @($assets | ForEach-Object { '{0}  {1}' -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name })
+  # LF line ends, no BOM: with CRLF "sha256sum -c" takes the CR as part of the file name
+  [IO.File]::WriteAllText((Join-Path $OutRoot "$Name-SHA256SUMS.txt"), ($sums -join "`n") + "`n")
 }
 Log "done: $Name"
