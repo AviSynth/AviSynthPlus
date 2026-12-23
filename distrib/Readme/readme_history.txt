@@ -9,12 +9,7 @@ For online documentation check https://avisynthplus.readthedocs.io/en/latest/
 Actual:
 https://avisynthplus.readthedocs.io/en/latest/avisynthdoc/changelist377.html
 
-2026xxxx 3.7.6.r51XX (pre 3.7.7)
---------------------------------
-All changes since r5191, in short (details: "3.7.7 development" below):
-- VideoFrame::GetPixelType() was wrong for 4:4:4 and 4:4:0 after propSet, Crop, SeparateFields, SwapUV (#534).
-
-20261223 3.7.6.r5191 (pre 3.7.7)
+20261223 3.7.6.r5193 (pre 3.7.7)
 --------------------------------
 All changes since r5173, in short (details: "3.7.7 development" below):
 - Frame cache: cycles longer than 64 frames (play loops, bookmarks, scrubbing) reserve the memory of the whole
@@ -35,6 +30,7 @@ All changes since r5173, in short (details: "3.7.7 development" below):
 - Script parser: 60fps=24 is an error, it silently set a variable "fps".
 - ConvertFPS(0.01, zone=0): endless loop, now an error. ConvertFPS crash with a 0 fps source: now an error.
 - ConvertToY(bits=16), ConvertToY8 from Y or YUY2: bit depth was not changed.
+- VideoFrame::GetPixelType() was wrong for 4:4:4 and 4:4:0 after propSet, Crop, SeparateFields, SwapUV (#534).
 - Clang on Linux: the build links the C++ library it compiles with, libc++-dev is not needed any more.
 
 20261220 3.7.6.r5173 (pre 3.7.7)
